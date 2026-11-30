@@ -18,7 +18,8 @@ Merge Danger 的 Door 與 Blast Radius 寫進「門的類型」與「影響範�
 
 <!--
 Before／After：改動前後的輸出或截圖，或改動前失敗、改動後通過的測試。只寫「測試通過」不算證據。
-改到畫面時，寫出在瀏覽器點了什麼、看到什麼並附截圖（docs/agents/merging.md 第 3 步）；沒有就寫「無畫面變更」。
+改到畫面時，貼錄影比對（frontend/recordings/）輸出的步驟摘要 summary.md；錄影比對走不到的部分，寫出在瀏覽器點了什麼、
+看到什麼並附截圖（docs/agents/merging.md 第 3 步）。沒有就寫「無畫面變更」。
 -->
 
 - **Before**：

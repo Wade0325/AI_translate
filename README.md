@@ -442,6 +442,17 @@ git config core.hooksPath .githooks
 
 轉錄頁的檔案卡可以多一個「去靜音與切點預覽」按鈕：不轉錄，只顯示這個音檔的語音佔比、找到的有聲段與切點，並把剪好的音檔存進 `vad_artifacts/` 給你試聽。它會在資料夾留下音檔副本，一般使用者用不到，所以預設關閉。要用時加一行 `DEV_TOOLS=true`：Docker 模式加在專案根目錄的 `.env`，再執行一次 `.\dc.bat` 重建容器；免安裝版加在解壓資料夾的 `data\` 裡的 `.env`，再重新開啟應用程式。
 
+### 錄影比對畫面的改動（開發者工具）
+
+`frontend/recordings/` 把改前、改後兩個版本照同一份操作腳本各錄一次，照步驟對齊成一頁比對頁：兩支錄影並排同步播放，每一步做完時的截圖逐像素比對，標出哪一步的畫面不同、不同在哪裡。改到畫面的 PR 用它把改動給人看。app 用假供應商與合成的測試音檔，資料寫在暫存資料夾，不碰既有的紀錄。
+
+```powershell
+cd frontend
+node recordings/compare.js --flow correction   # HEAD 與 origin/main 的分岔點 vs. 這份工作目錄
+```
+
+準備、輸出與操作腳本的寫法見 [`frontend/recordings/README.md`](frontend/recordings/README.md)。
+
 ### 評測轉錄品質
 
 `backend\.venv\Scripts\python.exe -m tools.eval transcribe ...` 用正式的轉錄路徑轉錄一個音檔，輸出轉錄結果與記下環境和耗時的 manifest；`backend\.venv\Scripts\python.exe -m tools.eval eval ...` 拿轉錄結果和評測集的標準答案比對，算錯字率與說話者歸屬。標準答案留在 repo 外的研究區。用法見 [`tools/eval/README.md`](tools/eval/README.md)。
