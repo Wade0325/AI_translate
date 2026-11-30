@@ -7,10 +7,13 @@
    - 完整的 `tools/check.py` 交給 PR 上的 CI 跑，代理自己不跑，在雲端容器或使用者的電腦上都一樣。開發中照常跑和改動有關的單項（`tools/check.py <項目>`）或單一測試檔。CI 只在 PR、push 到 main 與每週排程時跑，光 push 分支不會跑，所以 push 之後就開 PR，結果在第 5 步看。使用者要求現在就在雲端容器或自己的電腦上跑完整檢查時，照做。
    - skill 或其他指示要求「跑一次完整測試」時，在這個 repo 指的就是 PR 上的 `check`：commit、push、開 PR，`check` 綠燈才算全綠。
    - 只改 `docs/` 底下與根目錄 `*.md` 的 PR，CI 會跳過測試，但有測試讀 `README.md` 與這份文件。這種 PR 開之前，自己跑一次 `tools/check.py pytest`。
-3. **改到畫面時**：開 PR 前在瀏覽器實際操作一次。在 worktree 用免安裝模式起一個獨立的 app：`frontend/` 先 `npm run build`，再在 `backend/` 帶環境變數 `APP_MODE=standalone` 與 `AIT_DATA_DIR=<暫存資料夾>` 執行 `python -m uvicorn main:app --port <沒用到的埠>`，用瀏覽器開那個埠；資料只寫進暫存資料夾。不要在 worktree 啟動第二套 Docker stack：容器名稱與埠號是固定的，會和使用者正在跑的那套衝突。
+3. **改到畫面時**：開 PR 前用錄影比對（`frontend/recordings/`，用法見它的 README）把改前與改後各錄一次。它自己起兩個免安裝模式的 app，資料只寫進暫存資料夾。比對結果決定能不能自己合併，見下面例外的「改到畫面的 PR」。
+   - 操作腳本要走過這次改到的畫面。`flows/` 裡沒有合適的就照 README 寫一份：在任何兩個版本上都能跑的，放進 `flows/` 跟 PR 一起 commit；用了 `only`、只對這次改動有意義的，放在 repo 外面。
+   - 錄影比對走不到的畫面（例如要真的模型或雲端供應商才會出現的狀態），在瀏覽器實際操作一次。在 worktree 用免安裝模式起一個獨立的 app：`frontend/` 先 `npm run build`，再在 `backend/` 帶環境變數 `APP_MODE=standalone` 與 `AIT_DATA_DIR=<暫存資料夾>` 執行 `python -m uvicorn main:app --port <沒用到的埠>`，用瀏覽器開那個埠；資料只寫進暫存資料夾。
+   - 不要在 worktree 啟動第二套 Docker stack：容器名稱與埠號是固定的，會和使用者正在跑的那套衝突。
 4. **PR 內文**：照 `.github/pull_request_template.md` 的段落寫；用 `--body-file` 開 PR 時範本不會自動套用，用 `pr` skill 時照範本開頭寫的對應。CI 檢查「使用者看得到的變更」那一段有內容。
-   - 改到畫面時，寫出在瀏覽器點了什麼、看到什麼，附截圖；沒有就寫「無畫面變更」。
-   - 動到下列路徑的 PR 是單向門，內文要標明：`CLAUDE.md`、`docs/agents/`、`.githooks/`、`.gitattributes`、`.github/`、`.gitignore`、進版控的 `.claude/` 檔案；閘門的設定 `tools/check.py`、`tools/typecheck_py.py`、`tools/ratchet.py`、`ruff.toml`、`pytest.ini`、`frontend/eslint.config.js`、`pyrightconfig.json`、`.basedpyright/baseline.json`、`backend/typings/`、`frontend/tsconfig.json`；依賴 `backend/requirements*.txt`、`frontend/package.json`、`frontend/package-lock.json`；`migrations/`、`build_release.ps1`。CI 照這份清單在 PR 上留言列出動到的檔案（`tools/pr_checks.py`）。單向門一樣由代理自己驗證、自己合併：在「證據」寫明怎麼驗證，例如用全新的無頭 session 實測設定與 hook。
+   - 改到畫面時，「畫面」貼錄影比對的步驟摘要（輸出的 `summary.md`），寫出不同的地方是不是預期的；手動操作的部分寫出點了什麼、看到什麼。`logs/` 有本機的路徑，不貼。沒有改到畫面就寫「無畫面變更」。
+   - 動到下列路徑的 PR 是單向門，內文要標明：`CLAUDE.md`、`docs/agents/`、`.githooks/`、`.gitattributes`、`.github/`、`.gitignore`、進版控的 `.claude/` 檔案；閘門的設定 `tools/check.py`、`tools/typecheck_py.py`、`tools/ratchet.py`、`ruff.toml`、`pytest.ini`、`frontend/eslint.config.js`、`pyrightconfig.json`、`.basedpyright/baseline.json`、`backend/typings/`、`frontend/tsconfig.json`；錄影比對的判定 `frontend/recordings/compare.js`、`frontend/recordings/lib/`；依賴 `backend/requirements*.txt`、`frontend/package.json`、`frontend/package-lock.json`；`migrations/`、`build_release.ps1`。CI 照這份清單在 PR 上留言列出動到的檔案（`tools/pr_checks.py`）。單向門一樣由代理自己驗證、自己合併：在「證據」寫明怎麼驗證，例如用全新的無頭 session 實測設定與 hook。
 5. **合併**：ruleset 是唯一的關卡，對代理沒有例外。
    1. 等 `gh pr checks <PR> --watch` 全綠，綠燈之後才回報；紅燈就讀 CI 的日誌自己修，在自己的環境只重跑失敗的那一項（`tools/check.py <項目>`），push 後回到 1。等很久時放到背景執行並設逾時；結束前停掉自己啟動的背景指令。
    2. 狀態是 `BEHIND` 時執行 `gh pr update-branch`，回到 1。
@@ -19,6 +22,7 @@
 
 例外：
 
+- **改到畫面的 PR**：錄影比對的結論是「N 步的畫面都相同」，而且沒有只能手動操作的畫面時，照常自己合併。有任何一步不是「相同」（不同、只有改前或只有改後、失敗、沒有執行），或有只能手動操作的畫面，就把比對頁給使用者看（輸出的資料夾裡 `logs/` 以外的檔案，入口是 `index.html`；手動操作的部分附截圖），等使用者明確說可以再合併。使用者要求修改時，改完重錄一次再給使用者看。
 - **代理驗不了的 PR**：等使用者在本機驗證並回報通過再合併。包括：
   - 要在本機重建 Docker 的 ML 映像的改動（CI 不安裝 ML 依賴，動到 ML 依賴或 `backend/Dockerfile` 的 ML 那一段時就是這種）；
   - 要把音檔送到雲端供應商的改動（用使用者的 API 金鑰、會上傳音檔並產生費用）；

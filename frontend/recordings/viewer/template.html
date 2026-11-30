@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>{{TITLE}}</title>
+<style>
+/* VOICE work：給要判斷「改得對不對」的人看的比對頁
+   IDEA 剪接台的雙機位監看：左右兩台同步播放，底下一條照步驟切段的時間軸
+   PICTURE 兩支同步播放的錄影＋照判定上色的步驟時間軸
+   COLOUR 白底黑字；改前琥珀、改後藍色；不同用橘、失敗用紅，相同用灰
+   TYPE 系統字型（離線打開也一樣），數字用等寬數字
+   LAYOUT 電腦：結論、左右兩支影片、時間軸、步驟清單與那一步的截圖；手機：影片上下疊 */
+:root {
+  --bg: #ffffff; --surface: #f6f7f9; --ink: #16181d; --muted: #5b6270; --line: #dfe2e8;
+  --before: #b45309; --after: #1d4ed8;
+  --same: #8a919e; --changed: #c2410c; --only: #1d4ed8; --failed: #b91c1c; --notrun: #a1a7b3; --ok: #15803d;
+  --card-bg: #20242c; --card-ink: #f3f4f6; --focus: #1d4ed8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111318; --surface: #1a1d24; --ink: #eceef2; --muted: #a3a9b6; --line: #2c313b;
+    --before: #f59e0b; --after: #60a5fa;
+    --same: #7d8492; --changed: #fb923c; --only: #60a5fa; --failed: #f87171; --notrun: #5d6370; --ok: #4ade80;
+    --card-bg: #0b0d11; --focus: #93c5fd;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111318; --surface: #1a1d24; --ink: #eceef2; --muted: #a3a9b6; --line: #2c313b;
+  --before: #f59e0b; --after: #60a5fa;
+  --same: #7d8492; --changed: #fb923c; --only: #60a5fa; --failed: #f87171; --notrun: #5d6370; --ok: #4ade80;
+  --card-bg: #0b0d11; --focus: #93c5fd;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.wrap {
+  max-width: 1240px; margin: 0 auto;
+  padding-left: max(5vw, 16px, env(safe-area-inset-left, 0px));
+  padding-right: max(5vw, 16px, env(safe-area-inset-right, 0px));
+}
+header.wrap { padding-block: 28px 18px; }
+.eyebrow { margin: 0; color: var(--muted); font-size: 13px; }
+h1 { margin: 6px 0 10px; font-size: clamp(26px, 4vw, 38px); line-height: 1.12; letter-spacing: -0.02em; }
+h1 .mark { display: inline-block; width: 0.55em; height: 0.55em; border-radius: 50%; margin-right: 0.3em; vertical-align: 0.08em; }
+.versions { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+.versions b { font-weight: 600; }
+.versions .before b { color: var(--before); }
+.versions .after b { color: var(--after); }
+.notice { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--failed); background: var(--surface); font-size: 14px; }
+
+.stage { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.screen { min-width: 0; }
+.screen h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.screen h2 .tag { flex: none; padding: 1px 8px; border-radius: 999px; color: #fff; font-size: 13px; white-space: nowrap; }
+.screen.before .tag { background: var(--before); }
+.screen.after .tag { background: var(--after); }
+.screen h2 .sub { color: var(--muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame { position: relative; aspect-ratio: 16 / 10; background: #000; border-radius: 6px; overflow: hidden; }
+.frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.frame .card {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 16px; background: var(--card-bg); color: var(--card-ink); text-align: center;
+}
+.frame .card strong { font-size: clamp(16px, 2.2vw, 24px); }
+.frame .card span { font-size: 13px; opacity: 0.75; }
+
+.transport { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.transport button, .speeds button, .flip button {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.transport .play { flex: none; width: 44px; height: 36px; font-size: 16px; }
+.track { position: relative; flex: 1; min-width: 0; height: 36px; display: flex; gap: 2px; }
+.track button {
+  flex: 1 1 0; min-width: 4px; height: 100%; padding: 0; border: 0; border-radius: 3px; background: var(--same); opacity: 0.55;
+}
+.track button.current { opacity: 1; outline: 2px solid var(--ink); outline-offset: 1px; }
+.track button[data-verdict="changed"] { background: var(--changed); }
+.track button[data-verdict="onlyAfter"], .track button[data-verdict="onlyBefore"] { background: var(--only); }
+.track button[data-verdict="failed"] { background: var(--failed); }
+.track button[data-verdict="notRun"] { background: var(--notrun); }
+.playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); pointer-events: none; }
+.time { flex: none; min-width: 84px; color: var(--muted); font-size: 13px; text-align: right; }
+.speeds { display: flex; gap: 4px; flex: none; }
+.speeds button { padding: 4px 8px; font-size: 13px; }
+.speeds button[aria-pressed="true"], .flip button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 12px 0 0; font-size: 18px; font-weight: 600; }
+.now .count { color: var(--muted); font-weight: 400; font-size: 14px; }
+.downloads { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.downloads a { color: inherit; }
+
+section.wrap { padding-block: 26px; }
+h2.section { margin: 0 0 10px; font-size: 18px; letter-spacing: -0.01em; }
+.table-scroll { overflow-x: auto; border-top: 1px solid var(--line); }
+table.steps { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.steps th { padding: 8px 10px; color: var(--muted); font-weight: 500; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.steps td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.steps tbody tr { cursor: pointer; }
+table.steps tbody tr:hover { background: var(--surface); }
+table.steps tbody tr[aria-selected="true"] { background: var(--surface); box-shadow: inset 3px 0 0 var(--ink); }
+table.steps td.num { width: 2.5em; color: var(--muted); }
+table.steps td.title button { all: unset; cursor: pointer; font-weight: 600; }
+table.steps td.title button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+table.steps .error { display: block; margin-top: 2px; color: var(--failed); font-size: 13px; word-break: break-word; }
+.verdict { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 13px; white-space: nowrap; color: #fff; background: var(--same); }
+.verdict[data-verdict="changed"] { background: var(--changed); }
+.verdict[data-verdict="onlyAfter"], .verdict[data-verdict="onlyBefore"] { background: var(--only); }
+.verdict[data-verdict="failed"] { background: var(--failed); }
+.verdict[data-verdict="notRun"] { background: var(--notrun); }
+
+.detail h3 { margin: 22px 0 4px; font-size: 16px; }
+.detail .hint { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.shot { margin: 0; min-width: 0; }
+.shot figcaption { margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+.shot .img { position: relative; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--surface); aspect-ratio: 16 / 10; }
+.shot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.shot svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.shot svg rect { fill: none; stroke: var(--changed); stroke-width: 4; }
+.shot .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 8px; color: var(--muted); font-size: 13px; text-align: center; }
+.flip { display: flex; gap: 6px; margin: 14px 0 6px; align-items: center; }
+.flip button { padding: 4px 10px; font-size: 13px; }
+.flip .label { color: var(--muted); font-size: 13px; }
+.flipview .img { max-width: 960px; }
+
+footer.wrap { padding-block: 18px 36px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
+footer p { margin: 4px 0; }
+
+@media (max-width: 700px) {
+  .stage { grid-template-columns: 1fr; }
+  .transport { flex-wrap: wrap; }
+  .track { order: 3; flex-basis: 100%; }
+  .shots { grid-template-columns: 1fr; }
+  table.steps td.side, table.steps th.side { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <p class="eyebrow" id="eyebrow"></p>
+  <h1 id="conclusion"></h1>
+  <ul class="versions" id="versions"></ul>
+  <p class="notice" id="notice" hidden></p>
+</header>
+
+<main>
+  <div class="wrap">
+    <div class="stage">
+      <div class="screen before">
+        <h2><span class="tag">改前</span><span class="sub" id="before-sub"></span></h2>
+        <div class="frame">
+          <video id="before-video" muted playsinline preload="auto"></video>
+          <div class="card" id="before-card" hidden><strong></strong><span></span></div>
+        </div>
+      </div>
+      <div class="screen after">
+        <h2><span class="tag">改後</span><span class="sub" id="after-sub"></span></h2>
+        <div class="frame">
+          <video id="after-video" muted playsinline preload="auto"></video>
+          <div class="card" id="after-card" hidden><strong></strong><span></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="transport">
+      <button class="play" id="play" type="button" aria-label="播放">▶</button>
+      <div class="track" id="track" role="group" aria-label="步驟時間軸"><div class="playhead" id="playhead"></div></div>
+      <span class="time" id="time"></span>
+      <div class="speeds" id="speeds" role="group" aria-label="播放速度"></div>
+    </div>
+    <p class="now" id="now" aria-live="polite"></p>
+    <p class="downloads" id="downloads"></p>
+  </div>
+
+  <section class="wrap">
+    <h2 class="section">每一步</h2>
+    <div class="table-scroll">
+      <table class="steps">
+        <thead><tr><th>#</th><th>步驟</th><th class="side">改前</th><th class="side">改後</th><th>畫面</th></tr></thead>
+        <tbody id="steps"></tbody>
+      </table>
+    </div>
+    <div class="detail" id="detail"></div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>每一步做完時兩邊各截一張圖逐像素比對：任一色版差超過 24 的像素算不同，紅框圈出不同的地方。兩邊都做完這一步、沒有任何像素算不同，才算「相同」。</p>
+  <p>錄影用免安裝模式的 app 與測試用的假供應商（照劇本回固定的片段）、合成的測試音，資料只寫進暫存資料夾。空白鍵播放或暫停，←、→ 換步驟。</p>
+</footer>
+
+<script type="application/json" id="report-data">/*{{DATA}}*/</script>
+<script>
+/*{{SCRIPT}}*/
+</script>
+</body>
+</html>
