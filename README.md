@@ -492,7 +492,7 @@ FFmpeg 的原始碼要附在發布包所在的同一個 GitHub Release。建置�
 - **C**：包版的次數。每按一次「發測試版」加 1；合併進來的 commit 帶最近一次包版的 C，還沒包過版時是 0。
 - **A.B**：`tools/versioning.py` 的 `BASE`，只用 PR 改。B 跟版本規格走，A 等公開測試期結束才變 1；A 或 B 一變，C 從 0 重來，N 照算。
 
-每次合併到 main，GitHub Actions（`.github/workflows/tag-main.yml`）在那個 commit 上建 commit 的 tag，例如 `v0.2.0.315`，`git checkout v0.2.0.315` 就拿到那一版；這些 tag 不建置、不發布。版本號怎麼算寫在 `tools/versioning.py`。
+每次合併到 main，GitHub Actions（`.github/workflows/tag-main.yml`）在那個 commit 上建 commit 的 tag，例如 `v0.2.0.316`，`git checkout v0.2.0.316` 就拿到那一版；這些 tag 不建置、不發布。版本號怎麼算寫在 `tools/versioning.py`。有些號碼會空著：GitHub 不讓 Actions 在 `.github/workflows` 和 main 最新的 commit 不同的 commit 上建 tag，某次沒打成、之後又合併了改 workflow 的 PR 時，那個 commit 就沒有 tag（例如 `v0.2.0.315`），版本號照算。
 
 發版用兩個按鈕，都在 GitHub 的 [Actions](https://github.com/Wade0325/AI_translate/actions) 頁：左邊選 workflow，按「Run workflow」，分支選 main。
 

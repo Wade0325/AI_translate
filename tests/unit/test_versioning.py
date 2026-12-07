@@ -2,7 +2,7 @@
 
 真的建 tag 要在 GitHub 上跑（tag-main.yml 與 release.yml）；這裡用暫存的 git repo 與假的 gh api 測判斷本身：
 N 只算 main 上的 commit、C 只看比它早的包版、中途失敗時從舊的補起、重新執行不重複建 tag、包版沒做完時沿用
-同一個版本號。
+同一個版本號、GitHub 不讓內建權杖建的舊 commit 留空號。
 """
 import json
 import subprocess
@@ -176,6 +176,19 @@ def repo(tmp_path) -> Path:
     return repo
 
 
+def _commit(repo: Path, name: str, text: str) -> str:
+    """在 main 上加一個改了 name 這個檔的 commit，回傳它的 SHA。"""
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", f"改 {name}")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+WORKFLOW = ".github/workflows/ci.yml"
+
+
 def _runner(repo: Path):
     def run(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True,
@@ -203,16 +216,30 @@ class TestGit:
                         Tag("v0.2.1.3", Version(0, 2, 1, 3), merge, annotated=True),
                         Tag("v0.2.1.4", Version(0, 2, 1, 4), head, annotated=False)]
 
+    def test_workflow_changes_lists_only_files_under_github_workflows(self, repo):
+        run = _runner(repo)
+        before = _git(repo, "rev-parse", "HEAD")
+        added = _commit(repo, WORKFLOW, "on: push\n")
+        assert versioning.workflow_changes(before, added, run) == [WORKFLOW]  # 新增的也算
+        other = _commit(repo, ".github/actionlint.yaml", "x\n")  # .github 底下、workflows 以外的不算
+        assert versioning.workflow_changes(added, other, run) == []
+        changed = _commit(repo, WORKFLOW, "on: pull_request\n")
+        assert versioning.workflow_changes(before, changed, run) == [WORKFLOW]
+        assert versioning.workflow_changes(changed, changed, run) == []
+
 
 class FakeApi:
     """假的 gh api：記下每次呼叫；refs 裡已經有的 tag 再建一次時失敗（GitHub 回 422）。"""
 
-    def __init__(self, existing: dict[str, str] | None = None, fail_lookup: bool = False, blocked: bool = False):
+    def __init__(self, existing: dict[str, str] | None = None, fail_lookup: bool = False, blocked: bool = False,
+                 forbidden: set[str] | None = None):
         self.calls: list[tuple[str, ...]] = []
         self.refs = dict(existing or {})  # tag 名稱 → 它指向的 commit
         self.objects: dict[str, str] = {}  # annotated tag 物件 → 它標的 commit
         self.fail_lookup = fail_lookup
         self.blocked = blocked  # 「v* tag」規則還限制建立
+        # GitHub 不讓內建權杖在這些 commit 上建 tag（workflow 和 main 最新的不同）；比規則先查（2026-12-07 實際的順序）
+        self.forbidden = set(forbidden or ())
 
     def __call__(self, *args: str) -> str:
         self.calls.append(args)
@@ -223,6 +250,8 @@ class FakeApi:
             return json.dumps({"sha": sha})
         if args[:3] == ("--method", "POST", "repos/o/r/git/refs"):
             name = fields["ref"].removeprefix("refs/tags/")
+            if self.objects.get(fields["sha"], fields["sha"]) in self.forbidden:
+                raise versioning.ApiError("gh: Resource not accessible by integration (HTTP 403)")
             if self.blocked:
                 raise versioning.ApiError("gh: Reference update failed (HTTP 422)")
             if name in self.refs:
@@ -277,6 +306,21 @@ class TestCreateTag:
         assert str(error.value).startswith("建 tag v0.2.0.315 失敗：gh: Reference update failed (HTTP 422)。")
         assert "取消勾選 Restrict creations" in str(error.value)
 
+    def test_refused_by_github_says_why(self):
+        # #391 合併後的執行：第 315 個 commit 的 workflow 和 main 最新的不同，GitHub 回 403
+        api = FakeApi(forbidden={"c315"}, blocked=True)
+        with pytest.raises(versioning.TagForbidden) as error:
+            versioning.create_tag(api, "o/r", "v0.2.0.315", "c315")
+        assert str(error.value).startswith(
+            "建 tag v0.2.0.315 失敗：gh: Resource not accessible by integration (HTTP 403)。")
+        assert ".github/workflows 和 main 最新的 commit 不同" in str(error.value)
+        assert "Restrict creations" not in str(error.value)
+
+    def test_refused_but_the_tag_is_already_there(self):
+        # 不知道 GitHub 先查權限還是先查 tag 在不在：已經指向同一個 commit 就算建好了
+        api = FakeApi({"v0.2.0.315": "c315"}, forbidden={"c315"})
+        assert versioning.create_tag(api, "o/r", "v0.2.0.315", "c315") is False
+
 
 class TestTagPackage:
     URL = "https://github.com/o/r/actions/runs/1"
@@ -299,6 +343,16 @@ class TestTagPackage:
         with pytest.raises(ValueError, match="不是 c316 的包版 tag"):
             versioning.tag_package(FakeApi(), "o/r", _chain(316), tags, BASE, "v0.2.1.316", self.URL)
 
+    def test_refused_package_tag_says_to_press_again_on_the_latest_main(self):
+        # 按下之後、建 tag 之前，main 又合併了改 workflow 的 PR
+        api = FakeApi(forbidden={"c316"})
+        with pytest.raises(ValueError) as error:
+            versioning.tag_package(api, "o/r", _chain(316), [_commit_tag(316)], BASE, "v0.2.1.316", self.URL)
+        assert "Resource not accessible by integration" in str(error.value)
+        assert str(error.value).endswith("。在最新的 main 上重新按一次「發測試版」")
+        assert not isinstance(error.value, versioning.TagForbidden)
+        assert api.refs == {}
+
     def test_stale_version_fails(self):
         # version job 算完之後又包過版（例如很久以後才重新執行）：不建一個 C 重複的 tag
         tags = [_package_tag(315, 1)]
@@ -320,6 +374,52 @@ class TestCli:
         head = _git(repo, "rev-parse", "HEAD")
         assert api.refs == {"v0.2.0.4": head}
         assert capsys.readouterr().out == f"{head}\tv0.2.0.4\t建立\n"
+
+    def test_a_commit_refused_after_a_workflow_change_is_left_as_a_gap(self, repo, monkeypatch, capsys):
+        # 第 4 個 commit 的 tag 沒打成，之後合併了改 workflow 的第 5 個：GitHub 不讓內建權杖在第 4 個上建 tag
+        monkeypatch.setattr(versioning, "FIRST_NUMBER", 4)
+        old = _git(repo, "rev-parse", "HEAD")
+        head = _commit(repo, WORKFLOW, "on: push\n")
+        api = FakeApi(forbidden={old})
+        assert versioning.main(["commit-tags", "HEAD", "--create", "--repo", "o/r"], run=_runner(repo), api=api) == 0
+        assert api.refs == {"v0.2.0.5": head}
+        out = capsys.readouterr().out.splitlines()
+        assert out == [f"{old}\tv0.2.0.4\t留空號", versioning.gap_warning(Version(0, 2, 0, 4), [WORKFLOW]),
+                       f"{head}\tv0.2.0.5\t建立"]
+
+    def test_gap_warning_is_a_github_workflow_command(self):
+        line = versioning.gap_warning(Version(0, 2, 0, 315), [".github/workflows/first-launch.yml",
+                                                               ".github/workflows/release.yml"])
+        command, title_and_message = line.split(" ", 1)
+        assert command == "::warning"
+        title, message = title_and_message.removeprefix("title=").split("::", 1)
+        assert title == "留空號 v0.2.0.315"  # 屬性裡不能有半形的逗號與冒號
+        assert "（first-launch.yml、release.yml）" in message
+        assert not any(char in line for char in "%\r\n")  # 這些要跳脫，不要出現
+
+    @pytest.mark.parametrize("which", ["same-workflows", "head"])
+    def test_refusals_that_a_gap_cannot_explain_stop(self, repo, monkeypatch, capsys, which):
+        # 拒絕的 commit 的 workflow 和這次合併的一樣（含它就是這次合併的）：例如權限被拿掉，停下來
+        monkeypatch.setattr(versioning, "FIRST_NUMBER", 4)
+        old = _git(repo, "rev-parse", "HEAD")
+        head = _commit(repo, "five.txt", "five")
+        refused, name = (old, "v0.2.0.4") if which == "same-workflows" else (head, "v0.2.0.5")
+        api = FakeApi(forbidden={refused})
+        assert versioning.main(["commit-tags", "HEAD", "--create", "--repo", "o/r"], run=_runner(repo), api=api) == 1
+        assert f"失敗：建 tag {name} 失敗：gh: Resource not accessible by integration" in capsys.readouterr().err
+        assert head not in api.refs.values()
+
+    def test_other_errors_after_a_gap_still_stop(self, repo, monkeypatch, capsys):
+        # 這個 PR 合併時的情形：第 315 個留空號，第 316 個被還限制建立的規則擋下，要改設定再重新執行
+        monkeypatch.setattr(versioning, "FIRST_NUMBER", 4)
+        old = _git(repo, "rev-parse", "HEAD")
+        _commit(repo, WORKFLOW, "on: push\n")
+        api = FakeApi(forbidden={old}, blocked=True)
+        assert versioning.main(["commit-tags", "HEAD", "--create", "--repo", "o/r"], run=_runner(repo), api=api) == 1
+        captured = capsys.readouterr()
+        assert captured.out.startswith(f"{old}\tv0.2.0.4\t留空號\n")
+        assert "失敗：建 tag v0.2.0.5 失敗：gh: Reference update failed" in captured.err
+        assert "取消勾選 Restrict creations" in captured.err
 
     def test_create_needs_the_repo(self, repo, capsys):
         assert versioning.main(["commit-tags", "HEAD", "--create"], run=_runner(repo)) == 1

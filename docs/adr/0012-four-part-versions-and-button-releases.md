@@ -18,6 +18,7 @@ date: 2026-12-07
 ## tag
 
 - **commit 的 tag**（lightweight）：每次合併到 main，由「合併時打 tag」（`.github/workflows/tag-main.yml`）建。從 main 的第 315 個 commit 開始，之前的不補；某次執行失敗或被取代時，下一次從最新的往回補。
+- **留空號**：GitHub 不讓 Actions 內建權杖（`GITHUB_TOKEN`）在 `.github/workflows` 和 main 最新的 commit 不同的 commit 上建 tag（HTTP 403）。合併時當場建不受影響；往回補時碰到這種 commit 就不建，在那次執行留一個警告，繼續建後面的，版本號照算、那個號碼空著。第一個空號是 `v0.2.0.315`（#390 的合併）：它那次被「v* tag」規則擋下，#391 又改了 workflow。所以某次沒打成時，要在下一個改 `.github/workflows` 的 PR 合併前重新執行，才補得回來。GitHub 沒有文件寫這條規則：這是從 2026-12-07 的兩次執行（同樣的權限，第 315 個 commit 還是最新的時候只被規則擋下，#391 合併後變成 403）和外部的實測（blinkbitcoin/shared-workflows 的 issue #29）推論的。
 - **包版 tag**（annotated）：按下「發測試版」時就建，不等建置完，建置期間合併的 commit 才會帶新的 C。和同一個 commit 的 commit tag 並存（`v0.2.0.315` 與 `v0.2.1.315`）。
 - 「v* tag」規則拿掉「限制建立」，保留「限制更新、刪除」：GitHub Actions 加不進規則的可略過名單，不拿掉就建不了 tag；保留更新與刪除的限制，tag 建了就不能移動或刪除，版本號和 commit 的對應永遠不變。這個設定只有使用者能改。
 - 用 GitHub Actions 內建權杖（`GITHUB_TOKEN`）建的 tag 不會觸發任何 workflow，推 tag 也不再發布任何東西。
@@ -43,7 +44,8 @@ date: 2026-12-07
 - 使用者看到的版本從 `v0.1.0` 直接跳到 `v0.2.1.N`，不會有 0.2.0 的包：包版一定讓 C 加 1，`v0.2.0.N` 只出現在 commit 上。
 - 改了 #24 的共識「標示 beta」：正式版的標題不寫 beta，還在測試中的 Pre-release 標「（測試中）」。
 - Tags 分頁每次合併多一個 tag。commit 的 tag 和包版 tag 寫法一樣，分辨要看有沒有對應的 Release，或 tag 是不是 annotated。
+- commit 的 tag 不保證每個 N 都有（見上面的「留空號」）：要找某個 N 的 commit，數 `git rev-list --first-parent main`，不靠 tag。
 - 包版沒做完又不重新執行時，包版 tag 留著、沒有 Release，那個 C 就跳過不用；在同一次執行重新執行失敗的 job，或同一個 commit 再按一次「發測試版」，都沿用同一個版本號。
-- 按下「發測試版」到包版 tag 建好之間還有一兩分鐘（估計，要算版本號、抓完整的歷史）：這段時間合併的 commit，tag 可能還帶舊的 C。只影響外觀，N 永遠正確。
+- 按下「發測試版」到包版 tag 建好之間還有一兩分鐘（估計，要算版本號、抓完整的歷史）：這段時間合併的 commit，tag 可能還帶舊的 C。只影響外觀，N 永遠正確。這段時間合併了改 `.github/workflows` 的 PR 時，包版 tag 會被 GitHub 拒絕（同上面的「留空號」），那次不會發布（發布要等包版 tag 建好），要在最新的 main 上重新按一次。
 - 四段的版本號不是 SemVer：不寫進 `frontend/package.json`（node-semver 判定無效），轉正式版時明確帶 `make_latest=true`（GitHub 只有 `legacy` 才照 SemVer 比）。`Mimiji.exe` 的檔案版本剛好是四個數字，每段最大 65534（`build_release.ps1` 的 `ConvertTo-FileVersion`）；不做安裝檔（ADR 0004），MSI 只用前三段的限制不影響。
 - 有人提議改版本號的寫法或發布的方式時，先回頭看這份決策。
