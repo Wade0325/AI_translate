@@ -7,10 +7,15 @@
   最大的 C」，還沒包過版時是 0。A 或 B 一變，C 從 0 重來，N 照算。
 
 兩種 tag 都寫成 vA.B.C.N：
-- commit 的 tag（lightweight）：.github/workflows/tag-main.yml 在每次合併到 main 時建，例如 v0.2.0.315。
+- commit 的 tag（lightweight）：.github/workflows/tag-main.yml 在每次合併到 main 時建，例如 v0.2.0.316。
 - 包版 tag（annotated，訊息寫著是哪一次發測試版建的）：.github/workflows/release.yml（發測試版）在按下按鈕時
-  建，例如 v0.2.1.315，和同一個 commit 的 v0.2.0.315 並存。每個包版 tag 對應一個 GitHub Release；
+  建，例如 v0.2.1.316，和同一個 commit 的 v0.2.0.316 並存。每個包版 tag 對應一個 GitHub Release；
   那次包版沒做完又不重新執行時，tag 留著、沒有 Release，那個 C 就跳過不用。
+
+commit 的 tag 可能留空號：GitHub 不讓 Actions 內建權杖（GITHUB_TOKEN）在 .github/workflows 和 main 最新的
+commit 不同的 commit 上建 tag（見下面的 FORBIDDEN）。往回補的時候碰到這種 commit 就不建、印一個警告，繼續建
+後面的；版本號照算，那個號碼空著。例如 v0.2.0.315（#390 的合併）：它那次被「v* tag」規則擋下，#391 又改了
+workflow，就再也建不了。
 
 只用標準函式庫：workflow 用 runner 內建的 Python 執行。建 tag 呼叫 gh（GitHub 的 runner 內建）。
 
@@ -51,11 +56,23 @@ MAX_PART = 65534
 _NUMBER = r"(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{_NUMBER}\.{_NUMBER}\.{_NUMBER}\.{_NUMBER}")
 
-# 包版 tag 的建立者：GitHub Actions 內建權杖（GITHUB_TOKEN）的身分
 # 「v* tag」規則還限制建立時，建 ref 的 API 回的訊息（2026-12-07 #390 合併時的第一次執行實際碰到，HTTP 422）
 RULESET_REJECTED = "Reference update failed"
 RULESET_HINT = ("。常見的原因是 repo 的「v* tag」規則還限制建立：GitHub Actions 加不進可略過名單，要在 Settings → "
                 "Rules → Rulesets 取消勾選 Restrict creations（保留更新與刪除的限制，ADR 0012），再重新執行")
+
+# GitHub 不讓內建權杖建 tag 時，建 ref 的 API 回的訊息（HTTP 403）。2026-12-07 #391 合併後的執行實際碰到：要補打的
+# 第 315 個 commit 的 .github/workflows 和 main 最新的 commit 不同（#391 改了 release.yml、加了 first-launch.yml）；
+# 前一次在它還是最新的 commit 時，同樣的權限只被規則擋下（422）。GitHub 沒有文件寫這條規則；外部的實測
+# （blinkbitcoin/shared-workflows 的 issue #29）是：新的 tag 指向的 commit 的 .github/workflows 和預設分支最新的
+# commit 有任何不同，GitHub 就當成要新增或修改 workflow，而內建權杖沒有 workflows 權限。所以合併時當場建不受影響，
+# 事後補打的 commit 只要之後改過 workflow 就建不了。GitHub 先查這條，才查「v* tag」規則
+FORBIDDEN = "Resource not accessible by integration"
+FORBIDDEN_HINT = ("。常見的原因是這個 commit 的 .github/workflows 和 main 最新的 commit 不同（之後又合併了改 workflow 的 PR）："
+                  "GitHub 不讓 Actions 的內建權杖在這種 commit 上建 tag")
+WORKFLOWS = ".github/workflows"
+
+# 包版 tag 的建立者：GitHub Actions 內建權杖（GITHUB_TOKEN）的身分
 TAGGER_NAME = "github-actions[bot]"
 TAGGER_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -140,6 +157,11 @@ def read_tags(run: Git = git) -> list[Tag]:
     return tags
 
 
+def workflow_changes(commit: str, head: str, run: Git = git) -> list[str]:
+    """commit 和 head 之間 .github/workflows 底下不同的檔案（新增、刪除、修改都算），沒有不同時是空的。"""
+    return run("diff-tree", "-r", "--name-only", commit, head, "--", WORKFLOWS).splitlines()
+
+
 def check_base(base: tuple[int, int], tags: Iterable[Tag]) -> None:
     """BASE 不能比已經有的 tag 的 A.B 小（版本號只能往前）。"""
     newest = max((tag.version.base for tag in tags), default=None)
@@ -207,6 +229,10 @@ class ApiError(Exception):
     """gh api 失敗（HTTP 錯誤或連不上）。"""
 
 
+class TagForbidden(ValueError):
+    """GitHub 不讓內建權杖建這個 tag（HTTP 403）：通常是 commit 的 .github/workflows 和 main 最新的 commit 不同。"""
+
+
 Api = Callable[..., str]
 
 
@@ -222,7 +248,8 @@ def create_tag(api: Api, repo: str, name: str, commit: str, message: str | None 
     """在 commit 上建 tag：message 是 None 時建 lightweight 的 commit tag，否則建 annotated 的包版 tag。
 
     回傳 True 表示這次建的。同名的 tag 已經指向同一個 commit 時（例如重新執行）不重建，回傳 False；
-    指向別的 commit 時丟 ValueError。tag 建了就不能移動或刪除（「v* tag」規則限制更新與刪除）。
+    指向別的 commit 時丟 ValueError。GitHub 不讓內建權杖建（HTTP 403）時丟 TagForbidden，由呼叫的地方決定
+    留空號還是停下來。tag 建了就不能移動或刪除（「v* tag」規則限制更新與刪除）。
     """
     target = commit
     try:
@@ -237,6 +264,8 @@ def create_tag(api: Api, repo: str, name: str, commit: str, message: str | None 
         try:
             existing = json.loads(api(f"repos/{repo}/commits/tags/{name}"))["sha"]
         except ApiError:
+            if FORBIDDEN in str(error):
+                raise TagForbidden(f"建 tag {name} 失敗：{error}{FORBIDDEN_HINT}") from error
             hint = RULESET_HINT if RULESET_REJECTED in str(error) else ""
             raise ValueError(f"建 tag {name} 失敗：{error}{hint}") from error
         if existing != commit:
@@ -261,7 +290,19 @@ def tag_package(api: Api, repo: str, chain: Sequence[str], tags: Sequence[Tag], 
     if reused or str(version) != name:
         raise ValueError(f"現在算出的版本號是 {version}，不是 {name}：重新按一次「發測試版」")
     message = f"包版：Mimiji {name}\n\n由「發測試版」建立：{run_url}"
-    return create_tag(api, repo, name, head, message)
+    try:
+        return create_tag(api, repo, name, head, message)
+    except TagForbidden as error:
+        # 按下之後 main 又合併了改 workflow 的 PR：這個 commit 已經包不了版，包最新的 main
+        raise ValueError(f"{error}。在最新的 main 上重新按一次「發測試版」") from error
+
+
+def gap_warning(version: Version, changed: Sequence[str]) -> str:
+    """留空號時印的 GitHub Actions 警告（::warning::），會顯示在那次執行的摘要。"""
+    files = "、".join(path.removeprefix(f"{WORKFLOWS}/") for path in changed)
+    return (f"::warning title=留空號 {version}::{version} 不建：這個 commit 的 {WORKFLOWS}（{files}）和 main 最新的 "
+            f"commit 不同，GitHub 不讓 Actions 的內建權杖在這種 commit 上建 tag。版本號照算，這個號碼空著，"
+            f"後面的照常建（ADR 0012）")
 
 
 def _released(path: Path | None) -> set[str]:
@@ -298,11 +339,22 @@ def main(argv: Sequence[str] | None = None, *, run: Git = git, api: Api = gh_api
             if not plan:
                 print(f"沒有要補打的 commit tag（{args.commit} 是 main 的第 {len(chain)} 個 commit）", file=sys.stderr)
             for commit, version in plan:
-                if args.create:
-                    created = create_tag(api, args.repo, str(version), commit)
-                    print(f"{commit}\t{version}\t{'建立' if created else '已經有了'}")
-                else:
+                if not args.create:
                     print(f"{commit}\t{version}")
+                    continue
+                try:
+                    created = create_tag(api, args.repo, str(version), commit)
+                except TagForbidden:
+                    # workflow 和這次合併的 commit 一樣還被拒絕，留空號解決不了，停下來：例如 tag-main.yml 的
+                    # contents: write 被拿掉。main 在這次執行開始後又合併了改 workflow 的 PR 時也會停在這裡，
+                    # 下一次執行會把它留空號
+                    changed = workflow_changes(commit, chain[0], run)
+                    if not changed:
+                        raise
+                    print(f"{commit}\t{version}\t留空號")
+                    print(gap_warning(version, changed))
+                    continue
+                print(f"{commit}\t{version}\t{'建立' if created else '已經有了'}")
             return 0
         if args.command == "package":
             version, existing = plan_package(chain, tags, base, _released(args.released))
