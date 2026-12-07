@@ -13,7 +13,7 @@
    - 不要在 worktree 啟動第二套 Docker stack：容器名稱與埠號是固定的，會和使用者正在跑的那套衝突。
 4. **PR 內文**：照 `.github/pull_request_template.md` 的段落寫；用 `--body-file` 開 PR 時範本不會自動套用，用 `pr` skill 時照範本開頭寫的對應。CI 檢查「使用者看得到的變更」那一段有內容。
    - 改到畫面時，「畫面」貼錄影比對的步驟摘要（輸出的 `summary.md`），寫出不同的地方是不是預期的；手動操作的部分寫出點了什麼、看到什麼。`logs/` 有本機的路徑，不貼。沒有改到畫面就寫「無畫面變更」。
-   - 動到下列路徑的 PR 是單向門，內文要標明：`CLAUDE.md`、`docs/agents/`、`.githooks/`、`.gitattributes`、`.github/`、`.gitignore`、進版控的 `.claude/` 檔案；閘門的設定 `tools/check.py`、`tools/typecheck_py.py`、`tools/ratchet.py`、`ruff.toml`、`pytest.ini`、`frontend/eslint.config.js`、`pyrightconfig.json`、`.basedpyright/baseline.json`、`backend/typings/`、`frontend/tsconfig.json`；錄影比對的判定 `frontend/recordings/compare.js`、`frontend/recordings/lib/`；依賴 `backend/requirements*.txt`、`frontend/package.json`、`frontend/package-lock.json`；`migrations/`、`build_release.ps1`。CI 照這份清單在 PR 上留言列出動到的檔案（`tools/pr_checks.py`）。單向門一樣由代理自己驗證、自己合併：在「證據」寫明怎麼驗證，例如用全新的無頭 session 實測設定與 hook。
+   - 動到下列路徑的 PR 是單向門，內文要標明：`CLAUDE.md`、`docs/agents/`、`.githooks/`、`.gitattributes`、`.github/`、`.gitignore`、進版控的 `.claude/` 檔案；閘門的設定 `tools/check.py`、`tools/typecheck_py.py`、`tools/ratchet.py`、`ruff.toml`、`pytest.ini`、`frontend/eslint.config.js`、`pyrightconfig.json`、`.basedpyright/baseline.json`、`backend/typings/`、`frontend/tsconfig.json`；錄影比對的判定 `frontend/recordings/compare.js`、`frontend/recordings/lib/`；依賴 `backend/requirements*.txt`、`frontend/package.json`、`frontend/package-lock.json`；`migrations/`、`build_release.ps1`；版本號的算法 `tools/versioning.py`（建了的 tag 不能移動或刪除）。CI 照這份清單在 PR 上留言列出動到的檔案（`tools/pr_checks.py`）。單向門一樣由代理自己驗證、自己合併：在「證據」寫明怎麼驗證，例如用全新的無頭 session 實測設定與 hook。
 5. **合併**：ruleset 是唯一的關卡，對代理沒有例外。
    1. 等 `gh pr checks <PR> --watch` 全綠，綠燈之後才回報；紅燈就讀 CI 的日誌自己修，在自己的環境只重跑失敗的那一項（`tools/check.py <項目>`），push 後回到 1。等很久時放到背景執行並設逾時；結束前停掉自己啟動的背景指令。
    2. 狀態是 `BEHIND` 時執行 `gh pr update-branch`，回到 1。
@@ -34,4 +34,4 @@
   - 評測集的錯字率照 `docs/adr/0009` 判定：同一種語言的片段合起來，錯字率或 cpMER 比基準高就是回歸，即使事先寫成預期差異也停下來，等使用者明確接受並在 PR 上記下理由。
   - PR 留言附比對結果：commit、片段與 SHA-256、設定、每種輸出格式是否相同，以及錯字率。評測摘要貼 `tools.eval summary` 預設的輸出，不加 `--show-private`：標準答案註明「不公開」的片段，名稱與數字都不寫上 GitHub（`docs/adr/0009`）。
 - **資料表結構**：改到 `models.py` 的欄位或 `migrations/` 時，自動遷移補不了的變更，Postgres 要附 `migrations/` 的 SQL，免安裝版（SQLite）要把升級步驟做進程式，讓升級測試（#48）保持綠燈；不要為了讓測試變綠而改寫既有的凍結 schema。PR 內文寫明使用者要執行的步驟；需要使用者執行 SQL 的，等使用者執行並回報後再合併。不要對使用者的資料庫（Docker 的 Postgres、免安裝版的 `data/app.db`）執行遷移或改結構的 SQL。
-- **tag**：只推分支，不建立、不推送任何 tag。`v*` tag 一推就會公開發布 Release，由使用者自己推。
+- **tag 與發版**：只推分支，不在本機或用 git 建立、推送任何 tag。commit 的 tag 由「合併時打 tag」（`tag-main.yml`）在合併到 main 時自動建立，包版 tag 由「發測試版」建立（`docs/adr/0012`）。「發測試版」與「轉正式版」只在使用者在 thread 明確要求時才觸發：Pre-release 一發就公開，轉正式版會換掉 Latest。「發測試版」的試跑（`dry_run`）不建 tag、不發布，可以自己跑。

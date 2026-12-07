@@ -1,6 +1,6 @@
 """app 的版本號（#85）。
 
-版本號只在建置時注入：build_release.ps1 把發布的 tag（例如 v0.1.0-beta.1）寫進發布包的
+版本號只在建置時注入：build_release.ps1 把版本號（例如 v0.2.1.315，ADR 0012）寫進發布包的
 backend/VERSION。repo 裡沒有這個檔案，所以從原始碼執行（Docker 模式、開發）時版本號是 dev。
 
 app 不會自己檢查更新（#85）：設定頁顯示這個版本號，旁邊放 GitHub Releases 的連結，使用者

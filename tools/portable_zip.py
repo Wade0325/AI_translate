@@ -219,6 +219,12 @@ def exe_problems(info: ExeInfo | None, name: str, version: str | None) -> list[s
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+", file_version) or file_version != info.file_version:
         problems.append(f"{name} 的檔案版本是「{file_version}」（數字的是 {info.file_version}），"
                         "應該是 4 個數字，兩者相同")
+    # 發版的版本號 vA.B.C.N（ADR 0012）：檔案版本就是這四個數字（build_release.ps1 的 ConvertTo-FileVersion）
+    release = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)", version or "")
+    if release is not None:
+        expected = ".".join(str(int(part)) for part in release.groups())
+        if info.file_version != expected:
+            problems.append(f"{name} 的檔案版本是 {info.file_version}，版本號 {version} 應該是 {expected}")
     if info.icons < 1:
         problems.append(f"{name} 沒有圖示")
     return problems

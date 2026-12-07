@@ -69,7 +69,7 @@
 
 Mimiji 只發布 Windows 免安裝版：下載 zip、解壓縮就能用。本機轉錄另外需要 Microsoft Visual C++ 可轉散發套件（見[系統需求](#-系統需求)）。
 
-1. 到 [**Releases**](https://github.com/Wade0325/AI_translate/releases) 下載最新的 `Mimiji-vX.Y.Z-win64.zip`。
+1. 到 [**Releases**](https://github.com/Wade0325/AI_translate/releases) 下載標 **Latest** 的正式版裡的 `Mimiji-v<版本號>-win64.zip`，例如 `Mimiji-v0.2.1.315-win64.zip`。標 **Pre-release** 的是還在測試中的版本（標題寫「測試中」），想幫忙測試再下載；還沒有正式版時，下載最新的 Pre-release。標題寫「未通過，請勿使用」的不要下載。
 2. 解壓到任意位置（建議路徑不含中文與空白）。
 3. 雙擊 **`Mimiji.exe`**，會開一個黑色視窗。
    - 首次啟動會自動下載執行環境（約 3.5 GB，含 PyTorch），視網速需要數分鐘到數十分鐘；中斷後重新執行，會從中斷的地方接著下載。沒有 NVIDIA 顯卡的電腦也一樣會下載這些，只用 Gemini 時其中大部分用不到。
@@ -218,7 +218,7 @@ Issue 是公開的，任何人都看得到：
 
 ## 🚧 已知限制
 
-目前是測試版，下面這些還沒做，之後的版本處理：
+目前還在公開測試期（版本號開頭是 0），下面這些還沒做，之後的版本處理：
 
 - **長音檔的說話者編號**：本機一次能處理的長度約 70 分鐘，顯卡記憶體較小時更短；更長的音檔分段轉錄，每一段各自分離說話者，合併時再用說話者嵌入（CAM++，比對每位說話者的聲音特徵）把同一個人配成同一個說話者編號。聲音相近的兩個人可能被配成同一個編號；在某一段只說了一兩句短話的人，可能在那一段拿到新的編號。說話者嵌入用不了時（例如它的模型權重壞了），後面的段的人一律換成新的編號，不和前一段的人共用。Gemini 的音檔去掉靜音之後超過 15 分鐘時也分段轉錄，每一段是分開的請求，Gemini 看不到前一段，同一個人在不同段可能被標成不同的說話者，合併時一樣用說話者嵌入對齊。Gemini 的片段多半只寫開始時間，取聲音特徵時以下一個片段的開始當結束，Gemini 寫的時間不準時比較容易配錯。只用 Gemini、沒下載過本機模型時，第一次對齊會先下載說話者嵌入的權重（見[資料與隱私](#-資料與隱私)）；說話者嵌入用不了時（例如下載不到權重，或 PyTorch 載入失敗），後面的段一樣換成新的編號。
 - **長音檔的接續**：本機的模型轉長音檔時，可能輸出約 16k token 就自己停下（實測日文 ASMR 約 50 分鐘、中文對話約 45 分鐘；朗讀的音檔 61 分鐘也可能一次轉完）。說話很密的錄音（例如多人快速對答的議會質詢）也可能在結尾之前用完一次能輸出的量。停下之後還有聲音時，app 會從停下的地方往前約 2 分鐘再轉錄一次並接回，一段最多接續 4 次；重疊的部分用來去掉重複的句子、對上說話者編號。接續的那一段是另外做說話者分離的，可能把同一個人分成兩位（例如語氣變了）；換了語氣之後在重疊的那 2 分鐘裡還說了一句以上時，兩位都會配回原來的編號。重疊的那 2 分鐘裡這個人沒說話或只說了一兩個字，或語氣在那之後才變時，接續段先給他新的說話者編號，合併時再用說話者嵌入比對聲音，配得上就換回原來的編號。接續失敗或一直卡在同一個地方時，畫面會寫出從哪裡起可能沒有轉錄到（見「使用教學」的步驟 4）。Gemini 目前不接續。
@@ -464,32 +464,57 @@ node recordings/compare.js --flow correction   # HEAD 與 origin/main 的分岔�
 ### 建置 Windows 免安裝發布包
 
 ```powershell
-.\build_release.ps1 -Version v1.2.3
+.\build_release.ps1 -Version v0.2.1.315
 ```
 
-產出 `build\Mimiji-v1.2.3-win64.zip`（約 150 MB —— Python 依賴不進 zip，
+產出 `build\Mimiji-v0.2.1.315-win64.zip`（約 150 MB —— Python 依賴不進 zip，
 由使用者首次啟動時以隨包 `uv` 依 `backend/requirements-standalone.txt` 自動下載）。
 其中佔九成下載量的 torch 由啟動器與 `start.py` 先以 `bin\prefetch_wheels.py`（`tools/portable/prefetch_wheels.py`）下載到 `runtime\downloads\`：斷線時可以從中斷的地方接著下載，網址、大小與 SHA-256 釘在那支程式裡，換 torch 的版本時一起換（測試會檢查）。uv 再以 `--find-links` 從那裡安裝，裝好後刪掉。
-啟動器 `Mimiji.exe`（`tools/launcher.cs`）用 Windows 內建的 `csc` 編譯，帶著圖示 `tools/portable/mimiji.ico`（換圖示時換掉這個檔，要有 16、32、48 與 256 像素）與版本資訊：檔案總管的「內容 → 詳細資料」顯示產品名稱 Mimiji、產品版本（`-Version` 原樣，例如 `v0.1.0-rc.1`）與檔案版本。檔案版本只能是 4 個數字，所以 `vX.Y.Z` 開頭的版本號取 `X.Y.Z.0`（`-rc.1` 這類標記不進檔案版本），`dev` 等其他寫法是 `0.0.0.0`，規則寫在 `build_release.ps1` 的 `ConvertTo-FileVersion`。
+啟動器 `Mimiji.exe`（`tools/launcher.cs`）用 Windows 內建的 `csc` 編譯，帶著圖示 `tools/portable/mimiji.ico`（換圖示時換掉這個檔，要有 16、32、48 與 256 像素）與版本資訊：檔案總管的「內容 → 詳細資料」顯示產品名稱 Mimiji、產品版本（`-Version` 原樣，例如 `v0.2.1.315`）與檔案版本。檔案版本只能是 4 個數字：發版的版本號 `vA.B.C.N` 照原樣取這四個數字（`v0.2.1.315` 是 `0.2.1.315`），改版前的三段寫法 `vX.Y.Z` 取 `X.Y.Z.0`，`dev`、`ci` 等其他寫法是 `0.0.0.0`，規則寫在 `build_release.ps1` 的 `ConvertTo-FileVersion`。
 發布包裡給使用者看的 `README.txt`，以及手動啟動用的 `start.bat` 與 `start.py` 放在 `tools/portable/`，建置時複製進去（`README.txt` 的 `{VERSION}` 換成版本號，`start.py` 放進 `bin\`）。`start.bat` 只能有 ASCII：cmd 遇到中文會讀錯下一行，所以它只用隨包的 Python 執行 `bin\start.py`，佈建、啟動與訊息都寫在 `start.py`。`start.py` 和啟動器用同名的 mutex 與 `data\launcher-url.txt` 互相擋住，同一個資料夾合起來只跑一個伺服器：伺服器啟動時會先把「處理中」的任務記成失敗才綁埠，第二個實例就算綁不到埠也已經記了。伺服器也和啟動器一樣放進 Job Object，只結束 `start.py` 時伺服器跟著結束。
 首次佈建成功後，啟動器與 `start.py` 都刪掉 `runtime\Lib\site-packages\torch\lib\*.lib`（約 2.8 GB，只有編譯要連結 torch 的 C++ 擴充時才用得到，#239 實測刪掉前後輸出相同），已佈建時每次啟動也補刪；刪不掉時照樣啟動。
 要在 git 的工作目錄裡、裝好 git 才能建置：後端只用 `git archive` 取白名單（腳本裡的 `$BackendPaths`）已經 commit 的檔案，沒進版控的東西不會被打包；白名單裡有還沒 commit 的改動或新檔時，建置會停下來，請先 commit 或 stash。
 Python embeddable、`uv` 與 ffmpeg 都釘版並驗 SHA-256，下載快取在 `build\cache\`；快取裡的檔案雜湊不符時會刪掉重新下載。
-推 `v*` tag（`vX.Y.Z`，可以接 `-rc.1` 之類的標記）時 GitHub Actions（`.github/workflows/release.yml`）會先跑一次完整的 CI，通過後在 Windows 建置，先建草稿 Release、上傳附件，確認附件齊全、大小與 SHA-256 都對之後，才以 prerelease 公開；標題與 release notes 標 beta，release notes 的「已知限制」取自本 README 的[已知限制](#-已知限制)。任何一步失敗都只留下草稿，workflow 會刪掉它（tag 不動），不會半發布。附件、標題與 release notes 由 `tools/release_assets.py` 產生與檢查。
 CI 的 `portable` job 在每個 PR 上也用 Windows 建置一次（不上傳、不發布），並用 `tools/portable_zip.py` 檢查 zip：檔名與最上層資料夾是 `Mimiji`、第 7 步清單裡的檔案都在、`backend\` 只有白名單裡的檔案，而且沒有使用者的音檔、資料庫、`.env` 等執行期資料；`Mimiji.exe` 的產品名稱、版本與圖示也在這裡檢查。日誌裡會列出 zip 的完整內容。
-
-發版的 tag 由維護者自己推，代理不推 tag（[`docs/agents/merging.md`](docs/agents/merging.md)）。repo 有一條 ruleset 禁止所有人建立、更新與刪除 `v*` tag，免得誤推一個 tag 就公開發布，所以發版時照這個順序：
-1. 到 [Settings → Rules → Rulesets](https://github.com/Wade0325/AI_translate/settings/rules) 把限制 `v*` tag 的那條暫時停用（Enforcement status 改成 Disabled）。
-2. 只推要發的那一個 tag：`git push origin refs/tags/vX.Y.Z`。不要用 `git push --tags`，本機其他的 `v*` tag 會一起推上去，每一個都會發一次 Release。
-3. 推完就把那條 ruleset 改回 Active。`release.yml` 只在已經存在的 tag 上建 Release，不會建立或改動 tag。
-4. 要刪掉或移動 tag 時，一樣先停用、做完再改回。發版中途失敗時：只是暫時性的錯誤（例如網路），在 Actions 重新執行失敗的 job 就好，不必動 tag；要改程式才能修時，tag 還指向舊的 commit，修好合併後要刪掉這個 tag 再推到新的 commit，或改發下一個版本號。
 
 發布包附上授權文件（#274）：Mimiji 的 `LICENSE.txt` 與 `NOTICE.txt`，以及第三方元件的 `THIRD_PARTY_NOTICES.txt` 與 `licenses\`（原稿在 [`tools/portable/`](tools/portable/THIRD_PARTY_NOTICES.txt)）。元件換版時一起更新：
 - Python、`uv` 或 ffmpeg 升版：改 `THIRD_PARTY_NOTICES.txt` 寫的版本與來源，以及 `tools/portable/licenses/` 裡它們的授權全文；ffmpeg 另外改 `build_release.ps1` 的 `$FfmpegCommit` 與 `$BtbnCommit`。建置時會核對 Python 與 ffmpeg 自己附的授權檔，和 `licenses/` 裡的不同就停下來。
 - ffmpeg 或 `uv` 升版：在 repo 根目錄執行 `python -m tools.third_party_licenses`（要連網），重新產生 ffmpeg 靜態連入的函式庫與 Rust 套件的授權清單（`licenses/ffmpeg/libraries.txt`、`licenses/ffmpeg/rust-crates.txt`、`licenses/uv/crates.txt`）。它只解析 BtbN 的建置腳本、不執行；沒有重新產生時測試會紅燈。
 - 新增、移除或升級前端依賴：`npm ci --prefix frontend` 之後執行 `python tools/npm_licenses.py`，重新產生 `tools/portable/licenses/frontend/npm-packages.txt`；沒有重新產生時測試會紅燈。
 
-FFmpeg 的原始碼要附在發布包所在的同一個 GitHub Release。建置之後在 repo 根目錄執行 `python -m tools.release_assets prepare <版本> build\release-assets`，準備發版的全部附件並驗證：發布包、BtbN 的 build zip、對應 commit 的 FFmpeg 原始碼、BtbN 的建置腳本（後三個由 `tools/ffmpeg_sources.py` 準備），以及涵蓋全部附件的 `SHA256SUMS`；`python -m tools.release_assets check <版本> build\release-assets` 檢查附件齊全。CI 的 `portable` job 每個 PR 都用版本 `ci` 跑這兩步，`release.yml` 發版時跑同樣的兩步再上傳。
+FFmpeg 的原始碼要附在發布包所在的同一個 GitHub Release。建置之後在 repo 根目錄執行 `python -m tools.release_assets prepare <版本> build\release-assets`，準備發版的全部附件並驗證：發布包、BtbN 的 build zip、對應 commit 的 FFmpeg 原始碼、BtbN 的建置腳本（後三個由 `tools/ffmpeg_sources.py` 準備），以及涵蓋全部附件的 `SHA256SUMS`；`python -m tools.release_assets check <版本> build\release-assets` 檢查附件齊全。CI 的 `portable` job 每個 PR 都用版本 `ci` 跑這兩步，發測試版（`release.yml`）時跑同樣的兩步再上傳。
+
+### 版本號與發版
+
+版本號寫成 `vA.B.C.N`，例如 `v0.2.1.315`（[ADR 0012](docs/adr/0012-four-part-versions-and-button-releases.md)）：
+
+- **N**：這個 commit 是 main 上的第幾個 commit（`git rev-list --count --first-parent`），只增不減，PR 裡面的 commit 不算；只看 N 就找得到 commit。
+- **C**：包版的次數。每按一次「發測試版」加 1；合併進來的 commit 帶最近一次包版的 C，還沒包過版時是 0。
+- **A.B**：`tools/versioning.py` 的 `BASE`，只用 PR 改。B 跟版本規格走，A 等公開測試期結束才變 1；A 或 B 一變，C 從 0 重來，N 照算。
+
+每次合併到 main，GitHub Actions（`.github/workflows/tag-main.yml`）在那個 commit 上建 commit 的 tag，例如 `v0.2.0.315`，`git checkout v0.2.0.315` 就拿到那一版；這些 tag 不建置、不發布。版本號怎麼算寫在 `tools/versioning.py`。
+
+發版用兩個按鈕，都在 GitHub 的 [Actions](https://github.com/Wade0325/AI_translate/actions) 頁：左邊選 workflow，按「Run workflow」，分支選 main。
+
+1. **發測試版**（`.github/workflows/release.yml`）：算出版本號、建包版 tag（和同一個 commit 的 commit tag 並存，例如 `v0.2.1.315`），跑一次完整的 CI，在 Windows 建置，先建草稿 Release、上傳附件，確認附件齊全、大小與 SHA-256 都對之後，以 Pre-release 公開，標題「Mimiji v0.2.1.315（測試中）」。release notes 第一段提醒還在測試，「已知限制」取自本 README 的[已知限制](#-已知限制)，最後接 GitHub 產生的變更清單。任何一步失敗都只留下草稿，workflow 會刪掉它（tag 不動），不會半發布；在那次執行按「Re-run failed jobs」，版本號不變。勾「試跑」時只建置，附件留在那次執行的 Artifacts 7 天，不建 tag、不發布。v0.1.0 用舊的流程發布時，全程約 10 分鐘。
+2. **轉正式版**（`.github/workflows/promote.yml`）：填版本號、選結果。通過時把同一個 Release 改成正式版並標成 Latest，標題拿掉「（測試中）」，附件不重建，使用者拿到的 zip 就是測過的那一個；沒通過時標題改成「（未通過，請勿使用）」，留在 Releases 頁，修好之後再發一次測試版（C 再加 1）。
+
+附件、標題與 release notes 由 `tools/release_assets.py` 產生與檢查。兩個按鈕之間跑發布前固定流程：
+
+| 步驟 | 做什麼 | 誰做 |
+|---|---|---|
+| 1. 發測試版 | 按「發測試版」 | 維護者，或維護者在 thread 請代理按 |
+| 2. 建置並發 Pre-release | 上面的自動流程 | 自動 |
+| 3. 下載驗證 | 下載這個 Pre-release 的附件，SHA-256 對 `SHA256SUMS`，解壓檢查結構 | 代理 |
+| 4. 乾淨 Windows 首次啟動 | 在 GitHub 沒有顯卡的 Windows 機器上解壓、首次佈建、等 app 就緒（沿用 [#35](https://github.com/Wade0325/AI_translate/issues/35) 的試發布腳本） | 代理觸發 |
+| 5. 介面整套走一遍 | v0.2 的驗收腳本在這個版本的 commit 上跑，用假的供應商，不碰任何人的資料 | 代理 |
+| 6. 本機轉錄實測 | 在維護者的電腦上解壓到新資料夾、首次佈建，用評測集轉錄；錯字率與 cpMER 照 [ADR 0009](docs/adr/0009-engine-changes-must-not-raise-mer-over-baseline.md) 不能比基準高 | 代理（遠端控制） |
+| 7. 試用（可略） | 用這個 Pre-release 做平常的工作 | 維護者 |
+| 8. 轉正式版 | 按「轉正式版」 | 維護者 |
+
+Gemini 的路徑要維護者的金鑰，不在流程裡；從舊版升級時的資料庫升級，CI 每次都用升級測試驗過。
+
+tag 的規則：repo 有一條 ruleset 限制 `v*` tag 的更新與刪除（不限制建立），tag 建了就不能移動或刪除，版本號和 commit 的對應永遠不變。不要手動建或推 `v*` tag：版本號由上面的 workflow 算，手動建的 tag 會讓 C 或 N 對不上。代理也不建、不推 tag，「發測試版」與「轉正式版」只在維護者在 thread 明確要求時才按（[`docs/agents/merging.md`](docs/agents/merging.md)）。
 
 ---
 

@@ -1,32 +1,117 @@
-# 推 v* tag 時發布 GitHub Release（#278）：
-#   1. ci：跑完整的 CI（ci.yml）。
-#   2. build：在 Windows 建置免安裝版，準備 FFmpeg 原始碼的附件與 SHA256SUMS，檢查齊全後交給 publish。
+# 發測試版（#278、ADR 0012）：到 GitHub 的 Actions 頁選「發測試版」→「Run workflow」（分支選 main），把 main
+# 最新的 commit 包成 vA.B.C.N，以 Pre-release（預發布）公開，標題「Mimiji v0.2.1.315（測試中）」。接著跑發布前的
+# 固定流程，通過後用「轉正式版」（promote.yml）把同一個 Release 改成正式版，附件不重建。
+#   1. version：算出版本號（tools/versioning.py）：C = 這個 A.B 已有的最大 C + 1，N = 這個 commit 是 main 的
+#      第幾個 commit。這個 commit 已經有沒做完的包版 tag 時沿用它；已經有 Release 時不重複包版。
+#   2. tag：建包版 tag（annotated）。按下按鈕就建，建置期間合併的 commit 才會帶新的 C。試跑時不建。
+#   3. ci：跑完整的 CI（ci.yml）。
+#   4. build：在 Windows 建置免安裝版，準備 FFmpeg 原始碼的附件與 SHA256SUMS，檢查齊全後交給 publish。
 #      只有讀取權限：npm 套件與建置腳本在這裡執行，碰不到能改 release 的權杖。
-#   3. publish：唯一有 contents: write 的 job，不執行任何建置或第三方套件。先建草稿、上傳附件，確認草稿上
-#      的附件齊全、大小與 SHA-256 和建置的相同，才以 prerelease 公開。任何一步失敗就刪掉這次建的草稿
-#      （tag 不動），不會半發布；修好之後重新執行失敗的 job 即可。
-# 每一版目前都是測試版：標題與 release notes 標 beta，以 prerelease 發布（tools/release_assets.py）。
-# 附件、標題與 release notes 的判斷都寫在 tools/release_assets.py（tests/unit/test_release_assets.py 測）。
+#   5. publish：唯一能寫 release 的 job，不執行任何建置或第三方套件。先建草稿、上傳附件，確認草稿上的附件
+#      齊全、大小與 SHA-256 和建置的相同，才以 Pre-release 公開。任何一步失敗就刪掉這次建的草稿（tag 不動），
+#      不會半發布。試跑時不跑。
+# 失敗時在這次執行按「Re-run failed jobs」：版本號沿用第 1 步算的，不會多用掉一個 C。沒有重新執行、改按一次
+# 「發測試版」時，同一個 commit 沿用同一個版本號；main 已經有新的合併時改包新的 commit，沒做完的那個 C 就
+# 跳過不用（tag 留著，沒有 Release）。
+# 試跑（dry_run）：只跑 version、ci 與 build，附件留在這次執行的 Artifacts 7 天，用來確認建置與版本資訊；
+# 不建 tag、不發布。
+# 附件、標題與 release notes 的判斷都寫在 tools/release_assets.py（tests/unit/test_release_assets.py 測），
+# 這個檔的結構由 tests/unit/test_release_workflow.py 守住。
 
-name: Release
+name: 發測試版
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 試跑：只建置，不建 tag、不發布（附件留在這次執行的 Artifacts 7 天）
+        type: boolean
+        default: false
 
 permissions: {}
 
+concurrency:
+  # 同一時間只發布一次：第二次排隊等前一次跑完，不取消正在跑的。轉正式版（promote.yml）也用這個群組
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: 只從 main 發
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::只能從 main 發測試版：Run workflow 的分支要選 main（這次是 $REF）"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 算 N 要完整的 main 歷史，算 C 要所有的 tag
+          persist-credentials: false
+
+      - name: 算出版本號
+        id: version
+        # 只用 runner 內建的 Python 與標準函式庫
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          # 已經有 Release 的 tag（草稿不算）：這個 commit 已經發過就不重複包版
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" \
+            | jq -r 'add // [] | .[] | select(.draft | not) | .tag_name' > "$RUNNER_TEMP/released.txt"
+          python3 -m tools.versioning package "$GITHUB_SHA" --released "$RUNNER_TEMP/released.txt" \
+            > "$RUNNER_TEMP/version.txt"
+          cat "$RUNNER_TEMP/version.txt" >> "$GITHUB_OUTPUT"
+          version=$(sed -n 's/^version=//p' "$RUNNER_TEMP/version.txt")
+          echo "版本號：$version"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "### 試跑 $version：只建置，不建 tag、不發布，附件在這次執行的 Artifacts" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### 發測試版 $version" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  tag:
+    needs: version
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # 建包版 tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 用剛抓的 tag 再算一次版本號，和 version job 的不同就停下來
+          persist-credentials: false
+
+      - name: 建包版 tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -m tools.versioning package-tag "$TAG" "$GITHUB_SHA" --repo "$GH_REPO" --run-url "$RUN_URL"
+
   ci:
     # $/ 是同一個 repo、同一個 commit 的 ci.yml（GitHub 建議的寫法，不受執行期的檔案狀態影響）。
     # actionlint 1.7.12 還不認得 $/，在 .github/actionlint.yaml 略過這一個錯誤
     uses: $/.github/workflows/ci.yml
     permissions:
       contents: read
-      pull-requests: read # ci.yml 的 changes job 宣告了這個權限；tag 觸發時它不會列 PR 的檔案
+      pull-requests: read # ci.yml 的 changes job 宣告了這個權限；手動觸發時它不會列 PR 的檔案
 
   build:
-    needs: ci
+    needs: [version, ci]
     # 和 ci.yml 的 portable job 同一個映像：每個 PR 都在那裡建置過同樣的發布包
     runs-on: windows-2025
     timeout-minutes: 30
@@ -34,7 +119,7 @@ jobs:
       contents: read
     env:
       PYTHONIOENCODING: utf-8 # tools/*.py 印中文
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,8 +129,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: 檢查 tag 的格式
-        # v<主>.<次>.<修補>，可以接 -rc.1 之類的標記；其他寫法在建置之前就停下
+      - name: 檢查版本號的格式
+        # vA.B.C.N；其他寫法（例如 version job 沒有給版本號）在建置之前就停下
         run: python -m tools.release_assets title "$env:TAG"
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -68,6 +153,7 @@ jobs:
 
       - name: 檢查發布包
         # 和 ci.yml 的 portable job 同一套檢查：名稱、必要的檔案、後端白名單、沒有執行期資料、exe 的版本資訊
+        # （發版的版本號 vA.B.C.N 時，檔案版本要是那四個數字）
         run: python tools/portable_zip.py check "build/Mimiji-$env:TAG-win64.zip"
 
       - name: 準備附件（發布包、FFmpeg 的原始碼與 SHA256SUMS）
@@ -86,19 +172,16 @@ jobs:
           compression-level: 0 # 附件都已經是壓縮檔
 
   publish:
-    needs: build
+    # 試跑時 tag 被跳過，這個 job 跟著跳過
+    needs: [version, tag, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write # 建立、上傳與公開 release；失敗時刪掉這次建的草稿
-    concurrency:
-      # 同一個 tag 同時只發布一次（例如重新執行時）；不取消正在發布的那一次
-      group: release-${{ github.ref }}
-      cancel-in-progress: false
+      contents: write # 產生變更清單，建立、上傳與公開 release；失敗時刪掉這次建的草稿
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,13 +197,13 @@ jobs:
         # 只用 runner 內建的 Python 與標準函式庫
         run: python3 -m tools.release_assets check "$TAG" "$RUNNER_TEMP/release-assets"
 
-      - name: 確認 tag 仍指向建置的 commit
+      - name: 確認包版 tag 指向建置的 commit
         id: tag-commit
         run: |
           set -euo pipefail
           commit=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
           if [ "$commit" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG 現在指向 $commit，不是這次建置的 $GITHUB_SHA：tag 在建置途中被移動過，不發布"
+            echo "::error::$TAG 指向 $commit，不是這次建置的 $GITHUB_SHA，不發布"
             exit 1
           fi
           echo "$TAG 指向 $GITHUB_SHA"
@@ -130,28 +213,35 @@ jobs:
         # 不覆寫既有的 release；這一步通過之後，這個 tag 的草稿都是這次建的，失敗時才可以放心刪
         run: |
           set -euo pipefail
-          existing=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" \
-            | jq -r --arg tag "$TAG" 'add // [] | .[] | select(.tag_name == $tag) | "\(.id)（draft: \(.draft)）"')
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          existing=$(jq -r --arg tag "$TAG" 'add // [] | .[] | select(.tag_name == $tag) | "\(.id)（draft: \(.draft)）"' \
+            "$RUNNER_TEMP/releases.json")
           if [ -n "$existing" ]; then
-            echo "::error::$TAG 已經有 release：$existing。要重發，先在 GitHub 上刪掉那個 release（tag 留著），再重新執行"
+            echo "::error::$TAG 已經有 release：$existing。是失敗留下的草稿就到 GitHub 上刪掉它（tag 留著），再重新執行"
             exit 1
           fi
           echo "$TAG 還沒有 release"
 
       - name: 建立草稿
         id: draft
-        # 標題與 notes 標 beta；GitHub 產生的變更清單接在 notes 後面。target_commitish 只在 tag 不存在時
-        # 才用到：上一步已確認 tag 指向這個 commit，這裡再保險一次，公開時不會從預設分支另建 tag
+        # 標題「（測試中）」，notes 第一段是測試中的提醒。變更清單由 GitHub 產生，從上一個發出去的版本算起，
+        # 接在 notes 最後。target_commitish 只在 tag 不存在時才用到：上一步已確認 tag 指向這個 commit，
+        # 這裡再保險一次，公開時不會從預設分支另建 tag
         run: |
           set -euo pipefail
           title=$(python3 -m tools.release_assets title "$TAG")
-          python3 -m tools.release_assets notes "$TAG" "$GH_REPO" "$RUNNER_TEMP/notes.md"
+          previous=$(python3 -m tools.release_assets previous "$TAG" "$RUNNER_TEMP/releases.json")
+          range=(-f tag_name="$TAG")
+          if [ -n "$previous" ]; then range+=(-f previous_tag_name="$previous"); fi
+          gh api --method POST "repos/$GH_REPO/releases/generate-notes" "${range[@]}" --jq .body \
+            > "$RUNNER_TEMP/changes.md"
+          python3 -m tools.release_assets notes "$TAG" "$GH_REPO" "$RUNNER_TEMP/notes.md" \
+            --changes "$RUNNER_TEMP/changes.md"
           id=$(gh api --method POST "repos/$GH_REPO/releases" \
             -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="$title" \
-            -F body=@"$RUNNER_TEMP/notes.md" \
-            -F draft=true -F prerelease=true -F generate_release_notes=true \
+            -F body=@"$RUNNER_TEMP/notes.md" -F draft=true -F prerelease=true \
             --jq .id)
-          echo "建立草稿 $id：$title"
+          echo "建立草稿 $id：$title（變更清單從 ${previous:-最早的 commit} 算起）"
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
       - name: 上傳附件
@@ -170,8 +260,9 @@ jobs:
           python3 -m tools.release_assets verify-release "$TAG" "$RUNNER_TEMP/release-assets" \
             "$RUNNER_TEMP/release.json" --draft
 
-      - name: 以 prerelease 公開
+      - name: 以 Pre-release 公開
         id: publish
+        # Pre-release 不會被標成 Latest（GitHub 的規定），正式版仍是原本那一個
         env:
           RELEASE_ID: ${{ steps.draft.outputs.id }}
         run: |
@@ -180,7 +271,13 @@ jobs:
             > "$RUNNER_TEMP/published.json"
           python3 -m tools.release_assets verify-release "$TAG" "$RUNNER_TEMP/release-assets" \
             "$RUNNER_TEMP/published.json" --published
-          jq -r .html_url "$RUNNER_TEMP/published.json"
+          url=$(jq -r .html_url "$RUNNER_TEMP/published.json")
+          echo "$url"
+          {
+            echo "已發布 Pre-release：$url"
+            echo ""
+            echo "接下來跑發布前的固定流程；通過後到 Actions 選「轉正式版」，版本號填 $TAG。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 失敗時刪掉這次建的草稿（tag 不動）
         id: cleanup
