@@ -1,12 +1,14 @@
-"""發測試版（release.yml）、轉正式版（promote.yml）與合併時打 tag（tag-main.yml）的結構（#278、ADR 0012）。
+"""發測試版（release.yml）、轉正式版（promote.yml）、合併時打 tag（tag-main.yml）與乾淨 Windows 首次啟動
+（first-launch.yml）的結構（#278、ADR 0012）。
 
-這三個 workflow 要在 GitHub 上按按鈕或合併到 main 才跑得到；這裡守住改 workflow 時最容易不小心弄壞的幾件事：
-- 只能手動觸發（推 tag 不會發布），只從 main 跑；同一時間只跑一次。
+這幾個 workflow 要在 GitHub 上按按鈕或合併到 main 才跑得到；這裡守住改 workflow 時最容易不小心弄壞的幾件事：
+- 只能手動觸發（推 tag 不會發布），只從 main 發（試跑可以選其他分支）；同一時間只跑一次。
 - 能寫的 job 只有建 tag、發布與轉正式版的那幾個，它們不執行建置或第三方套件（npm 套件與建置腳本在唯讀的 job）。
 - 發布的 job 依序：檢查附件 → 確認 tag → 建草稿 → 上傳 → 確認草稿上的附件 → 公開；失敗時刪掉這次建的草稿，
   tag 不動。試跑時不建 tag、不發布。
 - 建置用的映像、zip 的名稱與附件的檢查，和 ci.yml 的 portable job 每個 PR 跑的相同。
 - 發版時呼叫的 CI 和合併到 main 的 CI 不會互相取消。
+- 首次啟動測的是同一次執行建好的附件（或已經發布的 Release），只有讀取權限，使用者填的版本號不直接寫進指令。
 """
 from pathlib import Path
 
@@ -25,6 +27,7 @@ def _workflow(name: str) -> dict:
 RELEASE = _workflow("release.yml")
 PROMOTE = _workflow("promote.yml")
 TAG_MAIN = _workflow("tag-main.yml")
+FIRST_LAUNCH = _workflow("first-launch.yml")
 CI = _workflow("ci.yml")
 JOBS = RELEASE["jobs"]
 
@@ -57,10 +60,11 @@ class TestRelease:
         assert RELEASE["concurrency"] == {"group": "release", "cancel-in-progress": False}
         assert PROMOTE["concurrency"] == RELEASE["concurrency"]
 
-    def test_only_from_main(self):
+    def test_only_from_main_except_dry_runs(self):
         guard = _steps("version")[0]
-        assert guard["env"]["REF"] == "${{ github.ref }}"
-        assert '[ "$REF" != "refs/heads/main" ]' in guard["run"] and "exit 1" in guard["run"]
+        assert guard["env"] == {"REF": "${{ github.ref }}", "DRY_RUN": "${{ inputs.dry_run }}"}
+        assert '[ "$REF" != "refs/heads/main" ] && [ "$DRY_RUN" != "true" ]' in guard["run"]
+        assert "exit 1" in guard["run"]
 
     def test_permissions_are_granted_per_job_and_only_tag_and_publish_can_write(self):
         assert RELEASE["permissions"] == {}
@@ -69,6 +73,7 @@ class TestRelease:
         assert JOBS["ci"]["permissions"] == {"contents": "read", "pull-requests": "read"}
         assert JOBS["build"]["permissions"] == {"contents": "read"}
         assert JOBS["publish"]["permissions"] == {"contents": "write"}
+        assert JOBS["first-launch"]["permissions"] == {"contents": "read"}
         assert _writers(RELEASE) == ["tag", "publish"]
 
     def test_jobs_run_in_order_and_dry_run_skips_tag_and_publish(self):
@@ -78,6 +83,9 @@ class TestRelease:
         # 試跑時 tag 被跳過，publish 跟著跳過（needs 裡的 job 被跳過時，沒有 if 的 job 也跳過）
         assert JOBS["publish"]["needs"] == ["version", "tag", "build"]
         assert "if" not in JOBS["publish"]
+        # 首次啟動只等 build：不擋 publish，試跑時一樣跑
+        assert JOBS["first-launch"]["needs"] == ["version", "build"]
+        assert "if" not in JOBS["first-launch"]
 
     def test_every_job_uses_the_version_the_version_job_computed(self):
         assert JOBS["version"]["outputs"]["version"] == "${{ steps.version.outputs.version }}"
@@ -150,7 +158,7 @@ class TestRelease:
         assert names.index("檢查版本號的格式") < names.index("Build release package")
 
     def test_checkouts_do_not_keep_credentials(self):
-        for workflow in (RELEASE, PROMOTE, TAG_MAIN):
+        for workflow in (RELEASE, PROMOTE, TAG_MAIN, FIRST_LAUNCH):
             for job in workflow["jobs"].values():
                 for step in job.get("steps", []):
                     if step.get("uses", "").startswith("actions/checkout@"):
@@ -225,3 +233,58 @@ class TestTagMain:
         assert checkout["with"]["fetch-depth"] == 0
         assert _runs("tag", self.JOBS) == [
             'python3 -m tools.versioning commit-tags "$GITHUB_SHA" --create --repo "$GH_REPO"']
+
+
+class TestFirstLaunch:
+    JOBS = FIRST_LAUNCH["jobs"]
+
+    def _step(self, name: str) -> dict:
+        return next(step for step in _steps("first-launch", self.JOBS) if step.get("name") == name)
+
+    def test_called_by_release_or_run_by_hand(self):
+        triggers = _triggers(FIRST_LAUNCH)
+        assert list(triggers) == ["workflow_call", "workflow_dispatch"]
+        called = triggers["workflow_call"]["inputs"]
+        assert called["version"]["required"] is True and called["artifact"]["default"] == ""
+        assert list(triggers["workflow_dispatch"]["inputs"]) == ["version"]
+
+    def test_release_tests_the_package_it_just_built(self):
+        job = JOBS["first-launch"]
+        assert job["uses"] == "$/.github/workflows/first-launch.yml"
+        upload = next(step for step in _steps("build") if step.get("uses", "").startswith("actions/upload-artifact@"))
+        assert job["with"] == {"version": "${{ needs.version.outputs.version }}", "artifact": upload["with"]["name"]}
+
+    def test_reads_only_on_the_same_image_the_package_was_built_on(self):
+        assert FIRST_LAUNCH["permissions"] == {}
+        assert self.JOBS["first-launch"]["permissions"] == {"contents": "read"}
+        assert self.JOBS["first-launch"]["runs-on"] == JOBS["build"]["runs-on"]
+        assert self.JOBS["first-launch"]["timeout-minutes"] <= 60
+
+    def test_user_input_never_goes_straight_into_a_script(self):
+        assert self.JOBS["first-launch"]["env"]["VERSION"] == "${{ inputs.version }}"
+        for run in _runs("first-launch", self.JOBS):
+            assert "${{" not in run
+
+    def test_checks_the_version_before_using_it(self):
+        names = [step.get("name") for step in _steps("first-launch", self.JOBS)]
+        assert names.index("檢查版本號的格式") < names.index("從 Release 下載發布包") < names.index("首次啟動")
+        assert self._step("檢查版本號的格式")["run"] == 'python -m tools.release_assets title "$env:VERSION"'
+
+    def test_takes_the_artifact_or_downloads_the_release(self):
+        artifact = self._step("取得這次建置的附件")
+        assert artifact["if"] == "${{ inputs.artifact != '' }}"
+        assert artifact["with"]["name"] == "${{ inputs.artifact }}"
+        download = self._step("從 Release 下載發布包")
+        assert download["if"] == "${{ inputs.artifact == '' }}"
+        package = f"{portable_zip.PRODUCT}-$env:VERSION-win64.zip"
+        assert download["run"] == (f'gh release download "$env:VERSION" --pattern "{package}" --pattern SHA256SUMS '
+                                   '--dir "$env:RUNNER_TEMP/assets"')
+        assert artifact["with"]["path"] == "${{ runner.temp }}/assets"
+        assert self._step("首次啟動")["run"] == (
+            f'python -m tools.first_launch "$env:RUNNER_TEMP/assets/{package}" "$env:VERSION" '
+            '--sums "$env:RUNNER_TEMP/assets/SHA256SUMS" --out "$env:RUNNER_TEMP/first-launch"')
+
+    def test_keeps_the_logs_even_when_it_fails(self):
+        keep = self._step("保留結果與日誌")
+        assert keep["if"] == "${{ !cancelled() }}"
+        assert keep["with"]["path"] == "${{ runner.temp }}/first-launch/"

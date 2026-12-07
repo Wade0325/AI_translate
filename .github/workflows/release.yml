@@ -10,11 +10,15 @@
 #   5. publish：唯一能寫 release 的 job，不執行任何建置或第三方套件。先建草稿、上傳附件，確認草稿上的附件
 #      齊全、大小與 SHA-256 和建置的相同，才以 Pre-release 公開。任何一步失敗就刪掉這次建的草稿（tag 不動），
 #      不會半發布。試跑時不跑。
+#   6. first-launch：發布前固定流程第 4 步，在乾淨的 Windows 上首次啟動 build 建好的發布包
+#      （first-launch.yml、tools/first_launch.py）。和 publish 同時跑、不擋公開：固定流程從 Pre-release 公開
+#      之後開始，沒通過時用「轉正式版」標成未通過。試跑時一樣跑。
 # 失敗時在這次執行按「Re-run failed jobs」：版本號沿用第 1 步算的，不會多用掉一個 C。沒有重新執行、改按一次
 # 「發測試版」時，同一個 commit 沿用同一個版本號；main 已經有新的合併時改包新的 commit，沒做完的那個 C 就
 # 跳過不用（tag 留著，沒有 Release）。
-# 試跑（dry_run）：只跑 version、ci 與 build，附件留在這次執行的 Artifacts 7 天，用來確認建置與版本資訊；
-# 不建 tag、不發布。
+# 試跑（dry_run）：只跑 version、ci、build 與 first-launch，附件留在這次執行的 Artifacts 7 天，用來確認建置、
+# 版本資訊與首次啟動；不建 tag、不發布。試跑可以選 main 以外的分支，在合併前驗證改到發布流程的 PR：
+# 版本號照那個分支的歷史算，只是示意。
 # 附件、標題與 release notes 的判斷都寫在 tools/release_assets.py（tests/unit/test_release_assets.py 測），
 # 這個檔的結構由 tests/unit/test_release_workflow.py 守住。
 
@@ -24,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 試跑：只建置，不建 tag、不發布（附件留在這次執行的 Artifacts 7 天）
+        description: 試跑：建置並在乾淨的 Windows 上首次啟動，不建 tag、不發布（可以選 main 以外的分支；附件留在這次執行的 Artifacts 7 天）
         type: boolean
         default: false
 
@@ -44,12 +48,14 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - name: 只從 main 發
+      - name: 只從 main 發（試跑不限）
+        # 試跑不建 tag、不發布，可以選其他分支（驗證改到發布流程的 PR）
         env:
           REF: ${{ github.ref }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "$REF" != "refs/heads/main" ]; then
-            echo "::error::只能從 main 發測試版：Run workflow 的分支要選 main（這次是 $REF）"
+          if [ "$REF" != "refs/heads/main" ] && [ "$DRY_RUN" != "true" ]; then
+            echo "::error::只能從 main 發測試版：Run workflow 的分支要選 main（這次是 $REF）；其他分支只能試跑"
             exit 1
           fi
 
@@ -65,6 +71,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           # 已經有 Release 的 tag（草稿不算）：這個 commit 已經發過就不重複包版
@@ -75,8 +82,11 @@ jobs:
           cat "$RUNNER_TEMP/version.txt" >> "$GITHUB_OUTPUT"
           version=$(sed -n 's/^version=//p' "$RUNNER_TEMP/version.txt")
           echo "版本號：$version"
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "### 試跑 $version：只建置，不建 tag、不發布，附件在這次執行的 Artifacts" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = "true" ] && [ "$REF" != "refs/heads/main" ]; then
+            echo "### 試跑 $version（$REF，版本號只是示意）：只建置與首次啟動，不建 tag、不發布，附件在這次執行的 Artifacts" \
+              >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$DRY_RUN" = "true" ]; then
+            echo "### 試跑 $version：只建置與首次啟動，不建 tag、不發布，附件在這次執行的 Artifacts" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### 發測試版 $version" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -170,6 +180,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0 # 附件都已經是壓縮檔
+
+  first-launch:
+    # 發布前固定流程第 4 步：在乾淨的 Windows 上首次啟動 build 建好的發布包。只要 build 成功就跑，
+    # 不等 publish、也不擋它；試跑時一樣跑
+    needs: [version, build]
+    # $/ 的寫法和 ci job 相同：同一個 repo、同一個 commit 的 first-launch.yml
+    uses: $/.github/workflows/first-launch.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.version.outputs.version }}
+      artifact: release-assets
 
   publish:
     # 試跑時 tag 被跳過，這個 job 跟著跳過

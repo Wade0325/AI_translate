@@ -496,7 +496,7 @@ FFmpeg 的原始碼要附在發布包所在的同一個 GitHub Release。建置�
 
 發版用兩個按鈕，都在 GitHub 的 [Actions](https://github.com/Wade0325/AI_translate/actions) 頁：左邊選 workflow，按「Run workflow」，分支選 main。
 
-1. **發測試版**（`.github/workflows/release.yml`）：算出版本號、建包版 tag（和同一個 commit 的 commit tag 並存，例如 `v0.2.1.315`），跑一次完整的 CI，在 Windows 建置，先建草稿 Release、上傳附件，確認附件齊全、大小與 SHA-256 都對之後，以 Pre-release 公開，標題「Mimiji v0.2.1.315（測試中）」。release notes 第一段提醒還在測試，「已知限制」取自本 README 的[已知限制](#-已知限制)，最後接 GitHub 產生的變更清單。任何一步失敗都只留下草稿，workflow 會刪掉它（tag 不動），不會半發布；在那次執行按「Re-run failed jobs」，版本號不變。勾「試跑」時只建置，附件留在那次執行的 Artifacts 7 天，不建 tag、不發布。v0.1.0 用舊的流程發布時，全程約 10 分鐘。
+1. **發測試版**（`.github/workflows/release.yml`）：算出版本號、建包版 tag（和同一個 commit 的 commit tag 並存，例如 `v0.2.1.315`），跑一次完整的 CI，在 Windows 建置，先建草稿 Release、上傳附件，確認附件齊全、大小與 SHA-256 都對之後，以 Pre-release 公開，標題「Mimiji v0.2.1.315（測試中）」。release notes 第一段提醒還在測試，「已知限制」取自本 README 的[已知限制](#-已知限制)，最後接 GitHub 產生的變更清單。任何一步失敗都只留下草稿，workflow 會刪掉它（tag 不動），不會半發布；在那次執行按「Re-run failed jobs」，版本號不變。建置完也在乾淨的 Windows 上首次啟動一次（下面的第 4 步），和公開 Pre-release 同時跑。勾「試跑」時只建置與首次啟動，附件留在那次執行的 Artifacts 7 天，不建 tag、不發布；試跑可以選 main 以外的分支，在合併前驗證改到發布流程的 PR（版本號照那個分支算，只是示意）。v0.1.0 用舊的流程發布時，全程約 10 分鐘。
 2. **轉正式版**（`.github/workflows/promote.yml`）：填版本號、選結果。通過時把同一個 Release 改成正式版並標成 Latest，標題拿掉「（測試中）」，附件不重建，使用者拿到的 zip 就是測過的那一個；沒通過時標題改成「（未通過，請勿使用）」，留在 Releases 頁，修好之後再發一次測試版（C 再加 1）。
 
 附件、標題與 release notes 由 `tools/release_assets.py` 產生與檢查。兩個按鈕之間跑發布前固定流程：
@@ -506,7 +506,7 @@ FFmpeg 的原始碼要附在發布包所在的同一個 GitHub Release。建置�
 | 1. 發測試版 | 按「發測試版」 | 維護者，或維護者在 thread 請代理按 |
 | 2. 建置並發 Pre-release | 上面的自動流程 | 自動 |
 | 3. 下載驗證 | 下載這個 Pre-release 的附件，SHA-256 對 `SHA256SUMS`，解壓檢查結構 | 代理 |
-| 4. 乾淨 Windows 首次啟動 | 在 GitHub 沒有顯卡的 Windows 機器上解壓、首次佈建、等 app 就緒（沿用 [#35](https://github.com/Wade0325/AI_translate/issues/35) 的試發布腳本） | 代理觸發 |
+| 4. 乾淨 Windows 首次啟動 | 「發測試版」建置完自動跑（`.github/workflows/first-launch.yml`，沿用 [#35](https://github.com/Wade0325/AI_translate/issues/35) 的試發布腳本）：在 GitHub 沒有顯卡的 Windows 機器上解壓到「下載」資料夾、關掉長路徑設定、首次佈建、等 app 就緒、問幾個 API，再啟動一次確認不會重新佈建，結果在那次執行的頁面。網路不穩而失敗時，到 Actions 選「乾淨 Windows 首次啟動」、填版本號，從 Release 下載再測一次 | 自動 |
 | 5. 介面整套走一遍 | v0.2 的驗收腳本在這個版本的 commit 上跑，用假的供應商，不碰任何人的資料 | 代理 |
 | 6. 本機轉錄實測 | 在維護者的電腦上解壓到新資料夾、首次佈建，用評測集轉錄；錯字率與 cpMER 照 [ADR 0009](docs/adr/0009-engine-changes-must-not-raise-mer-over-baseline.md) 不能比基準高 | 代理（遠端控制） |
 | 7. 試用（可略） | 用這個 Pre-release 做平常的工作 | 維護者 |
