@@ -1,0 +1,40 @@
+# 合併到 main 時打 tag（ADR 0012）：給每個合併進來的 commit 建一個 vA.B.C.N 的 tag（lightweight），
+# N 是它在 main 上的第幾個 commit。例如第 315 個 commit 是 v0.2.0.315，包過版之後的合併帶新的 C。
+# 版本號怎麼算寫在 tools/versioning.py（tests/unit/test_versioning.py 測）。
+# - 只呼叫 GitHub 的 API 建 tag，不建置、不執行第三方套件。用 GITHUB_TOKEN 建的 tag 不會觸發任何 workflow，
+#   也不會發布什麼：發布只有「發測試版」（release.yml）這個按鈕。
+# - 同一時間只跑一次；排隊時 GitHub 只留最新的一次，被取代的那次合併由下一次補打：tools/versioning.py 從
+#   最新的 commit 往回補到已經有 tag 的那一個，舊的先建。執行失敗時重新執行就好，已經建的不會重建。
+# - 「v* tag」規則要拿掉「限制建立」才建得了（GitHub Actions 加不進可略過名單）；更新與刪除仍然限制，
+#   tag 建了就不會被移動或刪掉。
+
+name: 合併時打 tag
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: tag-main
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # 建 tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 完整的 main 歷史（算 N）與所有 tag（算 C、找已經打過的）
+          persist-credentials: false
+
+      - name: 打 tag
+        # 只用 runner 內建的 Python 與標準函式庫
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -m tools.versioning commit-tags "$GITHUB_SHA" --create --repo "$GH_REPO"

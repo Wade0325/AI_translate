@@ -1,0 +1,127 @@
+# 轉正式版（ADR 0012）：發布前的固定流程跑完之後，到 GitHub 的 Actions 頁選「轉正式版」→「Run workflow」
+# （分支選 main），填測試版的版本號（例如 v0.2.1.315）與結果：
+# - 通過：同一個 Release 改成正式版並標成 Latest。標題拿掉「（測試中）」，說明拿掉第一段的提醒，變更清單改成
+#   從上一個正式版算起。附件與 tag 都不動：使用者拿到的 zip 就是測過的那一個，不重建。
+# - 未通過：留在 Releases 頁、仍是 Pre-release，標題改成「（未通過，請勿使用）」，說明第一段換成請勿使用的提醒。
+# 只改 release 的標題、說明與 Pre-release／Latest 的標記，不建置、不執行第三方套件。改之前確認它是還在測試中的
+# 版本（已經轉過或標過的不再動；轉正式版時不能已經有比它新的正式版），改之後確認是同一個 release、附件完全沒變。
+# 判斷寫在 tools/release_assets.py（tests/unit/test_release_assets.py 測），這個檔的結構由
+# tests/unit/test_release_workflow.py 守住。
+
+name: 轉正式版
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 要轉的測試版的版本號，例如 v0.2.1.315
+        required: true
+        type: string
+      result:
+        description: 發布前固定流程的結果
+        required: true
+        type: choice
+        options:
+          - 通過：轉成正式版
+          - 未通過：標成請勿使用
+
+permissions: {}
+
+concurrency:
+  # 和發測試版（release.yml）同一個群組：同一時間只改一個 release
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # 改 release 的標題、說明與標記；產生變更清單
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: 只從 main 執行、看選了哪個結果
+        id: stage
+        env:
+          REF: ${{ github.ref }}
+          RESULT: ${{ inputs.result }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::只能從 main 執行：Run workflow 的分支要選 main（這次是 $REF）"
+            exit 1
+          fi
+          case "$RESULT" in
+            "通過：轉成正式版") stage=official ;;
+            "未通過：標成請勿使用") stage=failed ;;
+            *) echo "::error::結果「$RESULT」不是兩個選項之一"; exit 1 ;;
+          esac
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 說明的「已知限制」取自這個版本的 tag 上的 README
+          persist-credentials: false
+
+      - name: 確認是還在測試中的版本
+        id: before
+        # 只用 runner 內建的 Python 與標準函式庫。先檢查版本號的格式，才拿它組 API 的網址
+        env:
+          STAGE: ${{ steps.stage.outputs.stage }}
+        run: |
+          set -euo pipefail
+          python3 -m tools.release_assets title "$VERSION" > /dev/null
+          gh api "repos/$GH_REPO/releases/tags/$VERSION" > "$RUNNER_TEMP/before.json"
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python3 -m tools.release_assets check-promotion "$VERSION" "$RUNNER_TEMP/before.json" \
+            "$RUNNER_TEMP/releases.json" --stage "$STAGE"
+          echo "id=$(jq -r .id "$RUNNER_TEMP/before.json")" >> "$GITHUB_OUTPUT"
+
+      - name: 寫新的標題與說明
+        env:
+          STAGE: ${{ steps.stage.outputs.stage }}
+        run: |
+          set -euo pipefail
+          git show "$VERSION:README.md" > "$RUNNER_TEMP/README.md"
+          previous=$(python3 -m tools.release_assets previous "$VERSION" "$RUNNER_TEMP/releases.json" --stage "$STAGE")
+          range=(-f tag_name="$VERSION")
+          if [ -n "$previous" ]; then range+=(-f previous_tag_name="$previous"); fi
+          gh api --method POST "repos/$GH_REPO/releases/generate-notes" "${range[@]}" --jq .body \
+            > "$RUNNER_TEMP/changes.md"
+          python3 -m tools.release_assets notes "$VERSION" "$GH_REPO" "$RUNNER_TEMP/notes.md" --stage "$STAGE" \
+            --changes "$RUNNER_TEMP/changes.md" --readme "$RUNNER_TEMP/README.md"
+          python3 -m tools.release_assets title "$VERSION" --stage "$STAGE" > "$RUNNER_TEMP/title.txt"
+          echo "變更清單從 ${previous:-最早的 commit} 算起"
+
+      - name: 改 release 並確認
+        env:
+          STAGE: ${{ steps.stage.outputs.stage }}
+          RELEASE_ID: ${{ steps.before.outputs.id }}
+        run: |
+          set -euo pipefail
+          title=$(cat "$RUNNER_TEMP/title.txt")
+          if [ "$STAGE" = "official" ]; then
+            # Pre-release 改成正式版並標成 Latest；四段的版本號不是 SemVer，所以明確帶 make_latest=true
+            gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -f name="$title" \
+              -F body=@"$RUNNER_TEMP/notes.md" -F prerelease=false -f make_latest=true > "$RUNNER_TEMP/after.json"
+            # Latest 換過來可能要一點時間：最多等 5 次，每次 3 秒，之後交給下一步判斷
+            for attempt in 1 2 3 4 5; do
+              gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest.json"
+              if [ "$(jq -r .tag_name "$RUNNER_TEMP/latest.json")" = "$VERSION" ]; then break; fi
+              echo "第 $attempt 次查 Latest 還不是 $VERSION，3 秒後再查"
+              sleep 3
+            done
+            python3 -m tools.release_assets verify-promotion "$VERSION" "$RUNNER_TEMP/before.json" \
+              "$RUNNER_TEMP/after.json" --stage official --latest "$RUNNER_TEMP/latest.json"
+          else
+            gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -f name="$title" \
+              -F body=@"$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/after.json"
+            python3 -m tools.release_assets verify-promotion "$VERSION" "$RUNNER_TEMP/before.json" \
+              "$RUNNER_TEMP/after.json" --stage failed
+          fi
+          url=$(jq -r .html_url "$RUNNER_TEMP/after.json")
+          echo "$url"
+          echo "### $title：$url" >> "$GITHUB_STEP_SUMMARY"

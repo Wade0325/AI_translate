@@ -52,22 +52,25 @@ $lines = foreach ($version in [IO.File]::ReadAllLines($InputFile, $utf8)) {
 
 # 版本號 → 檔案版本（PR 內文的對照表）
 FILE_VERSIONS = [
-    ("v0.1.0", "0.1.0.0"),
-    ("v0.1.0-rc.1", "0.1.0.0"),        # 預發布的標記不進檔案版本
+    ("v0.2.1.315", "0.2.1.315"),       # 發版的版本號 vA.B.C.N（ADR 0012）：四個數字照原樣
+    ("v0.2.0.65534", "0.2.0.65534"),   # 組件版本每一段最大 65534
+    ("v1.2.3.4", "1.2.3.4"),
+    ("v0.1.0", "0.1.0.0"),             # 改版前的三段寫法：第四個數字是 0
+    ("v0.1.0-rc.1", "0.1.0.0"),        # 標記不進檔案版本
     ("v0.1.0-beta.1", "0.1.0.0"),
     ("v1.2.3+build.5", "1.2.3.0"),
     ("0.2.3", "0.2.3.0"),              # v 可以省略
     ("V1.2.3", "1.2.3.0"),
     ("v01.002.0003", "1.2.3.0"),       # 前面的 0 不算
-    ("v65534.0.1", "65534.0.1.0"),     # 組件版本每一段最大 65534
+    ("v65534.0.1", "65534.0.1.0"),
     ("dev", "0.0.0.0"),                # 本機建置的預設
     ("ci", "0.0.0.0"),                 # CI 的 portable job
-    ("v1.2", "0.0.0.0"),               # 不是 vX.Y.Z 的寫法
-    ("v1.2.3.4", "0.0.0.0"),
+    ("v1.2", "0.0.0.0"),               # 不是上面的寫法
+    ("v1.2.3.4.5", "0.0.0.0"),
     ("v1.2.3rc1", "0.0.0.0"),
     ("v１.2.3", "0.0.0.0"),            # 全形數字不算
 ]
-TOO_LARGE = ["v65535.0.0", "v1.2.9999999999"]
+TOO_LARGE = ["v65535.0.0", "v1.2.9999999999", "v0.2.1.65535"]
 
 
 def _powershell() -> str | None:
@@ -111,12 +114,12 @@ class TestFileVersion:
         assert "65534" in found
 
     def test_source_has_the_numbers_and_the_whole_version(self, tmp_path):
-        _, source = _run_harness(tmp_path, ["dev"], "v0.1.0-rc.1")
+        _, source = _run_harness(tmp_path, ["dev"], "v0.2.1.315")
 
         text = source.read_text(encoding="utf-8-sig")
-        assert '[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]' in text
-        assert '[assembly: System.Reflection.AssemblyFileVersion("0.1.0.0")]' in text
-        assert '[assembly: System.Reflection.AssemblyInformationalVersion(@"v0.1.0-rc.1")]' in text
+        assert '[assembly: System.Reflection.AssemblyVersion("0.2.1.315")]' in text
+        assert '[assembly: System.Reflection.AssemblyFileVersion("0.2.1.315")]' in text
+        assert '[assembly: System.Reflection.AssemblyInformationalVersion(@"v0.2.1.315")]' in text
 
     def test_quote_in_version_stays_inside_the_string(self, tmp_path):
         # git 的 tag 可以有 "：C# 的逐字字串裡寫成 ""，不會讓編譯失敗或多出程式碼

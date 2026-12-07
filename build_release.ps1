@@ -7,7 +7,7 @@ GitHub Releases 的 2 GB 單檔上限內。
 
 用法：
   .\build_release.ps1                       # 本機建置（版本 dev）
-  .\build_release.ps1 -Version v1.2.3       # 指定版本（CI 由 tag 傳入）
+  .\build_release.ps1 -Version v0.2.1.315   # 指定版本（發測試版時由 release.yml 傳入，ADR 0012）
   .\build_release.ps1 -SkipFrontend         # 跳過 vite build（沿用現有 dist）
 
 要在 git 的工作目錄裡、裝好 git 才能建置：後端只取已 commit 的檔案（第 4 步）。
@@ -112,21 +112,23 @@ function Assert-SameText($actual, $expected) {
 }
 
 # exe 的檔案版本（#277）：Windows 的版本資訊只收 4 個數字，建置時注入的版本號（#85）卻可能是
-# v0.1.0-rc.1、dev 這類文字，所以照下面換成數字：
-#   - 寫成 vX.Y.Z（v 可省略，後面可以接 -rc.1、-beta.1 或 +…）：取 X.Y.Z，第四個數字一律是 0。
-#     預發布的標記不進檔案版本：v0.1.0-rc.1 與 v0.1.0 都是 0.1.0.0
+# dev、ci 這類文字，所以照下面換成數字：
+#   - 發版的版本號 vA.B.C.N（ADR 0012）：四個數字照原樣，例如 v0.2.1.315 是 0.2.1.315。
+#   - 改版前的三段寫法 vX.Y.Z（v 可省略，後面可以接 -rc.1、-beta.1 或 +…）：取 X.Y.Z，第四個數字是 0。
+#     標記不進檔案版本：v0.1.0-rc.1 與 v0.1.0 都是 0.1.0.0
 #   - 其他（dev、ci，或不是上面的寫法）：0.0.0.0
-# 完整的版本號照原樣寫進產品版本，「內容 → 詳細資料」看得到。X、Y、Z 有一個超過 65534 時停止建置
+# 完整的版本號照原樣寫進產品版本，「內容 → 詳細資料」看得到。有一個數字超過 65534 時停止建置
 # （組件版本每一段最大 65534），不默默寫成別的數字。只認 0-9：.NET 的 \d 連全形與其他文字的數字也算
 function ConvertTo-FileVersion([string]$version) {
-    if ($version -notmatch '^v?([0-9]+)\.([0-9]+)\.([0-9]+)([-+].*)?$') { return "0.0.0.0" }
-    $parts = foreach ($digits in $Matches[1], $Matches[2], $Matches[3]) {
+    if ($version -notmatch '^v?([0-9]+)\.([0-9]+)\.([0-9]+)(\.[0-9]+)?([-+].*)?$') { return "0.0.0.0" }
+    $fourth = if ($Matches[4]) { $Matches[4].Substring(1) } else { "0" }
+    $parts = foreach ($digits in $Matches[1], $Matches[2], $Matches[3], $fourth) {
         if ($digits.Length -gt 5 -or [int]$digits -gt 65534) {
             throw "版本號 $version 裡的 $digits 超過 65534，exe 的版本資訊放不下"
         }
         [int]$digits
     }
-    return "$($parts -join '.').0"
+    return $parts -join '.'
 }
 
 # 和 tools\launcher.cs 一起編譯的 C# 檔：組件版本、檔案版本與產品版本（#277）。內建 csc 沒有從命令列給版本號

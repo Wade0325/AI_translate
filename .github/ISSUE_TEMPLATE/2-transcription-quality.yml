@@ -120,7 +120,7 @@ body:
     attributes:
       label: 版本
       description: Settings 頁 About 卡片上的版本號。
-      placeholder: 例如 v0.1.0-beta.1
+      placeholder: 例如 v0.2.1.315
     validations:
       required: true
   - type: textarea

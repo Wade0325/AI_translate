@@ -277,8 +277,8 @@ class TestProductName:
         # 發版找不到 zip 時 tools/release_assets.py prepare 會失敗；發版與 CI 檢查的也要是這個名稱
         release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         assert f'run: python tools/portable_zip.py check "build/{portable_zip.PRODUCT}-$env:TAG-win64.zip"' in release
-        assert release_assets.zip_name("v1.2.3") == f"{portable_zip.PRODUCT}-v1.2.3-win64.zip"
-        assert release_assets.title("v1.2.3") == f"{portable_zip.PRODUCT} v1.2.3 beta"
+        assert release_assets.zip_name("v0.2.1.315") == f"{portable_zip.PRODUCT}-v0.2.1.315-win64.zip"
+        assert release_assets.title("v0.2.1.315", release_assets.OFFICIAL) == f"{portable_zip.PRODUCT} v0.2.1.315"
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         assert "run: .\\build_release.ps1 -Version ci -SkipFrontend" in ci
         assert f"run: python tools/portable_zip.py check build/{portable_zip.PRODUCT}-ci-win64.zip" in ci
@@ -312,6 +312,14 @@ class TestExe:
     ])
     def test_wrong_details_fail(self, info, problem):
         assert portable_zip.exe_problems(info, self.NAME, VERSION) == [self.NAME + problem]
+
+    def test_release_version_must_be_the_file_version(self):
+        # 發版的版本號 vA.B.C.N：檔案版本就是那四個數字（ADR 0012）
+        good = portable_zip.ExeInfo(_info(ProductVersion="v0.2.1.315", FileVersion="0.2.1.315").strings, "0.2.1.315", 1)
+        assert portable_zip.exe_problems(good, self.NAME, "v0.2.1.315") == []
+        old_rule = portable_zip.ExeInfo(_info(ProductVersion="v0.2.1.315").strings, "0.0.0.0", 1)
+        assert portable_zip.exe_problems(old_rule, self.NAME, "v0.2.1.315") == [
+            f"{self.NAME} 的檔案版本是 0.0.0.0，版本號 v0.2.1.315 應該是 0.2.1.315"]
 
     def test_check_reads_the_exe_inside_the_zip(self, tmp_path):
         archive = _zip(tmp_path / ZIP, _good())
