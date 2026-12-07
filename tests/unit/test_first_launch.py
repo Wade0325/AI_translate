@@ -97,7 +97,12 @@ class TestReadConsole:
     def test_launcher_log(self):
         text = ("[2026-12-07 12:00:01] uv 結束，代碼 0，花了 116 秒；可用空間：C:\\ 剩 18.2 GB\n"
                 "[2026-12-07 12:00:15] 伺服器在 14 秒後就緒\n[2026-12-07 12:05:00] 伺服器在 5 秒後就緒\n")
-        assert first_launch.read_launcher_log(text) == {"uv": ["代碼 0，116 秒"], "ready": ["14 秒", "5 秒"]}
+        log = first_launch.read_launcher_log(text)
+        assert log == {"uv": ["代碼 0，116 秒"], "ready": ["14 秒", "5 秒"]}
+        assert first_launch.log_facts(log) == "uv 代碼 0，116 秒；伺服器 14 秒、5 秒就緒"
+
+    def test_launcher_log_without_details(self):
+        assert first_launch.log_facts({"uv": [], "ready": []}) == "uv 沒有紀錄；伺服器沒有就緒的紀錄"
 
 
 class TestSums:
@@ -198,11 +203,17 @@ class TestEndpointChecks:
         answers["/api/v1/version"] = Answer(200, "application/json", b'{"version":"dev"}')
         assert self._failed(answers) == ["版本號是這一版"]
 
+    def test_readiness_says_what_it_should_be_only_when_it_fails(self):
+        passed = next(c for c in first_launch.endpoint_checks(_answers(), VERSION, False) if "readiness" in c.name)
+        assert passed.detail == "HTTP 200，原因 no_gpu：這台電腦沒有可用的 NVIDIA 顯卡"
+
     def test_torch_that_does_not_load_is_not_no_gpu(self):
         answers = _answers()
         answers["/api/v1/setting/local-models/readiness"] = Answer(
             200, "application/json", b'{"checked":true,"ready":false,"reason":"torch_load_failed","message":"x"}')
         assert self._failed(answers) == ["本機轉錄的 readiness"]
+        failed = next(c for c in first_launch.endpoint_checks(answers, VERSION, False) if "readiness" in c.name)
+        assert failed.detail == "HTTP 200，原因 torch_load_failed：x（沒有 NVIDIA 驅動，應該是 no_gpu）"
         # 有 NVIDIA 驅動的機器：原因不固定，只要有查
         assert self._failed(answers, nvidia_driver=True) == []
 

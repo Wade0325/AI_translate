@@ -151,6 +151,13 @@ def read_launcher_log(text: str) -> dict[str, list[str]]:
     }
 
 
+def log_facts(log: Mapping[str, Sequence[str]]) -> str:
+    """read_launcher_log 的結果寫成一句，例如「uv 代碼 0，83 秒；伺服器 11 秒就緒」。"""
+    uv = "、".join(log.get("uv", ())) or "沒有紀錄"
+    ready = "、".join(log.get("ready", ()))
+    return f"uv {uv}；伺服器 {ready}就緒" if ready else f"uv {uv}；伺服器沒有就緒的紀錄"
+
+
 def sums_check(zip_path: Path, sums_path: Path) -> Check:
     name = "發布包的 SHA-256 和 SHA256SUMS 相同"
     sums, problems = release_assets.parse_sums(sums_path.read_text(encoding="ascii", errors="replace"))
@@ -220,6 +227,8 @@ def endpoint_checks(answers: Mapping[str, Answer], version: str, nvidia_driver: 
     readiness = readiness if isinstance(readiness, dict) else {}
     reason = readiness.get("reason")
     expected_reason = None if nvidia_driver else "no_gpu"
+    readiness_ok = (ok("/api/v1/setting/local-models/readiness") and readiness.get("checked") is True
+                    and (expected_reason is None or reason == expected_reason))
     diagnostics = body("/api/v1/diagnostics")
     diagnostics_text = str(diagnostics.get("text", "")) if isinstance(diagnostics, dict) else ""
     home = answers.get("/")
@@ -232,11 +241,9 @@ def endpoint_checks(answers: Mapping[str, Answer], version: str, nvidia_driver: 
         Check("供應商清單", ok("/api/v1/providers") and bool(providers), status("/api/v1/providers")),
         Check("本機模型的狀態（免安裝模式）", ok("/api/v1/setting/local-models/status") and standalone,
               f"{status('/api/v1/setting/local-models/status')}，standalone={standalone}"),
-        Check("本機轉錄的 readiness",
-              ok("/api/v1/setting/local-models/readiness") and readiness.get("checked") is True
-              and (expected_reason is None or reason == expected_reason),
+        Check("本機轉錄的 readiness", readiness_ok,
               f"{status('/api/v1/setting/local-models/readiness')}，原因 {reason}：{readiness.get('message')}"
-              + ("" if expected_reason is None else f"（沒有 NVIDIA 驅動，應該是 {expected_reason}）")),
+              + ("" if readiness_ok or expected_reason is None else f"（沒有 NVIDIA 驅動，應該是 {expected_reason}）")),
         Check("診斷資訊", ok("/api/v1/diagnostics") and version in diagnostics_text,
               f"{status('/api/v1/diagnostics')}，" + ("有版本號" if version in diagnostics_text else "沒有版本號")),
         Check("首頁", is_page, f"{status('/')}，{home.content_type if home else ''}"),
@@ -434,7 +441,7 @@ class Run:
         self.results["first"] = asdict(first)
         ready = first.seconds if first.url else None
         self.facts.append(f"第一次啟動：{_moment(first.provisioned_at, '佈建完成')}，{_moment(ready, '就緒')}"
-                          f"（啟動器日誌：uv {first.log.get('uv')}，伺服器 {first.log.get('ready')}）")
+                          f"（啟動器日誌：{log_facts(first.log)}）")
         try:
             if not self.check(*first_launch_checks(first, FIRST_TIMEOUT)) or first.url is None:
                 return
