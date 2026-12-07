@@ -207,11 +207,12 @@ class TestGit:
 class FakeApi:
     """假的 gh api：記下每次呼叫；refs 裡已經有的 tag 再建一次時失敗（GitHub 回 422）。"""
 
-    def __init__(self, existing: dict[str, str] | None = None, fail_lookup: bool = False):
+    def __init__(self, existing: dict[str, str] | None = None, fail_lookup: bool = False, blocked: bool = False):
         self.calls: list[tuple[str, ...]] = []
         self.refs = dict(existing or {})  # tag 名稱 → 它指向的 commit
         self.objects: dict[str, str] = {}  # annotated tag 物件 → 它標的 commit
         self.fail_lookup = fail_lookup
+        self.blocked = blocked  # 「v* tag」規則還限制建立
 
     def __call__(self, *args: str) -> str:
         self.calls.append(args)
@@ -222,6 +223,8 @@ class FakeApi:
             return json.dumps({"sha": sha})
         if args[:3] == ("--method", "POST", "repos/o/r/git/refs"):
             name = fields["ref"].removeprefix("refs/tags/")
+            if self.blocked:
+                raise versioning.ApiError("gh: Reference update failed (HTTP 422)")
             if name in self.refs:
                 raise versioning.ApiError("gh: Reference already exists (HTTP 422)")
             self.refs[name] = self.objects.get(fields["sha"], fields["sha"])
@@ -262,8 +265,17 @@ class TestCreateTag:
 
     def test_other_errors_are_reported(self):
         api = FakeApi({"v0.2.0.316": "c316"}, fail_lookup=True)
-        with pytest.raises(ValueError, match="建 tag v0.2.0.316 失敗：gh: Reference already exists"):
+        with pytest.raises(ValueError, match="建 tag v0.2.0.316 失敗：gh: Reference already exists") as error:
             versioning.create_tag(api, "o/r", "v0.2.0.316", "c316")
+        assert "Restrict creations" not in str(error.value)
+
+    def test_a_ruleset_that_still_restricts_creation_says_what_to_change(self):
+        # #390 合併時的第一次執行：規則還限制建立，GitHub 回「Reference update failed」
+        api = FakeApi(blocked=True)
+        with pytest.raises(ValueError) as error:
+            versioning.create_tag(api, "o/r", "v0.2.0.315", "c315")
+        assert str(error.value).startswith("建 tag v0.2.0.315 失敗：gh: Reference update failed (HTTP 422)。")
+        assert "取消勾選 Restrict creations" in str(error.value)
 
 
 class TestTagPackage:

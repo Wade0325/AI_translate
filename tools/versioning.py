@@ -52,6 +52,10 @@ _NUMBER = r"(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{_NUMBER}\.{_NUMBER}\.{_NUMBER}\.{_NUMBER}")
 
 # 包版 tag 的建立者：GitHub Actions 內建權杖（GITHUB_TOKEN）的身分
+# 「v* tag」規則還限制建立時，建 ref 的 API 回的訊息（2026-12-07 #390 合併時的第一次執行實際碰到，HTTP 422）
+RULESET_REJECTED = "Reference update failed"
+RULESET_HINT = ("。常見的原因是 repo 的「v* tag」規則還限制建立：GitHub Actions 加不進可略過名單，要在 Settings → "
+                "Rules → Rulesets 取消勾選 Restrict creations（保留更新與刪除的限制，ADR 0012），再重新執行")
 TAGGER_NAME = "github-actions[bot]"
 TAGGER_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -233,7 +237,8 @@ def create_tag(api: Api, repo: str, name: str, commit: str, message: str | None 
         try:
             existing = json.loads(api(f"repos/{repo}/commits/tags/{name}"))["sha"]
         except ApiError:
-            raise ValueError(f"建 tag {name} 失敗：{error}") from error
+            hint = RULESET_HINT if RULESET_REJECTED in str(error) else ""
+            raise ValueError(f"建 tag {name} 失敗：{error}{hint}") from error
         if existing != commit:
             raise ValueError(f"tag {name} 已經存在，指向 {existing}，不是 {commit}") from error
         return False
