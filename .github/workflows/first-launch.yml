@@ -1,0 +1,87 @@
+# 乾淨 Windows 首次啟動（發布前固定流程第 4 步，ADR 0012）：在 GitHub 的 Windows runner 上照使用者的做法解壓
+# 免安裝版、第一次啟動（首次佈建、伺服器就緒、問幾個 API），再啟動一次確認不會重新佈建。判斷都在
+# tools/first_launch.py（tests/unit/test_first_launch.py 測）；這個檔的結構由 tests/unit/test_release_workflow.py 守住。
+# - 「發測試版」（release.yml）建置完就呼叫這個 workflow，測同一次執行建好的附件，和公開 Pre-release 同時跑；
+#   試跑時一樣跑
+# - 也可以到 Actions 頁選「乾淨 Windows 首次啟動」→「Run workflow」（分支選 main），填已經發布的版本號，從它的
+#   Release 下載發布包再測一次，例如第一次是網路不穩而失敗時
+# 第一次啟動要下載約 3.5 GB（PyTorch 等），#35 試發布在同一種 runner 上 131 秒就緒。runner 已經裝了 VC++
+# 可轉散發套件、即時防毒是關的、沒有顯卡：和使用者電腦不同的這幾點，這一步看不到。
+
+name: 乾淨 Windows 首次啟動
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 版本號（vA.B.C.N）
+        type: string
+        required: true
+      artifact:
+        description: 這次執行裡放附件的 artifact；空白時從版本號的 Release 下載
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 要測的版本號，例如 v0.2.1.315（從它的 Release 下載發布包）
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  first-launch:
+    # 和建置發布包的 build job 同一個映像
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read # 從 Release 下載附件
+    env:
+      PYTHONIOENCODING: utf-8 # tools/*.py 印中文
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+
+      - name: 檢查版本號的格式
+        # 先確認是 vA.B.C.N，才拿它組檔名與 Release 的位置
+        run: python -m tools.release_assets title "$env:VERSION"
+
+      - name: 取得這次建置的附件
+        if: ${{ inputs.artifact != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/assets
+
+      - name: 從 Release 下載發布包
+        if: ${{ inputs.artifact == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh release download "$env:VERSION" --pattern "Mimiji-$env:VERSION-win64.zip" --pattern SHA256SUMS
+          --dir "$env:RUNNER_TEMP/assets"
+
+      - name: 首次啟動
+        # SHA-256 對 SHA256SUMS → 解壓到「下載」資料夾 → 長路徑設定關掉 → 第一次啟動 → 第二次啟動；
+        # 結果、視窗輸出與日誌寫進 first-launch，摘要附加到這次執行的頁面
+        run: >-
+          python -m tools.first_launch "$env:RUNNER_TEMP/assets/Mimiji-$env:VERSION-win64.zip" "$env:VERSION"
+          --sums "$env:RUNNER_TEMP/assets/SHA256SUMS" --out "$env:RUNNER_TEMP/first-launch"
+
+      - name: 保留結果與日誌
+        # 失敗時看這裡：兩次啟動的視窗輸出、data\logs（去識別過）與每一項檢查的結果
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: first-launch
+          path: ${{ runner.temp }}/first-launch/
+          if-no-files-found: warn
+          retention-days: 30
