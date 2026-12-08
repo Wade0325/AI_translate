@@ -9,15 +9,19 @@
   沒有另外指定的請求，回應的文字是 ``[00:00.00]<這個請求的提示詞>``；
   送出時請求引用的檔案不在遠端，那個請求回錯誤。
 
+- 每個模型只接受官方文件列出的思考層級（:data:`THINKING_LEVELS`），其他層級與 ``thinking_budget``
+  一律回 400；不認得的模型直接讓測試失敗。
+
 測試從 ``stored`` 看遠端還留著哪些檔案，從 ``prompts`` 看收到了哪些提示詞，從 ``generated`` 看
-送出了哪些生成請求（Gemini 照次收費），從 ``display_names`` 看上傳的檔案叫什麼名稱。
+送出了哪些生成請求（Gemini 照次收費），從 ``thinking`` 看每個請求的模型與思考層級，從
+``display_names`` 看上傳的檔案叫什麼名稱。
 """
 
 from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 
 import httpx
 from google.genai import errors, types
@@ -37,6 +41,46 @@ def _error(cls, code: int, status: str, message: str, *,
         ]
     response = httpx.Response(code, headers={"Retry-After": retry_after}) if retry_after else None
     return cls(code, {"error": error}, response)
+
+
+THINKING_LEVELS: Dict[str, FrozenSet[str]] = {
+    # Gemini 4 Hydrogen：low、medium、high（預設）、xhigh，minimal 回錯誤
+    # （https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen）
+    "gemini-4-hydrogen": frozenset({"LOW", "MEDIUM", "HIGH", "XHIGH"}),
+    # Gemini 3.8 Flash：low、medium（預設）、high，minimal 回錯誤
+    # （https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.8）
+    "gemini-3.8-flash": frozenset({"LOW", "MEDIUM", "HIGH"}),
+    # Gemini 3.5 Flash-Lite：minimal（預設）、medium、high，文件沒有 low
+    # （https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.6）
+    "gemini-3.5-flash-lite": frozenset({"MINIMAL", "MEDIUM", "HIGH"}),
+}
+"""每個模型接受的思考層級（``thinking_level``），照 Google 官方文件（2026-12-08 查，#393）。用字串而不是
+``types.ThinkingLevel``：google-genai 2.6.0 的列舉還沒有 Hydrogen 的 xhigh。
+
+文件沒寫的層級當成不支援，寧可擋下。這張表記的是 Gemini API 怎麼回應，和產品選哪個層級（轉接器的
+模型清單）是兩份來源：產品選了文件沒列的層級，或新增模型時沒照文件補上這裡，測試就會失敗。
+"""
+
+
+def _thinking_level(model: str, config: Optional[types.GenerateContentConfig]) -> Optional[str]:
+    """照 Gemini API 檢查請求的思考設定，回傳送出的思考層級（沒有指定時是 None）。
+
+    Raises:
+        AssertionError: 不認得的模型：照官方文件在 :data:`THINKING_LEVELS` 補上它接受的層級。
+        errors.ClientError: 400，``thinking_budget`` 或這個模型不支援的思考層級。
+    """
+    assert model in THINKING_LEVELS, (
+        f"假的 google-genai 用戶端不認得模型 {model}：照官方文件在 tests/support/fake_genai.py 的 "
+        "THINKING_LEVELS 補上它接受的思考層級")
+    thinking = config.thinking_config if config else None
+    if thinking is None:
+        return None
+    if thinking.thinking_budget is not None:
+        raise invalid_argument(f"thinking_budget is not supported for {model}. Use thinking_level.")
+    level = thinking.thinking_level.value if thinking.thinking_level else None
+    if level is not None and level not in THINKING_LEVELS[model]:
+        raise invalid_argument(f"Thinking level {level} is not supported for {model}.")
+    return level
 
 
 def unavailable(*, retry_delay: Optional[str] = None,
@@ -129,6 +173,9 @@ class FakeGenaiClient:
         """generate_content 依序的結果；用完之後都回 ``Reply()``。"""
         self.generated: List[str] = []
         """每個送到 generate_content 的請求的處理模式（``"flex"``、``"standard"``），依送出順序。"""
+        self.thinking: List[Tuple[str, Optional[str]]] = []
+        """每個生成請求（generate_content 每次一個，送出的批次每個請求一個）的模型與思考層級
+        （例如 ``("gemini-3.8-flash", "LOW")``；沒有指定層級時是 None），依送出順序。"""
         self.overloaded: Set[str] = set()
         """這些處理模式（``"flex"``、``"standard"``）的請求一律回 503。"""
         self.tier_header = True
@@ -194,7 +241,9 @@ class _Models:
 
     def generate_content(self, *, model: str, contents: List[Any],
                          config: types.GenerateContentConfig) -> types.GenerateContentResponse:
+        level = _thinking_level(model, config)
         tier = "flex" if config.service_tier == "flex" else "standard"
+        self._client.thinking.append((model, level))
         self._client.generated.append(tier)
         self._client.prompts.extend(part for part in contents if isinstance(part, str))
         for part in contents:
@@ -218,10 +267,14 @@ class _Batches:
 
     def create(self, *, model: str, src: List[Any], config: Any = None) -> types.BatchJob:
         self._client._check("batches.create")
+        # SDK 收 InlinedRequest 或同樣形狀的 dict；思考設定不對的話整批送不出去
+        requests = [types.InlinedRequest.model_validate(r) for r in src]
+        levels = [_thinking_level(model, request.config) for request in requests]
+        self._client.thinking.extend((model, level) for level in levels)
         name = f"batches/{next(self._client._ids)}"
-        # SDK 收 InlinedRequest 或同樣形狀的 dict；檔案在送出時就要在遠端
-        self._client._jobs[name] = [self._respond(i, types.InlinedRequest.model_validate(r), model)
-                                    for i, r in enumerate(src)]
+        # 檔案在送出時就要在遠端
+        self._client._jobs[name] = [self._respond(i, request, model)
+                                    for i, request in enumerate(requests)]
         self._client._job_polls[name] = 0
         config = types.CreateBatchJobConfig.model_validate(config or {})
         return types.BatchJob(name=name, display_name=config.display_name, model=model,

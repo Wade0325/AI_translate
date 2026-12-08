@@ -30,7 +30,7 @@ def _create_log(db: Session, **kwargs) -> TranscriptionLog:
         "original_filename": "test_audio.m4a",
         "audio_duration_seconds": 60.0,
         "processing_time_seconds": 10.0,
-        "model_used": "gemini-2.5-flash",
+        "model_used": "gemini-4-hydrogen",
         "provider": "Google",
         "source_language": "ja-JP",
         "target_language": None,
@@ -198,10 +198,10 @@ class TestHistoryDetail:
         assert response.status_code == 404
 
     def test_response_contains_model_used(self, client: TestClient, db_session: Session):
-        log = _create_log(db_session, model_used="gemini-2.5-flash")
+        log = _create_log(db_session, model_used="gemini-4-hydrogen")
         response = client.get(f"/api/v1/history/{log.task_uuid}")
         data = response.json()
-        assert data["model_used"] == "gemini-2.5-flash"
+        assert data["model_used"] == "gemini-4-hydrogen"
 
     def test_response_contains_cost(self, client: TestClient, db_session: Session):
         log = _create_log(db_session, cost=0.00123)
@@ -385,7 +385,7 @@ class TestDownloadWithoutSegments:
 # ─── 轉錄環境與送出的提示詞（#343） ───────────────────────────────────────────
 
 STARTED_FIELDS = {
-    "transcription_environment": json.dumps({"app_version": "v0.2.0", "model": "gemini-2.5-flash"}),
+    "transcription_environment": json.dumps({"app_version": "v0.2.0", "model": "gemini-4-hydrogen"}),
     "sent_prompt": "請轉錄日文音檔。\n\n王小明的會議，人名照寫",
     "user_supplied_text_attached": True,
 }
@@ -789,7 +789,7 @@ class TestHistoryUsage:
     def test_usage_pricing_from_model_prices(self, client: TestClient):
         data = client.get("/api/v1/history/usage").json()
         models = [p["model"] for p in data["pricing"]]
-        assert "gemini-2.5-flash" in models
+        assert "gemini-4-hydrogen" in models
         assert "default" not in models
         for p in data["pricing"]:
             # 本機的模型（如 vibevoice-qwen3-asr）價格為 0，故僅要求非負

@@ -26,7 +26,7 @@ def _create_transcription_log(db: Session, **kwargs) -> TranscriptionLog:
         "original_filename": "audio.m4a",
         "audio_duration_seconds": 60.0,
         "processing_time_seconds": 10.0,
-        "model_used": "gemini-2.5-flash",
+        "model_used": "gemini-4-hydrogen",
         "provider": "Google",
         "total_tokens": 5000,
         "cost": 0.005,
@@ -64,12 +64,12 @@ class TestModelSettingsRepository:
         schema = ModelConfigurationSchema(
             provider="TestSaveProvider",
             api_keys='["key1", "key2"]',
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
             prompt="Test prompt",
         )
         result = self.repo.save(db_session, schema)
         assert result.provider == "TestSaveProvider"
-        assert result.model == "gemini-2.5-flash"
+        assert result.model == "gemini-4-hydrogen"
 
     def test_get_by_name_existing(self, db_session: Session):
         """get_by_name 應回傳已存在的設定"""

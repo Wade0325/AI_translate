@@ -46,7 +46,7 @@ def _save(client: TestClient, provider: str, api_keys: list[str], **extra):
     response = client.post("/api/v1/setting/models", json={
         "provider": provider,
         "apiKeys": api_keys,
-        "model": extra.pop("model", "gemini-2.5-flash"),
+        "model": extra.pop("model", "gemini-4-hydrogen"),
         **extra,
     })
     assert response.status_code == 200
@@ -76,11 +76,11 @@ class TestSaveKeepsStoredKeys:
         stored_keys(self.PROVIDER, [REAL_KEY, SECOND_KEY])
         masked = client.get(f"/api/v1/setting/models/{self.PROVIDER}").json()["apiKeys"]
 
-        _save(client, self.PROVIDER, masked, model="gemini-2.5-pro", prompt="new prompt")
+        _save(client, self.PROVIDER, masked, model="gemini-3.8-flash", prompt="new prompt")
 
         assert _keys_in_db(db_session, self.PROVIDER) == [REAL_KEY, SECOND_KEY]
         data = client.get(f"/api/v1/setting/models/{self.PROVIDER}").json()
-        assert data["model"] == "gemini-2.5-pro"
+        assert data["model"] == "gemini-3.8-flash"
         assert data["prompt"] == "new prompt"
 
     def test_blank_values_keep_real_keys(self, client, db_session, stored_keys):
@@ -193,7 +193,7 @@ def _single_payload(**overrides) -> str:
         "filename": "ok.mp3",
         "original_filename": "ok.mp3",
         "provider": "Google",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-4-hydrogen",
         "source_lang": "ja-JP",
     }
     payload.update(overrides)
@@ -204,7 +204,7 @@ def _batch_payload(**overrides) -> str:
     payload = {
         "files": [{"filename": "ok.mp3", "original_filename": "ok.mp3", "file_uid": "uid-1"}],
         "provider": "Google",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-4-hydrogen",
         "source_lang": "ja-JP",
     }
     payload.update(overrides)

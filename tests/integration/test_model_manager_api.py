@@ -27,7 +27,7 @@ class TestSaveModelSetting:
         payload = {
             "provider": "TestProviderCreate",
             "apiKeys": ["key1", "key2"],
-            "model": "gemini-2.5-flash",
+            "model": "gemini-4-hydrogen",
             "prompt": "Custom prompt",
         }
         response = client.post("/api/v1/setting/models", json=payload)
@@ -39,7 +39,7 @@ class TestSaveModelSetting:
         payload = {
             "provider": "TestNoPrompt",
             "apiKeys": ["key1"],
-            "model": "gemini-2.5-flash",
+            "model": "gemini-4-hydrogen",
         }
         response = client.post("/api/v1/setting/models", json=payload)
         assert response.status_code == 200
@@ -50,7 +50,7 @@ class TestSaveModelSetting:
         payload = {
             "provider": "TestEmptyKeys",
             "apiKeys": [],
-            "model": "gemini-2.5-flash",
+            "model": "gemini-4-hydrogen",
         }
         response = client.post("/api/v1/setting/models", json=payload)
         assert response.status_code == 200
@@ -333,7 +333,7 @@ class TestProviderConnectionTest:
             response = client.post("/api/v1/setting/test", json={
                 "provider": "google",
                 "apiKeys": [mask_api_key("fake_api_key")],
-                "model": "gemini-2.5-flash",
+                "model": "gemini-4-hydrogen",
             })
         assert response.status_code == 200
         data = response.json()
@@ -354,7 +354,7 @@ class TestProviderConnectionTest:
             response = client.post("/api/v1/setting/test", json={
                 "provider": "google",
                 "apiKeys": [mask_api_key("invalid_key")],
-                "model": "gemini-2.5-flash",
+                "model": "gemini-4-hydrogen",
             })
         assert response.status_code == 200
         assert response.json() == {"success": False, "message": "無效的 API 金鑰"}
@@ -364,7 +364,7 @@ class TestProviderConnectionTest:
         response = client.post("/api/v1/setting/test", json={
             "provider": "google",
             "apiKeys": [],
-            "model": "gemini-2.5-flash",
+            "model": "gemini-4-hydrogen",
         })
         assert response.status_code == 400
 

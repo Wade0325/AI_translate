@@ -4,20 +4,24 @@ from .models import ModelPrice, PriceCalculationRequest, PriceCalculationRespons
 # 模型價格設定（每百萬 token）；不在表內的模型套用 default。
 # 注意：此表需涵蓋 GET /providers 列出的所有模型（各供應商轉接器的模型清單），
 # 否則該模型會以 default（flash 級）價格入帳，且不會出現在 Billing 頁的計費表。
+# Gemini 照官方價格頁（https://aistudio.google.com/docs/pricing，2026-12-08 查，#393）的標準模式單價；
+# 這三個模型的輸入都沒有把音訊另外列價。
 MODEL_PRICES: Dict[str, ModelPrice] = {
-    "gemini-3.5-flash": ModelPrice(
+    "gemini-4-hydrogen": ModelPrice(
         input_text=1.50,
         input_audio=1.50,
-        output_text=9.00
+        output_text=7.50
     ),
-    "gemini-2.5-pro": ModelPrice(
-        input_text=1.25,
-        input_audio=1.25,
-        output_text=10.00
+    # 2027-01-01 起的單價；到 2026-12-31 是優惠價（輸入 0.75、輸出 3.75），這段期間估算與記下的
+    # 費用是實際的兩倍。不做依日期切換的價格（#393）
+    "gemini-3.8-flash": ModelPrice(
+        input_text=1.50,
+        input_audio=1.50,
+        output_text=7.50
     ),
-    "gemini-2.5-flash": ModelPrice(
+    "gemini-3.5-flash-lite": ModelPrice(
         input_text=0.30,
-        input_audio=1.00,
+        input_audio=0.30,
         output_text=2.50
     ),
     # 本機不產生 API 費用

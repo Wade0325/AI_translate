@@ -23,7 +23,7 @@ from tests.support.fake_genai import (
     unavailable,
 )
 
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-4-hydrogen"
 # 這裡不看進度，使用者也沒有取消
 PROGRESS = ProgressAndCancel(report=lambda text: None, cancel_requested=lambda: False)
 
@@ -74,9 +74,9 @@ class TestTranscribe:
 
     def test_the_model_version_the_response_names_is_reported(self, gemini, genai, audio):
         # 任務完成時補記進轉錄環境（#343）：Gemini 的模型沒有可以釘住的 revision
-        genai.replies = [Reply(model_version="gemini-2.5-flash-002")]
+        genai.replies = [Reply(model_version="gemini-4-hydrogen-002")]
 
-        assert gemini.transcribe(audio, request(), PROGRESS).model_versions == ["gemini-2.5-flash-002"]
+        assert gemini.transcribe(audio, request(), PROGRESS).model_versions == ["gemini-4-hydrogen-002"]
 
     def test_waits_until_gemini_has_processed_the_upload(self, gemini, genai, audio):
         # 假用戶端和 Gemini 一樣：檔案還在處理中就拿來轉錄會回 400
@@ -524,6 +524,17 @@ class TestBatch:
             (True, 1200, "batch")] * 2
         # 每個請求的回應寫明的模型版本，和單檔一樣帶在轉錄結果上（#343）
         assert [r.model_versions for r in final.results] == [[MODEL]] * 2
+
+    def test_requests_ask_for_the_same_thinking_level_as_a_single_file(
+            self, gemini, genai, tmp_path, audio):
+        # 批次和單檔送一樣的思考設定（#393）：沒帶的話 Gemini 用模型預設的層級（Hydrogen 是 high），
+        # 思考 token 照算錢
+        gemini.transcribe(audio, request(), PROGRESS)
+        submit(gemini, tmp_path, ["轉錄 A", "轉錄 B"])
+
+        single, *batched = genai.thinking
+        assert single[1] is not None
+        assert batched == [single, single]
 
     def test_each_request_numbers_its_own_speakers(self, gemini, genai, tmp_path):
         # 每個請求是一個任務：說話者編號各自依代號第一次出現的順序從 S0 起算

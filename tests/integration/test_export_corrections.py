@@ -46,12 +46,12 @@ API_KEY = "AIzaSyD-test-only-0123456789abcdefghijk"
 ENVIRONMENT = {
     "app_version": "0.2.0",
     "provider": "google",
-    "model": "gemini-2.5-flash",
+    "model": "gemini-4-hydrogen",
     "packages": {"torch": {"version": None, "source": None}},
     "gpu": None,
     "model_revisions": {},
     "settings": {"remove_silence": True, "single_pass_seconds": 900},
-    "model_versions": ["gemini-2.5-flash-001"],
+    "model_versions": ["gemini-4-hydrogen-001"],
 }
 
 SEGMENTS = [
@@ -73,7 +73,7 @@ def _add_task(db: Session, task_uuid: uuid.UUID, *, minutes: int, segments=SEGME
         "task_uuid": task_uuid, "status": "COMPLETED",
         "request_timestamp": datetime(2026, 11, 15, 9) + timedelta(minutes=minutes),
         "original_filename": ORIGINAL_FILENAME, "audio_filename": f"{task_uuid}.m4a", "provider": "google",
-        "model_used": "gemini-2.5-flash", "source_language": "zh-TW", "multi_speaker": True,
+        "model_used": "gemini-4-hydrogen", "source_language": "zh-TW", "multi_speaker": True,
         "transcription_environment": json.dumps(ENVIRONMENT, ensure_ascii=False), "sent_prompt": SENT_PROMPT,
         "user_supplied_text_attached": False, "lrc_content": f"[ti:{ORIGINAL_FILENAME}]", **log}))
     for seq, (seg_key, start, end, speaker, text) in enumerate(segments):
@@ -107,7 +107,7 @@ def reviewed_only_task(db: Session) -> None:
 
 def saved_gemini_settings(db: Session) -> None:
     """Settings 存的 Gemini 金鑰與提示詞範本。"""
-    db.add(ModelConfiguration(provider="google", api_keys=json.dumps([API_KEY]), model="gemini-2.5-flash",
+    db.add(ModelConfiguration(provider="google", api_keys=json.dumps([API_KEY]), model="gemini-4-hydrogen",
                               prompt=PROMPT_TEMPLATE))
     db.commit()
 
@@ -164,7 +164,7 @@ def _listing(folder: Path) -> list[str]:
 
 
 def _line(task_uuid, seg_key, start, end, original_text, original_speaker, corrected_text, corrected_speaker, *,
-          corrected, deleted, review_state, language="zh-TW", provider="google", model="gemini-2.5-flash",
+          corrected, deleted, review_state, language="zh-TW", provider="google", model="gemini-4-hydrogen",
           environment=ENVIRONMENT) -> dict:
     return {
         "task_uuid": str(task_uuid), "seg_key": seg_key, "start": start, "end": end,

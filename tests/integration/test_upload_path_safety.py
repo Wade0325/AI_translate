@@ -69,7 +69,7 @@ def _single_payload(filename: str) -> dict:
         "filename": filename,
         "original_filename": "a.mp3",
         "provider": "Google",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-4-hydrogen",
         "source_lang": "ja-JP",
     }
 
@@ -78,7 +78,7 @@ def _batch_payload(files: list[dict]) -> dict:
     return {
         "files": files,
         "provider": "Google",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-4-hydrogen",
         "source_lang": "ja-JP",
     }
 

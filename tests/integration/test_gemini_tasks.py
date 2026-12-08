@@ -26,7 +26,7 @@ from tests.support.synthetic_audio import VOICED
 from tests.support.task_api import receive_until, stored_segments, task_record, upload
 from tests.support.waiting import TIMEOUT, wait_until
 
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-4-hydrogen"
 
 # 設定頁存的提示詞範本照樣代入變數，裡面的 JSON 之類的大括號原樣送給 Gemini（#143）
 JSON_TEMPLATE = '請轉錄{source_lang}音檔，每一行寫成 {"speaker": "S0", "text": "…"}'
@@ -96,6 +96,55 @@ def history(api: TestClient, original_filename: str) -> dict:
     items = api.get("/api/v1/history", params={"keyword": original_filename}).json()["items"]
     assert len(items) == 1, items
     return items[0]
+
+
+def listed_gemini_models(api: TestClient) -> list[str]:
+    """畫面上 Gemini 的模型選單（``GET /api/v1/providers``），照畫面的順序。"""
+    providers = api.get("/api/v1/providers").json()
+    return [m["model"] for p in providers if p["provider"] == "google" for m in p["models"]]
+
+
+# ─── 模型清單（#393） ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("service_tier", [None, "flex"])
+def test_every_listed_model_transcribes_with_a_thinking_level_gemini_accepts(
+        api, in_process_run_mode, genai, service_tier):
+    # 每個模型的思考層級跟著模型宣告；假用戶端只接受官方文件列出的層級，送錯了 Gemini 回 400、任務
+    # 失敗。費用照那個模型在計費表上的單價：假用戶端的回應是 1,000 個輸入 token、200 個輸出 token
+    from app.core.config import get_settings
+
+    models = listed_gemini_models(api)
+    pricing = {p["model"]: p for p in api.get("/api/v1/history/usage").json()["pricing"]}
+    discount = get_settings().flex_cost_discount if service_tier == "flex" else 1.0
+    assert models
+
+    for model in models:
+        name = f"gemini-{model}-{service_tier or 'standard'}.wav"
+        genai.replies = [Reply(text="[00:01.00]おはよう。")]
+
+        end = transcribe(api, in_process_run_mode, name, model=model, service_tier=service_tier)[-1]
+
+        assert end["status_code"] == TaskStatus.COMPLETED, (model, end["status_text"])
+        price = pricing[model]
+        expected = (1000 * price["input_audio"] + 200 * price["output_text"]) / 1_000_000 * discount
+        assert history(api, name)["cost"] == pytest.approx(expected), model
+    # 每個模型都明確送出思考層級，不靠 Gemini 的預設（Hydrogen 預設 high，思考 token 照算錢）
+    assert [model for model, _ in genai.thinking] == models
+    assert all(level for _, level in genai.thinking), genai.thinking
+
+
+@pytest.mark.parametrize("model", ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.5-pro"])
+def test_a_model_taken_off_the_list_is_rejected_and_nothing_reaches_gemini(api, genai, model):
+    # 上次選了舊模型、開著舊分頁就按 Start：任務不執行，音檔不送到 Google（#393）
+    filename = upload(api, "gemini-retired.wav")
+    with api.websocket_connect("/api/v1/ws/uid-gemini-retired") as ws:
+        ws.send_json({"filename": filename, "original_filename": "gemini-retired.wav",
+                      "provider": "Google", "model": model, "source_lang": "ja"})
+        end = receive_until(ws, TaskStatus.FAILED)[-1]
+
+    assert f"模型 {model} 不屬於供應商" in end["status_text"]
+    assert genai.display_names == []
+    assert genai.generated == []
 
 
 # ─── 單檔 ────────────────────────────────────────────────────────────────────
@@ -213,8 +262,8 @@ def test_single_file_failure_still_deletes_its_remote_file(api, in_process_run_m
 
 def test_reply_without_any_line_fails_but_its_usage_is_recorded(api, in_process_run_mode, genai):
     # Gemini 回應了，只是沒有任何帶時間戳的行：沒有轉錄結果，任務失敗，這次生成照樣收費（#155）。
-    # 假用戶端的回應是 1,000 個輸入 token、200 個輸出 token；gemini-2.5-flash 的音訊輸入每百萬
-    # token 1.00 美元、輸出 2.50 美元 → 0.001 + 0.0005
+    # 假用戶端的回應是 1,000 個輸入 token、200 個輸出 token；gemini-4-hydrogen 的音訊輸入每百萬
+    # token 1.50 美元、輸出 7.50 美元 → 0.0015 + 0.0015
     genai.replies = [Reply(text="")]
 
     end = transcribe(api, in_process_run_mode, "gemini-single-no-line.wav")[-1]
@@ -225,7 +274,7 @@ def test_reply_without_any_line_fails_but_its_usage_is_recorded(api, in_process_
     assert record["status"] == TaskStatus.FAILED
     assert record["error_code"] == ErrorCode.NO_TRANSCRIPT
     assert record["total_tokens"] == 1200
-    assert record["cost"] == pytest.approx(0.0015)
+    assert record["cost"] == pytest.approx(0.003)
 
 
 def test_cancelling_a_running_task_stops_it_before_the_generation(
@@ -291,7 +340,7 @@ def test_the_task_records_its_environment_and_the_prompt_gemini_received(
     # 記下的是真的送出去的那一份：範本代入之後，空一行接上補充說明。Gemini 沒有可以釘住的 revision，
     # 轉錄環境記模型名稱，回應寫明的模型版本在完成時補記
     saved_prompt_template("Google", JSON_TEMPLATE)
-    genai.replies = [Reply(text="[00:01.00]おはよう。", model_version="gemini-2.5-flash-002")]
+    genai.replies = [Reply(text="[00:01.00]おはよう。", model_version="gemini-4-hydrogen-002")]
 
     end = transcribe(api, in_process_run_mode, "gemini-environment.wav",
                      prompt="人名照寫：{佐藤}", source_lang="ja-JP")[-1]
@@ -305,7 +354,7 @@ def test_the_task_records_its_environment_and_the_prompt_gemini_received(
         APP_VERSION, "google", MODEL)
     assert environment["model_revisions"] == {}
     assert environment["gpu"] is None
-    assert environment["model_versions"] == ["gemini-2.5-flash-002"]
+    assert environment["model_versions"] == ["gemini-4-hydrogen-002"]
 
 
 def test_a_gemini_task_does_not_ask_torch_about_the_gpu(
@@ -411,9 +460,9 @@ def stored(api: TestClient, task_uuid: str) -> list[tuple]:
 def test_chunked_transcription_records_the_one_prompt_the_task_built(
         api, in_process_run_mode, genai, three_chunks, db_session):
     # 每一段送出的是任務這一層組出來的同一份提示詞：只記一次。各段回應寫明的模型版本不重複地記下
-    genai.replies = [Reply(text="[00:00.50]おはよう。", model_version="gemini-2.5-flash-002"),
-                     Reply(text="[00:00.50]こんにちは。", model_version="gemini-2.5-flash-002"),
-                     Reply(text="[00:01.00]またね。", model_version="gemini-2.5-flash-003")]
+    genai.replies = [Reply(text="[00:00.50]おはよう。", model_version="gemini-4-hydrogen-002"),
+                     Reply(text="[00:00.50]こんにちは。", model_version="gemini-4-hydrogen-002"),
+                     Reply(text="[00:01.00]またね。", model_version="gemini-4-hydrogen-003")]
 
     end = transcribe(api, in_process_run_mode, "gemini-chunks-prompt.wav", prompt="人名照寫")[-1]
 
@@ -422,7 +471,7 @@ def test_chunked_transcription_records_the_one_prompt_the_task_built(
     assert len(genai.prompts) == 3 and len(set(genai.prompts)) == 1
     assert record.sent_prompt == genai.prompts[0]
     assert json.loads(record.transcription_environment)["model_versions"] == [
-        "gemini-2.5-flash-002", "gemini-2.5-flash-003"]
+        "gemini-4-hydrogen-002", "gemini-4-hydrogen-003"]
 
 
 def test_chunk_without_any_line_is_skipped_and_the_others_are_kept(

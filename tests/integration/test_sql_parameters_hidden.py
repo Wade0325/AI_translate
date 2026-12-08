@@ -64,7 +64,7 @@ def _save(client: TestClient, provider: str, key: str):
     return client.post("/api/v1/setting/models", json={
         "provider": provider,
         "apiKeys": [key],
-        "model": "gemini-2.5-flash",
+        "model": "gemini-4-hydrogen",
     })
 
 

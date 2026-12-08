@@ -1855,7 +1855,7 @@ class TestSpeakerCount:
 # ─── 模型不屬於供應商 ───────────────────────────────────────────────────────
 
 MISMATCHES = [
-    ("fake", "gemini-2.5-flash"),
+    ("fake", "gemini-4-hydrogen"),
     ("local", FAKE_MODEL),
     ("google", "moss-align"),
     ("no-such-provider", FAKE_MODEL),
@@ -1872,7 +1872,7 @@ class TestModelMustBelongToProvider:
         assert fake.opened == 0
 
     @pytest.mark.parametrize("provider, model, reason", [
-        ("local", "gemini-2.5-flash", "不屬於"),
+        ("local", "gemini-4-hydrogen", "不屬於"),
         ("fake", FAKE_MODEL, "不支援批次"),
     ])
     def test_batch_rejected_with_clear_error(self, api, fake, provider, model, reason):
@@ -1880,7 +1880,7 @@ class TestModelMustBelongToProvider:
         assert fake.opened == 0
 
     @pytest.mark.parametrize("submit_args", [
-        {"provider": "fake", "model": "gemini-2.5-flash"},
+        {"provider": "fake", "model": "gemini-4-hydrogen"},
         {"provider": "local", "model": "moss-align", "prompt": "語助詞也要寫出來"},
     ], ids=["model-mismatch", "unsupported-input"])
     def test_rejected_task_leaves_no_upload_behind(self, api, data_dir, submit_args):
@@ -1895,7 +1895,7 @@ class TestModelMustBelongToProvider:
             ws.send_json({
                 "files": [{"filename": f, "original_filename": f, "file_uid": f} for f in files],
                 "provider": "local",
-                "model": "gemini-2.5-flash",
+                "model": "gemini-4-hydrogen",
                 "source_lang": "ja",
             })
             messages = [receive(ws) for _ in files]
@@ -2277,7 +2277,7 @@ class TestModelCapabilitiesEndpoint:
         gemini = {model: c for (provider, model), c in listed.items() if provider == "google"}
 
         assert set(local) == {"moss-align"}
-        assert {"gemini-3.5-flash", "gemini-2.5-flash"} <= set(gemini)
+        assert gemini
         assert not any(c["accepts_prompt"] for c in local.values())
         assert all(c["accepts_prompt"] for c in gemini.values())
 
@@ -2359,8 +2359,10 @@ class TestModelCapabilitiesEndpoint:
         assert [(m["model"], m["label"]) for m in listed["local"]["models"]] == [
             ("moss-align", "MOSS-Transcribe-Diarize"),
         ]
+        # Gemini 照 Google 官方文件只列有免費層的正式版，預設是 Google 建議的一般用途模型（#393）
         gemini = listed["google"]["models"]
-        assert gemini[0]["model"] == "gemini-3.5-flash"
+        assert [m["model"] for m in gemini] == [
+            "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
         assert all(m["label"] == m["model"] for m in gemini)
 
     def test_listing_does_not_import_torch(self):
