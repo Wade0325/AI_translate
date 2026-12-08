@@ -2,8 +2,11 @@
 單元測試：費用計算服務
 測試範圍：calculator/flows.py 與 calculator/service.py
 """
+import pytest
+
 from app.services.calculator.models import (
     CalculationItem,
+    ModelPrice,
     PriceCalculationRequest,
 )
 from app.services.calculator.flows import calculate_price_flow, MODEL_PRICES
@@ -16,11 +19,7 @@ class TestModelPricesDefinition:
     def test_default_price_exists(self):
         assert "default" in MODEL_PRICES
 
-    def test_gemini_flash_price_exists(self):
-        assert "gemini-2.5-flash" in MODEL_PRICES
-
-    def test_gemini_35_flash_price_exists(self):
-        assert "gemini-3.5-flash" in MODEL_PRICES
+    # 清單上每個模型都有價格、價格表沒有清單外的模型：見 tests/unit/test_model_tables_in_sync.py
 
     def test_prices_are_non_negative(self):
         """本機的模型（如 vibevoice-qwen3-asr）價格為 0，故僅要求非負"""
@@ -40,7 +39,15 @@ class TestModelPricesDefinition:
 # ─── calculate_price_flow ────────────────────────────────────────────────────
 
 class TestCalculatePriceFlow:
-    def _make_request(self, items, model="gemini-2.5-flash", **kwargs):
+    # 計價的規則和價格表裡有哪些模型無關：換上一個文字輸入、音訊輸入、輸出單價都不同的模型
+    MODEL = "priced-model"
+
+    @pytest.fixture(autouse=True)
+    def _priced_model(self, monkeypatch):
+        monkeypatch.setitem(MODEL_PRICES, self.MODEL,
+                            ModelPrice(input_text=0.30, input_audio=1.00, output_text=2.50))
+
+    def _make_request(self, items, model=MODEL, **kwargs):
         return PriceCalculationRequest(items=items, model=model, **kwargs)
 
     def test_single_text_item_cost(self):
@@ -52,7 +59,7 @@ class TestCalculatePriceFlow:
         )]
         req = self._make_request(items)
         result = calculate_price_flow(req)
-        # 1M text input tokens = $0.30 for gemini-2.5-flash
+        # 1M text input tokens = $0.30 for priced-model
         assert abs(result.cost - 0.30) < 1e-6
 
     def test_single_audio_item_cost(self):
@@ -64,7 +71,7 @@ class TestCalculatePriceFlow:
         )]
         req = self._make_request(items)
         result = calculate_price_flow(req)
-        # 1M audio input tokens = $1.00 for gemini-2.5-flash
+        # 1M audio input tokens = $1.00 for priced-model
         assert abs(result.cost - 1.00) < 1e-6
 
     def test_output_tokens_cost(self):
@@ -76,7 +83,7 @@ class TestCalculatePriceFlow:
         )]
         req = self._make_request(items)
         result = calculate_price_flow(req)
-        # 1M output tokens = $2.50 for gemini-2.5-flash
+        # 1M output tokens = $2.50 for priced-model
         assert abs(result.cost - 2.50) < 1e-6
 
     def test_total_tokens_sum(self):
@@ -151,9 +158,9 @@ class TestCalculatePriceFlow:
 
     def test_model_name_in_response(self):
         items = [CalculationItem(task_name="t", input_tokens=100, output_tokens=50)]
-        req = self._make_request(items, model="gemini-2.5-flash")
+        req = self._make_request(items, model="gemini-4-hydrogen")
         result = calculate_price_flow(req)
-        assert result.model == "gemini-2.5-flash"
+        assert result.model == "gemini-4-hydrogen"
 
 
 # ─── CalculatorService ───────────────────────────────────────────────────────
@@ -167,7 +174,7 @@ class TestCalculatorService:
         items = [CalculationItem(task_name="t", input_tokens=1000, output_tokens=500)]
         result = self.service.calculate_metrics(
             items=items,
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
             processing_time_seconds=5.0,
             audio_duration_seconds=30.0,
         )
@@ -180,7 +187,7 @@ class TestCalculatorService:
         ]
         result = self.service.calculate_metrics(
             items=items,
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
             processing_time_seconds=1.0,
             audio_duration_seconds=10.0,
         )
@@ -190,7 +197,7 @@ class TestCalculatorService:
         items = [CalculationItem(task_name="t", input_tokens=100, output_tokens=50)]
         result = self.service.calculate_metrics(
             items=items,
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
             processing_time_seconds=42.0,
             audio_duration_seconds=120.0,
         )

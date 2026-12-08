@@ -55,6 +55,7 @@ node recordings/compare.js --flow transcribe --base d061ef8 --head e2806de --out
 | --- | --- | --- |
 | `transcribe` | 選假供應商、上傳測試音檔、轉錄並等任務完成、打開結果頁 | 轉錄頁、任務進度、結果頁 |
 | `correction` | 從結果頁打開校正頁，改一句的文字、標成已確認、只看還沒看過的片段 | 校正頁 |
+| `gemini-models` | 轉錄頁選 Gemini、展開模型選單，再打開 Billing 頁的計費表；不送出任務 | Gemini 的模型清單、價格表、轉錄頁的模型選單、Billing 頁 |
 
 ## 輸出
 

@@ -268,7 +268,7 @@ def test_cancelling_a_queued_gemini_task_still_terminates_it(
 
     with client.websocket_connect("/api/v1/ws/uid-gemini-queued") as ws:
         ws.send_json({"filename": uploaded.json()["filename"], "original_filename": name,
-                      "provider": "Google", "model": "gemini-2.5-flash", "source_lang": "ja"})
+                      "provider": "Google", "model": "gemini-4-hydrogen", "source_lang": "ja"})
         cancel_when_dispatched(client, "uid-gemini-queued")
 
     # 任務紀錄還沒建立（任務可能下一刻就開始）：照派送時登記的模型能力送出強制終止

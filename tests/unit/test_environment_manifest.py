@@ -9,7 +9,7 @@ from app.core.version import APP_VERSION
 from app.provider.local import weights
 from app.services import environment_manifest
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-4-hydrogen"
 
 
 def test_local_models_record_their_pinned_weight_revisions():
@@ -169,8 +169,8 @@ def test_the_recorded_environment_reads_back_with_the_model_versions_added():
 
     assert "中文照寫" in recorded
     assert read_back == environment
-    assert environment_manifest.with_model_versions(read_back, ["gemini-2.5-flash-001"]) == {
-        **environment, "model_versions": ["gemini-2.5-flash-001"]}
+    assert environment_manifest.with_model_versions(read_back, ["gemini-4-hydrogen-001"]) == {
+        **environment, "model_versions": ["gemini-4-hydrogen-001"]}
     assert environment_manifest.to_record(None) is None
 
 

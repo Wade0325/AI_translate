@@ -38,7 +38,7 @@
 
 ### ☁️ 選用：Gemini
 
-沒有合適的顯卡時，可以改用 Google Gemini 轉錄（`gemini-3.5-flash`、`gemini-2.5-flash` 等）。要自備 [Gemini API 金鑰](https://aistudio.google.com/apikey)，音檔會上傳到 Google（見[資料與隱私](#-資料與隱私)）。下面這些功能只有 Gemini 有：
+沒有合適的顯卡時，可以改用 Google Gemini 轉錄（預設 `gemini-4-hydrogen`，另有 `gemini-3.8-flash`、`gemini-3.5-flash-lite`）。要自備 [Gemini API 金鑰](https://aistudio.google.com/apikey)，音檔會上傳到 Google（見[資料與隱私](#-資料與隱私)）。下面這些功能只有 Gemini 有：
 
 | 功能 | 說明 |
 |------|------|

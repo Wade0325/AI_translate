@@ -26,17 +26,17 @@ class TestProviderConfigRequest:
         req = ProviderConfigRequest(
             provider="Google",
             apiKeys=["key1", "key2"],
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
         )
         assert req.provider == "Google"
         assert req.api_keys == ["key1", "key2"]
-        assert req.model == "gemini-2.5-flash"
+        assert req.model == "gemini-4-hydrogen"
 
     def test_prompt_is_optional(self):
         req = ProviderConfigRequest(
             provider="Google",
             apiKeys=["key1"],
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
         )
         assert req.prompt is None
 
@@ -44,7 +44,7 @@ class TestProviderConfigRequest:
         req = ProviderConfigRequest(
             provider="Google",
             apiKeys=["key1"],
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
             prompt="Custom prompt",
         )
         assert req.prompt == "Custom prompt"
@@ -79,7 +79,7 @@ class TestProviderConfigResponse:
         resp = ProviderConfigResponse(
             provider="Google",
             api_keys=["key1"],
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
         )
         data = resp.model_dump(by_alias=True)
         assert "apiKeys" in data
@@ -97,7 +97,7 @@ class TestProviderRequestSchema:
         req = ProviderTestRequest(
             provider="Google",
             apiKeys=["key1"],
-            model="gemini-2.5-flash",
+            model="gemini-4-hydrogen",
         )
         assert req.provider == "Google"
         assert req.api_keys == ["key1"]
@@ -139,7 +139,7 @@ class TestWebSocketTranscriptionRequest:
             "filename": "audio.m4a",
             "original_filename": "my_audio.m4a",
             "provider": "Google",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-4-hydrogen",
             "api_keys": "key123",
             "source_lang": "ja-JP",
         }
@@ -202,7 +202,7 @@ class TestWebSocketBatchRequest:
                 {"filename": "b.m4a", "original_filename": "audio_b.m4a", "file_uid": "uid-002"},
             ],
             "provider": "Google",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-4-hydrogen",
             "api_keys": "key123",
             "source_lang": "ja-JP",
         }
@@ -273,7 +273,7 @@ class TestHistoryLogResponse:
             original_filename="audio.m4a",
             audio_duration_seconds=120.5,
             processing_time_seconds=30.2,
-            model_used="gemini-2.5-flash",
+            model_used="gemini-4-hydrogen",
             provider="Google",
             total_tokens=5000,
             cost=0.001234,

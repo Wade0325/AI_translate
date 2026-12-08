@@ -56,13 +56,19 @@ from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-# 畫面列出的模型與順序（GET /providers），第一個是預設。只列正式版：preview 模型隨時可能被
-# 下架或改名（#18 Q5）
-MODELS = (
-    "gemini-3.5-flash",
-    "gemini-2.5-flash",
-    "gemini-2.5-pro",
-)
+# 畫面列出的模型與順序（GET /providers），第一個是預設；值是送出的思考層級，標準、Flex、批次都一樣。
+# 只列正式版：preview 模型隨時可能被下架或改名（#18 Q5）。#393 照 Google 官方文件（2026-12-08 查）換掉
+# 已停用（3.5-flash 被自動轉給 3.6-flash）或新使用者用不了（2.5 系列）的模型。每個模型接受的層級不同，
+# 換模型時照它的文件選，tests/support/fake_genai.py 的 THINKING_LEVELS 記著文件列出的層級
+MODELS: Dict[str, types.ThinkingLevel] = {
+    # Google 現在建議的一般用途模型（文件：low、medium、high、xhigh）；轉錄是分析型任務，low 在品質與
+    # 延遲、費用之間比較平衡
+    "gemini-4-hydrogen": types.ThinkingLevel.LOW,
+    # 3.x 系列的最新 Flash（文件：low、medium、high），理由同上
+    "gemini-3.8-flash": types.ThinkingLevel.LOW,
+    # 便宜的選項（文件：minimal、medium、high，沒有 low）：選文件的預設
+    "gemini-3.5-flash-lite": types.ThinkingLevel.MINIMAL,
+}
 
 # 選 Gemini 時告訴使用者的事（#231 Q6）。重點照 #81 對 Gemini API Additional Terms of Service
 # （Effective March 23, 2026）的整理：免費層的內容會用來改善產品、可能有人工審閱，條款寫明
@@ -183,12 +189,8 @@ def _retry_info_delay(err: Exception) -> Optional[float]:
 
 
 def _thinking_config(model: str) -> types.ThinkingConfig:
-    """依模型世代選擇思考設定（參考 Gemini 3.5 遷移指南）。"""
-    if model.startswith("gemini-3"):
-        # Gemini 3.x 用 thinking_level，不再建議 thinking_budget；
-        # 轉錄屬分析型任務，low 在品質與延遲／成本間較平衡
-        return types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
-    return types.ThinkingConfig(thinking_budget=128)
+    """模型清單（:data:`MODELS`）替這個模型選的思考層級；registry 建立轉接器前已經確認模型在清單上。"""
+    return types.ThinkingConfig(thinking_level=MODELS[model])
 
 
 def _generation_config(model: str, service_tier: Optional[str]) -> types.GenerateContentConfig:
@@ -431,7 +433,8 @@ BATCH_DONE_STATES = frozenset({
 })
 
 
-def _batch_request(gemini_file: Any, prompt: str) -> Dict[str, Any]:
+def _batch_request(gemini_file: Any, prompt: str, model: str) -> Dict[str, Any]:
+    """批次裡的一個請求；思考設定和單檔相同，沒帶的話 Gemini 用模型預設的層級。"""
     return {
         "contents": [{
             "parts": [
@@ -439,7 +442,8 @@ def _batch_request(gemini_file: Any, prompt: str) -> Dict[str, Any]:
                 {"file_data": {"file_uri": gemini_file.uri, "mime_type": gemini_file.mime_type}},
             ],
             "role": "user",
-        }]
+        }],
+        "config": {"thinking_config": _thinking_config(model)},
     }
 
 
@@ -607,7 +611,8 @@ class GeminiProvider:
         try:
             batch_job = self._client.batches.create(
                 model=self._model,
-                src=[_batch_request(gemini_file, prompt) for gemini_file, prompt in requests],
+                src=[_batch_request(gemini_file, prompt, self._model)
+                     for gemini_file, prompt in requests],
                 config={"display_name": display_name},
             )
         except Exception as e:

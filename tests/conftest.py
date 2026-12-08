@@ -229,7 +229,7 @@ def stored_keys(db_session):
 
     providers = []
 
-    def _store(provider: str, keys: list[str], model: str = "gemini-2.5-flash"):
+    def _store(provider: str, keys: list[str], model: str = "gemini-4-hydrogen"):
         row = db_session.query(ModelConfiguration).filter_by(provider=provider).first()
         if row is None:
             row = ModelConfiguration(provider=provider)

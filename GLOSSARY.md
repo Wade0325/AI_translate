@@ -83,7 +83,7 @@ _不要說成_：本機引擎、離線版、GPU 版、本地
 **Gemini**（Gemini provider）：使用 Google Gemini 雲端模型的供應商，需要使用者自備 API 金鑰。
 _不要說成_：Gemini 引擎、雲端版
 
-**模型**（model）：供應商底下實際做轉錄的模型或模型組合，例如 moss-align、gemini-3.5-flash。
+**模型**（model）：供應商底下實際做轉錄的模型或模型組合，例如 moss-align、gemini-4-hydrogen。
 
 **moss-align**：本機的預設模型：以 MOSS 轉錄並分離說話者，再做強制對齊。
 
