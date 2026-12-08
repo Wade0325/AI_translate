@@ -54,7 +54,8 @@ THINKING_LEVELS: Dict[str, FrozenSet[str]] = {
     # （https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.6）
     "gemini-3.5-flash-lite": frozenset({"MINIMAL", "MEDIUM", "HIGH"}),
 }
-"""每個模型接受的思考層級（``thinking_level``），照 Google 官方文件（2026-12-08 查，#393）。
+"""每個模型接受的思考層級（``thinking_level``），照 Google 官方文件（2026-12-08 查，#393）。用字串而不是
+``types.ThinkingLevel``：google-genai 2.6.0 的列舉還沒有 Hydrogen 的 xhigh。
 
 文件沒寫的層級當成不支援，寧可擋下。這張表記的是 Gemini API 怎麼回應，和產品選哪個層級（轉接器的
 模型清單）是兩份來源：產品選了文件沒列的層級，或新增模型時沒照文件補上這裡，測試就會失敗。

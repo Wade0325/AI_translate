@@ -61,12 +61,11 @@ logger = setup_logger(__name__)
 # 已停用（3.5-flash 被自動轉給 3.6-flash）或新使用者用不了（2.5 系列）的模型。每個模型接受的層級不同，
 # 換模型時照它的文件選，tests/support/fake_genai.py 的 THINKING_LEVELS 記著文件列出的層級
 MODELS: Dict[str, types.ThinkingLevel] = {
-    # Google 現在建議的一般用途模型（文件：low、medium、high、xhigh）；轉錄是分析型任務，low 在品質與
-    # 延遲、費用之間比較平衡
+    # Google 現在建議的一般用途模型；轉錄是分析型任務，low 在品質與延遲、費用之間比較平衡
     "gemini-4-hydrogen": types.ThinkingLevel.LOW,
-    # 3.x 系列的最新 Flash（文件：low、medium、high），理由同上
+    # 3.x 系列的最新 Flash，理由同上
     "gemini-3.8-flash": types.ThinkingLevel.LOW,
-    # 便宜的選項（文件：minimal、medium、high，沒有 low）：選文件的預設
+    # 便宜的選項；文件沒有 low，選文件的預設
     "gemini-3.5-flash-lite": types.ThinkingLevel.MINIMAL,
 }
 
