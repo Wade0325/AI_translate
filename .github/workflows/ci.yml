@@ -142,7 +142,8 @@ jobs:
           # 雜湊不符時 sha256sum -c 結束碼非 0，set -e 讓 job 失敗
           echo "$sha256  $asset" | sha256sum -c -
           if [ "$RUNNER_OS" = "Windows" ]; then
-            unzip -q "$asset"
+            # runner 映像不一定有 unzip（windows-2025 在 2026-12 拿掉了），用前面裝好的 Python 解壓
+            python -m zipfile -e "$asset" .
             bin="$RUNNER_TEMP/${asset%.zip}/bin"
             cygpath -w "$bin" >> "$GITHUB_PATH"
           else
