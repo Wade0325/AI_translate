@@ -77,10 +77,9 @@ def test_writes_the_transcript_on_the_original_timeline(fake, uploads, audio, tm
     assert fake.released == 1
 
 
-def test_chinese_transcript_is_written_before_the_traditional_output(
+def test_chinese_transcript_is_written_as_the_engine_wrote_it(
         fake, uploads, audio, tmp_path, no_prompt):
-    # 錯字率量轉換前的結果（#242）：本機的模型寫的簡體與講者說的詞照寫，不做應用程式完成任務時
-    # 的繁體輸出（#14，下載的會是「我們開會」「台灣的軟體」）
+    # 錯字率量的是引擎寫的結果（#242）：本機的模型寫的簡體與講者說的詞照寫
     fake.script = [[(0.0, 1.5, 0, "我们开会"), (3.0, 4.0, 1, "台湾的软件")]]
     out = tmp_path / "out"
 

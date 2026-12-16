@@ -14,7 +14,7 @@ describe('語言選單（ADR-0002、#14 Q2、#13 Q5）', () => {
     expect(values(group('官方支援').options)).toEqual(['ja', 'zh-TW']);
   });
 
-  it('選單沒有 zh-CN：中文一律輸出繁體', () => {
+  it('選單沒有 zh-CN：中文只有一個選項', () => {
     const all = [languages[0], ...group('官方支援').options, ...group('未驗證').options];
     expect(values(all)).not.toContain('zh-CN');
   });

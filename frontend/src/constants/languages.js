@@ -9,8 +9,8 @@
  * Auto Detect 不是一種語言，放在最上面、不屬於任一組（#13 Q5 保留）。它是預設語言，轉錄頁記住上次選的
  * （utils/lastSelection.js）；選它時送給 Gemini 的提示詞不寫語言，由模型自己判斷（#261）。
  *
- * 選單沒有 zh-CN（#14 Q2）：中文一律輸出繁體。後端照收舊紀錄與直接呼叫 API 帶的 zh-CN，當成中文、
- * 一樣輸出繁體（backend/app/services/traditional_output.py）；歷史紀錄照常顯示舊任務存的語言代碼。
+ * 選單沒有 zh-CN（#14 Q2）：中文只有一個選項。後端照收舊紀錄與直接呼叫 API 帶的 zh-CN，當成中文；
+ * 歷史紀錄照常顯示舊任務存的語言代碼。
  */
 
 export const AUTO_DETECT = { value: 'auto', label: 'Auto Detect' };
