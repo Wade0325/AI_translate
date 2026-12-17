@@ -14,8 +14,8 @@ from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.exceptions import TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel
-from app.provider.local import asr, moss, weights
-from app.provider.local.provider import LocalProvider, local_provider, vram_notice
+from app.transcription.local import asr, moss, weights
+from app.transcription.local.provider import LocalProvider, local_provider, vram_notice
 
 
 # ─── 輸出解析 ────────────────────────────────────────────────────────────
@@ -886,7 +886,7 @@ class TestNothingTranscribed:
 
 
 class TestSpeakerProbsInTheResult:
-    """MOSS 每一段的說話者機率照片段的說話者編號（S0、S1…）交給分段轉錄（app.services.speaker_confidence）。"""
+    """MOSS 每一段的說話者機率照片段的說話者編號（S0、S1…）交給分段轉錄（app.transcription.speaker_confidence）。"""
 
     @pytest.fixture(autouse=True)
     def _no_ffmpeg_or_aligner(self, monkeypatch, tmp_path):

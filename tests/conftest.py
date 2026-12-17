@@ -144,12 +144,12 @@ def local_model_packages_importable():
 
     CI 不裝這些套件，torch 又換成了假的（上面第 1 節），就緒檢查真的去匯入一定失敗，查顯卡與
     模型權重的測試都會停在套件。所以先替每個模型要用的套件記下一個空模組當成匯入過的結果；要測
-    匯入不了的測試用自己的 :class:`~app.provider.local.packages.Package`，或換掉這裡記的結果
+    匯入不了的測試用自己的 :class:`~app.transcription.local.packages.Package`，或換掉這裡記的結果
     （tests/unit/test_local_packages.py）。
     """
     from types import ModuleType
 
-    from app.provider.local import packages
+    from app.transcription.local import packages
 
     packages._results.clear()
     for found in packages.MODEL_PACKAGES.values():
@@ -303,7 +303,7 @@ def gpu_asked_afresh():
 def no_real_embedder():
     """測試不載入真的 CAM++：它會匯入（假的）torch，本機沒有權重時還會從 Hugging Face 下載（#335）。要對齊的
     測試用下面的 ``embedder``；漏掉它時，說話者嵌入建立不了，分段轉錄照「嵌入用不了」的退路走。"""
-    from app.services import speaker_alignment
+    from app.transcription import speaker_alignment
 
     def refuse(report):
         raise RuntimeError("測試不載入真的 CAM++：要對齊說話者的測試請用 embedder fixture")
@@ -316,7 +316,7 @@ def no_real_embedder():
 @pytest.fixture
 def embedder(no_real_embedder):
     """換上假的說話者嵌入（見 tests/support/fake_embedder.py），測試結束後換回原本的。"""
-    from app.services import speaker_alignment
+    from app.transcription import speaker_alignment
     from tests.support.fake_embedder import FakeEmbedder
 
     fake_embedder = FakeEmbedder()

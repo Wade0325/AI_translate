@@ -8,7 +8,7 @@ import pytest
 
 from app.api import local_models
 from app.core.config import get_settings
-from app.provider.local import weights
+from app.transcription.local import weights
 
 STATUS_URL = "/api/v1/setting/local-models/status"
 DOWNLOAD_URL = "/api/v1/setting/local-models/download"

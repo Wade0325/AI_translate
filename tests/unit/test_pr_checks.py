@@ -121,20 +121,84 @@ class TestReminder:
 
         assert "dc.bat" not in body
 
+    def test_lists_transcription_files(self):
+        # 模型與轉錄流程（#399）：backend/app/transcription/ 與模型的依賴
+        reminder = pr_checks.reminder_for([
+            "backend/app/transcription/chunked_transcription.py",
+            "backend/app/transcription/local/moss.py",
+            "backend/app/services/output_format.py",
+            "backend/requirements-ml.txt",
+            "backend/requirements-standalone.txt",
+        ], self.PATTERNS)
+
+        assert reminder.transcription == (
+            "backend/app/transcription/chunked_transcription.py",
+            "backend/app/transcription/local/moss.py",
+            "backend/requirements-ml.txt",
+        )
+
+    def test_standalone_requirements_count_when_model_requirements_changed(self):
+        reminder = pr_checks.reminder_for(["backend/requirements-standalone.txt"], self.PATTERNS,
+                                          model_requirements_changed=True)
+
+        assert reminder.transcription == ("backend/requirements-standalone.txt",)
+
+    def test_comment_asks_for_gpu_verification(self):
+        body = pr_checks.comment_body(pr_checks.Reminder(
+            one_way_door=(), ml=(), transcription=("backend/app/transcription/pipeline.py",)))
+
+        assert "要跑本機 GPU 驗證" in body
+        assert "- `backend/app/transcription/pipeline.py`" in body
+        assert "需要本機 GPU 的 PR" in body
+
     def test_comment_when_nothing_is_left(self):
         body = pr_checks.comment_body(pr_checks.Reminder(one_way_door=(), ml=()))
 
         assert body.startswith(pr_checks.MARKER)
-        assert "沒有動到單向門的路徑或 ML 依賴" in body
+        assert "沒有動到單向門的路徑、ML 依賴或模型與轉錄流程" in body
+
+
+STANDALONE = (ROOT / "backend" / "requirements-standalone.txt").read_text(encoding="utf-8")
+
+
+class TestModelRequirements:
+    def test_reads_the_model_sections_of_the_standalone_list(self):
+        pins = pr_checks.model_requirements(STANDALONE)
+
+        assert {"torch", "transformers", "moss-transcribe-diarize", "silero-vad"} <= pins.keys()
+        assert "fastapi" not in pins          # Web 核心那一段
+        assert "google-genai" not in pins     # Gemini 那一段
+
+    def test_comment_only_changes_keep_the_same_pins(self):
+        edited = STANDALONE.replace("accelerate==1.14.0 #", "accelerate==1.14.0 # 改了註解；")
+
+        assert edited != STANDALONE
+        assert pr_checks.model_requirements(edited) == pr_checks.model_requirements(STANDALONE)
+
+    def test_version_change_is_a_different_pin(self):
+        edited = STANDALONE.replace("transformers==5.13.0", "transformers==5.14.0")
+
+        assert pr_checks.model_requirements(edited) != pr_checks.model_requirements(STANDALONE)
+
+    def test_other_sections_do_not_count(self):
+        edited = STANDALONE.replace("fastapi==", "fastapi>=")
+
+        assert edited != STANDALONE
+        assert pr_checks.model_requirements(edited) == pr_checks.model_requirements(STANDALONE)
+
+    def test_refuses_when_a_section_title_changed(self):
+        with pytest.raises(ValueError, match="MODEL_SECTIONS"):
+            pr_checks.model_requirements(STANDALONE.replace("# Local ASR", "# 本機轉錄"))
 
 
 class FakeGh:
-    """代替 gh：照 API 路徑回答，記下每一次呼叫。"""
+    """代替 gh：照 API 路徑回答，記下每一次呼叫。``versions`` 是 {sha: requirements-standalone.txt 的內容}。"""
 
-    def __init__(self, files=(), comments=(), body=""):
+    def __init__(self, files=(), comments=(), body="", versions=None):
         self.files = list(files)
         self.comments = list(comments)
         self.body = body
+        self.versions = versions or {}
         self.calls: list[tuple[str, ...]] = []
         self.sent: list[str] = []
 
@@ -149,7 +213,13 @@ class FakeGh:
         if endpoint.endswith("/comments?per_page=100"):
             return "\n".join(self.comments) + "\n"
         if endpoint.endswith("/pulls/7"):
-            return json.dumps({"number": 7, "body": self.body})
+            return json.dumps({"number": 7, "body": self.body,
+                               "base": {"sha": "base"}, "head": {"sha": "head"}})
+        if "/contents/backend/requirements-standalone.txt?ref=" in endpoint:
+            sha = endpoint.rsplit("=", 1)[1]
+            if sha not in self.versions:
+                raise RuntimeError("gh api 失敗（結束碼 1）：HTTP 404: Not Found")
+            return self.versions[sha]
         return "{}"
 
     def writes(self):
@@ -213,7 +283,7 @@ class TestPathsCommand:
 
         assert pr_checks.main(["paths"]) == 0
         assert len(gh.writes()) == 1
-        assert "沒有動到單向門的路徑或 ML 依賴" in gh.sent[0]
+        assert "沒有動到單向門的路徑、ML 依賴或模型與轉錄流程" in gh.sent[0]
 
     def test_no_comment_when_there_was_never_anything_to_remind(self, pr):
         gh = pr(FakeGh(files=["backend/app/main.py"]))
@@ -236,6 +306,29 @@ class TestPathsCommand:
         jq = lookup[lookup.index("--jq") + 1]
         assert '"github-actions[bot]"' in jq
         assert pr_checks.MARKER in jq
+
+    def test_transcription_change_asks_for_gpu_verification(self, pr):
+        gh = pr(FakeGh(files=["backend/app/transcription/continuation.py"]))
+
+        assert pr_checks.main(["paths"]) == 0
+        assert "要跑本機 GPU 驗證" in gh.sent[0]
+        assert "- `backend/app/transcription/continuation.py`" in gh.sent[0]
+
+    def test_standalone_model_pin_change_asks_for_gpu_verification(self, pr):
+        gh = pr(FakeGh(files=["backend/requirements-standalone.txt"], versions={
+            "base": STANDALONE, "head": STANDALONE.replace("torch==2.8.0", "torch==2.9.0")}))
+
+        assert pr_checks.main(["paths"]) == 0
+        assert "要跑本機 GPU 驗證" in gh.sent[0]
+
+    def test_standalone_web_change_is_only_a_one_way_door(self, pr):
+        # #396 那種改動：拿掉 Web 核心那一段的套件，模型的依賴沒變
+        gh = pr(FakeGh(files=["backend/requirements-standalone.txt"], versions={
+            "base": STANDALONE, "head": STANDALONE.replace("python-multipart==0.0.20", "")}))
+
+        assert pr_checks.main(["paths"]) == 0
+        assert "要跑本機 GPU 驗證" not in gh.sent[0]
+        assert "one-way" in gh.sent[0]
 
     def test_fork_pull_requests_get_the_job_summary_instead(self, pr, monkeypatch, tmp_path):
         gh = pr(FakeGh(files=["CLAUDE.md"]))

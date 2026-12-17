@@ -20,8 +20,8 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
-from app.provider.local import packages, weights
-from app.provider.local.provider import vram_notice
+from app.transcription.local import packages, weights
+from app.transcription.local.provider import vram_notice
 from app.services.environment_manifest import PACKAGES, package
 from app.utils.binaries import ffmpeg_bin
 from app.utils.commands import command_output
@@ -118,7 +118,7 @@ def local_transcription() -> Iterator[Line]:
 
 def local_packages() -> Iterator[Line]:
     """本機模型要用的套件匯入不匯入得了（#311），和轉錄頁的就緒檢查是同一份判斷
-    （:mod:`app.provider.local.packages`）；載入失敗時另外附上原始錯誤，和 PyTorch 的錯誤一樣。
+    （:mod:`app.transcription.local.packages`）；載入失敗時另外附上原始錯誤，和 PyTorch 的錯誤一樣。
 
     和就緒檢查一樣排在顯卡之後：顯卡用不了時不問。匯入要載入 transformers 與模型的程式，沒有
     顯卡的電腦（多半只用 Gemini）不必為了複製診斷資訊多花這些時間與記憶體。

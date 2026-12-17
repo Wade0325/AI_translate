@@ -21,7 +21,7 @@ from app.utils.commands import command_output
 from app.utils.logger import setup_logger
 
 if TYPE_CHECKING:
-    from app.provider.local.packages import Package, PackageUnavailable
+    from app.transcription.local.packages import Package, PackageUnavailable
 
 logger = setup_logger(__name__)
 T = TypeVar("T")
@@ -33,7 +33,7 @@ DIARIZATION_MODEL_ID = "microsoft/VibeVoice-ASR-HF"
 ASR_MODEL_ID = "Qwen/Qwen3-ASR-1.7B-hf"
 ALIGNER_MODEL_ID = "Qwen/Qwen3-ForcedAligner-0.6B-hf"
 CAMPPLUS_MODEL_ID = "funasr/campplus"
-"""說話者嵌入 CAM++（:mod:`app.provider.local.campplus`）：分段轉錄時對齊各段的說話者編號（#93）。和
+"""說話者嵌入 CAM++（:mod:`app.transcription.local.campplus`）：分段轉錄時對齊各段的說話者編號（#93）。和
 ModelScope 的 ``iic/speech_campplus_sv_zh-cn_16k-common`` 是同一個權重檔（SHA-256 相同）。"""
 
 # 全部釘住 revision：上游更新不會在使用者端悄悄換掉行為，首次核對也不會在任務中途
@@ -65,8 +65,8 @@ REQUIRED_REPOS = MODEL_REPOS[DEFAULT_LOCAL_MODEL]
 # 所有本機模型用得到的 repo（去重、保持順序），供狀態頁列出選用權重
 ALL_REPOS = tuple(dict.fromkeys(r for repos in MODEL_REPOS.values() for r in repos))
 
-# 在主機下載權重的指令（app/provider/local/download_weights.py），從 backend 資料夾執行
-DOWNLOAD_COMMAND = r".venv\Scripts\python.exe -m app.provider.local.download_weights"
+# 在主機下載權重的指令（app/transcription/local/download_weights.py），從 backend 資料夾執行
+DOWNLOAD_COMMAND = r".venv\Scripts\python.exe -m app.transcription.local.download_weights"
 
 # 各 repo 的約略大小（GB）：下載前的磁碟空間檢查與 Settings 頁按鈕標示
 REPO_SIZE_GB = {  # 各釘住版本快照的實測大小
@@ -226,7 +226,7 @@ class LocalNotReady(ValueError):
       顯卡，見 :class:`GpuUnavailable`（#262）
     - ``unsupported_gpu``：目前的 PyTorch 不支援這張顯卡的架構（#11 Q4）
     - ``missing_package``、``package_load_failed``：所選模型要用的套件沒裝，或裝了卻載入失敗，見
-      :class:`app.provider.local.packages.PackageUnavailable`（#311）
+      :class:`app.transcription.local.packages.PackageUnavailable`（#311）
     """
 
     def __init__(self, reason: str, message: str):
@@ -564,7 +564,7 @@ def ensure_local_ready(model: str | None = None) -> Gpu:
     gpu = detect_gpu()
     if not isinstance(gpu, Gpu) or not gpu.supported:
         raise _unusable_gpu(gpu)
-    from app.provider.local import packages  # 它用到這個模組的模型名稱，在這裡才匯入，免得互相匯入
+    from app.transcription.local import packages  # 它用到這個模組的模型名稱，在這裡才匯入，免得互相匯入
     unavailable = packages.problem(model)
     if unavailable:
         raise _package_not_ready(unavailable)
@@ -578,7 +578,7 @@ def require_package(package: Package) -> ModuleType:
     """匯入本機模型要用的套件（:func:`packages.check`）；匯入不了時拋 :class:`LocalNotReady`，寫明是
     沒裝還是載入失敗（#311）。轉錄前的檢查已經查過一次（結果記住了），直接呼叫推論的地方（例如評測
     工具）也照樣說對原因。"""
-    from app.provider.local import packages
+    from app.transcription.local import packages
     result = packages.check(package)
     if isinstance(result, packages.PackageUnavailable):
         raise _package_not_ready(result)

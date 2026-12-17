@@ -44,17 +44,8 @@ two-way：revert 就回到原樣。one-way：破壞性或難以回復。動到 d
 ## 評測摘要
 
 <!--
-動到下列任一路徑時必填，其他 PR 寫「不適用」。這些路徑會改變本機轉錄的輸出（判定規則見 docs/adr/0009）：
-- backend/app/provider/local/**（含模型權重 revision 的釘版 weights.py）
-- backend/app/services/transcription/**、backend/app/services/silence_removal/**、backend/app/services/vad/**、
-  backend/app/services/chunked_transcription.py
-- backend/app/utils/audio.py：convert_to_wav 產生去靜音用的 16 kHz 單聲道 wav，slice_audio 切出分段轉錄的各段
-- backend/app/tasks/transcribe_core.py：任務本體，呼叫轉錄流程、寫入片段
-- backend/app/core/config.py 的轉錄調校設定：vad_speech_ratio_skip_threshold（語音佔比低於它才去靜音）、
-  long_audio_split_threshold_seconds、local_moss_single_pass_max_seconds（切段門檻）；同一段的費用折扣不算
-- backend/requirements-standalone.txt、backend/requirements-ml.txt
-Gemini 專屬的路徑（backend/app/provider/google/**、backend/app/core/default_prompt.py、config.py 的
-transcription_max_duration_seconds）不列：Gemini 的改動不附評測，照 docs/agents/merging.md 由使用者實測。
+CI 的路徑提醒標出「要跑本機 GPU 驗證」時必填（動到 backend/app/transcription/ 或模型的依賴，判定在
+tools/pr_checks.py），其他 PR 寫「不適用」。這些改動會改變本機轉錄的輸出，判定規則見 docs/adr/0009。
 
 怎麼產生（指令的細節見 tools/eval/README.md）：
 1. 這個 PR 跑一次 python -m tools.eval transcribe，轉評測集的音檔。基準存在研究區；它的環境（顯卡、驅動、套件版本、

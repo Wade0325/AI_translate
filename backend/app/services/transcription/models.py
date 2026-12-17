@@ -35,12 +35,12 @@ class TranscriptionTaskResult(BaseModel):
                     "（例如本機的 MOSS 用完生成預算或輸出結尾不完整），之後的內容可能"
                     "沒有轉錄到；模型在最後一個片段之後還轉了一段、卻沒有文字時（例如 MOSS 在長段無聲處"
                     "只輸出說話者標籤，#325），是它轉到的地方。都不是時是 None。分段轉錄照它決定要不要接續"
-                    "（app.services.continuation），只在轉接器回傳與分段轉錄內部使用，不記進任務紀錄。",
+                    "（app.transcription.continuation），只在轉接器回傳與分段轉錄內部使用，不記進任務紀錄。",
     )
     truncated: bool = Field(
         default=False,
         description="轉接器的輸出被截斷（例如本機的 MOSS 用完生成預算或輸出結尾不完整）：covered_until 之後"
-                    "幾乎一定還有沒轉到的話，掉尾的檢查不等一分鐘的聲音（app.services.tail_loss，#326）。"
+                    "幾乎一定還有沒轉到的話，掉尾的檢查不等一分鐘的聲音（app.transcription.tail_loss，#326）。"
                     "最後一段沒有文字（#325）不算。只在轉接器回傳與分段轉錄內部使用，不記進任務紀錄。",
     )
     model_versions: List[str] = Field(
@@ -52,7 +52,7 @@ class TranscriptionTaskResult(BaseModel):
     tail_loss_from: Optional[float] = Field(
         default=None,
         description="可能掉尾的起點（原音檔的時間軸，秒）：從這裡起可能有內容沒有轉錄到，例如供應商"
-                    "提早停止輸出（app.services.tail_loss）；沒有掉尾時是 None。分段轉錄與批次放回"
+                    "提早停止輸出（app.transcription.tail_loss）；沒有掉尾時是 None。分段轉錄與批次放回"
                     "原音檔的時間軸時寫，任務完成時記進任務紀錄。",
     )
     segments: List[Dict[str, Any]] = Field(
@@ -89,4 +89,4 @@ class TranscriptionResponse(BaseModel):
     tail_loss_from_seconds: Optional[float] = Field(
         default=None,
         description="可能掉尾的起點（原音檔的秒數）：檔案卡、結果頁與 History 照它寫「從 mm:ss 起"
-                    "可能沒有轉錄到」；沒有掉尾時是 None（app.services.tail_loss）")
+                    "可能沒有轉錄到」；沒有掉尾時是 None（app.transcription.tail_loss）")

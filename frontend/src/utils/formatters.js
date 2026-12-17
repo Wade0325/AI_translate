@@ -24,7 +24,7 @@ export function formatDuration(seconds) {
 
 /**
  * 原音檔上的時間 → 「MM:SS」，一小時以上是「H:MM:SS」；秒以下捨去。和後端寫在訊息裡的時間同一種寫法
- * （backend/app/services/chunked_transcription.py 的 _clock）。
+ * （backend/app/transcription/chunked_transcription.py 的 _clock）。
  */
 export function formatClock(seconds) {
   const total = Math.max(0, Math.floor(seconds || 0));

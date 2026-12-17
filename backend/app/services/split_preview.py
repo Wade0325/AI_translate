@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.services.inspection_artifacts import persist_speech_extraction, persist_split
-from app.services.silence_removal import worth_removing
-from app.services.silence_removal.preprocess import remove_silence
-from app.services.vad.service import get_vad_service
-from app.utils.audio import convert_to_wav, get_audio_duration
+from app.transcription.silence_removal import worth_removing
+from app.transcription.silence_removal.preprocess import remove_silence
+from app.transcription.vad.service import get_vad_service
+from app.transcription.audio import convert_to_wav
+from app.utils.audio import get_audio_duration
 from app.utils.logger import setup_logger
 from app.utils.paths import is_temp_upload
 

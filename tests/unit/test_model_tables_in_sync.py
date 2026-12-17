@@ -2,7 +2,7 @@
 
 模型清單只有一份，就是 registry 列出的供應商與模型（``GET /api/v1/providers`` 回的內容），加上
 畫面上不列出、但送出任務照樣接受的模型（``ProviderInfo.hidden_models``，#20）：Gemini 的模型寫在
-backend/app/provider/google/provider.py 的 MODELS，本機的是 backend/app/provider/local/weights.py 的
+backend/app/provider/google/provider.py 的 MODELS，本機的是 backend/app/transcription/local/weights.py 的
 MODEL_REPOS 的鍵。價格表、本機的權重對照與本機模型的名稱都要和它對得上；每條失敗時都寫明哪個模型
 缺了什麼、該改哪個檔。
 
@@ -11,17 +11,17 @@ MODEL_REPOS 的鍵。價格表、本機的權重對照與本機模型的名稱�
 import pytest
 
 from app.provider import registry
-from app.provider.local import weights
-from app.provider.local.provider import local_provider
+from app.transcription.local import weights
+from app.transcription.local.provider import local_provider
 from app.services.calculator.flows import MODEL_PRICES
 
 LOCAL = "local"
 """registry 裡本機供應商的名稱。"""
 PRICES_FILE = "backend/app/services/calculator/flows.py 的 MODEL_PRICES"
-WEIGHTS_FILE = "backend/app/provider/local/weights.py"
+WEIGHTS_FILE = "backend/app/transcription/local/weights.py"
 LOCAL_DISPATCH = (
     f"另外，新的本機模型走哪條分流要自己決定，這個測試檢查不到：{WEIGHTS_FILE} 的 is_moss_model"
-    "（MOSS 系列，也決定切段門檻；不在裡面的模型走 VibeVoice）與 backend/app/provider/local/asr.py "
+    "（MOSS 系列，也決定切段門檻；不在裡面的模型走 VibeVoice）與 backend/app/transcription/local/asr.py "
     "的 transcribe_with_local_models（只有 moss-align 直接採用 MOSS 的文字）。")
 
 
@@ -109,7 +109,7 @@ def test_local_list_and_weight_table_name_the_same_models():
         extra="MODEL_REPOS 有，清單上沒有，使用者選不到它")
     assert not problems, (
         f"本機清單和權重對照（{WEIGHTS_FILE} 的 MODEL_REPOS）對不上：\n" + "\n".join(problems)
-        + "\n本機清單由 backend/app/provider/local/provider.py 照 MODEL_REPOS 的鍵列出；改從別處"
+        + "\n本機清單由 backend/app/transcription/local/provider.py 照 MODEL_REPOS 的鍵列出；改從別處"
         "列出的話，兩邊仍要是同一組模型。新增本機模型時在 MODEL_REPOS 寫它要的權重，拿掉模型時"
         "兩邊一起拿掉。" + LOCAL_DISPATCH)
 
@@ -140,7 +140,7 @@ def test_local_model_labels_cover_exactly_the_local_list():
         missing="清單上有，沒有畫面上的名稱，畫面會直接顯示模型名稱",
         extra="有畫面上的名稱，但清單上已經沒有這個模型")
     assert not problems, (
-        "本機模型在畫面上的名稱（backend/app/provider/local/provider.py 的 MODEL_LABELS）"
+        "本機模型在畫面上的名稱（backend/app/transcription/local/provider.py 的 MODEL_LABELS）"
         "和本機清單對不上：\n" + "\n".join(problems) + "\n"
         "新增本機模型時在 MODEL_LABELS 寫它的名稱，拿掉模型時一起拿掉；"
         f"本機清單是 {WEIGHTS_FILE} 的 MODEL_REPOS 的鍵。" + LOCAL_DISPATCH)

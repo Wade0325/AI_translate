@@ -21,10 +21,10 @@ class PathAlignedFormatter(logging.Formatter):
     def format(self, record):
         # 從 logger name 中提取路徑資訊
         if hasattr(record, 'name') and record.name:
-            # 例如: app.services.vad.flows -> vad/flows.py
+            # 例如: app.transcription.vad.flows -> vad/flows.py
             name_parts = record.name.split('.')
             if len(name_parts) >= 3 and name_parts[0] == 'app':
-                # 取最後兩層: services.vad.flows -> vad/flows
+                # 取最後兩層: transcription.vad.flows -> vad/flows
                 if len(name_parts) >= 4:
                     path_display = f"{name_parts[-2]}/{record.filename}"
                 else:

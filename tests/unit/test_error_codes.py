@@ -19,7 +19,7 @@ from app.exceptions import (
     GeminiTransientError,
     TaskDatabaseError,
 )
-from app.provider.local.weights import LocalNotReady
+from app.transcription.local.weights import LocalNotReady
 from app.provider.registry import UnsupportedInputError, UnsupportedModelError
 from app.runtime.run_mode import RunModeClosedError
 from app.services.api_keys import PlaintextApiKeyError

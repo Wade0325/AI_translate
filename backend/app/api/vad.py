@@ -3,7 +3,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
-from app.services.vad.test import run_vad_test
+from app.services.split_preview import run_vad_test
 from app.utils.logger import setup_logger
 from app.utils.paths import UnsafeUploadFilenameError, resolve_upload_path
 

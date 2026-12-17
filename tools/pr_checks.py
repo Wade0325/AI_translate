@@ -5,9 +5,11 @@
 
 - ``body``：從 GitHub API 讀 PR 現在的內文（不讀觸發事件裡的內文：重新執行時要讀到補上之後的版本），
   找「使用者看得到的變更」這一段。沒有這一段，或只剩範本的註解，就失敗。
-- ``paths``：列出 PR 改動的檔案（含改名前的舊路徑），對照單向門清單與 ML 依賴，在 PR 上留一則留言，
-  之後每次 push 改同一則。單向門清單直接讀 docs/agents/merging.md 第 4 步，那裡是唯一來源。
-  只是提醒，不擋合併。從 fork 開的 PR 拿不到寫入權限，改寫在 job 的摘要。
+- ``paths``：列出 PR 改動的檔案（含改名前的舊路徑），對照單向門清單、ML 依賴，以及模型與轉錄流程，
+  在 PR 上留一則留言，之後每次 push 改同一則。單向門清單直接讀 docs/agents/merging.md 第 4 步，那裡是
+  唯一來源。模型與轉錄流程（#399）是 backend/app/transcription/ 與模型的依賴：requirements-ml.txt，以及
+  requirements-standalone.txt 的 MODEL_SECTIONS 兩段裡釘的版本。只是提醒，不擋合併。從 fork 開的 PR
+  拿不到寫入權限，改寫在 job 的摘要。
 """
 
 from __future__ import annotations
@@ -32,6 +34,12 @@ MARKER = "<!-- ci:pr-paths -->"
 ONE_WAY_DOOR_LEAD = "動到下列路徑的 PR 是單向門"
 # CI 不安裝 ML 依賴，動到它們要在本機重建 Docker 確認（merging.md 的例外）
 ML_PATHS = ("backend/requirements-ml.txt", "backend/Dockerfile")
+# 模型與轉錄流程（#399）：動到它們要在本機的 GPU 上驗證（merging.md 的「需要本機 GPU 的 PR」）
+TRANSCRIPTION_DIR = "backend/app/transcription/"
+TRANSCRIPTION_FILES = ("backend/requirements-ml.txt",)
+STANDALONE_REQUIREMENTS = "backend/requirements-standalone.txt"
+# requirements-standalone.txt 裡模型的依賴：這兩段標題底下、到下一個空行為止的套件
+MODEL_SECTIONS = ("# 音訊 / VAD", "# Local ASR")
 
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -105,28 +113,71 @@ def matches(path: str, pattern: str) -> bool:
     return path == pattern
 
 
+def model_requirements(text: str) -> dict[str, str]:
+    """requirements-standalone.txt 裡模型的依賴：套件名稱 → 那一行去掉註解（版本、網址、extras）。
+
+    一段從標題開始（空行之後的第一行註解），到下一個空行為止；只看標題是 MODEL_SECTIONS 的兩段。
+    只改註解時結果不變。找不到其中一段時拒絕，免得標題改了之後默默漏掉。
+    """
+    found: set[str] = set()
+    pins: dict[str, str] = {}
+    section: str | None = None
+    previous_blank = True
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            section, previous_blank = None, True
+            continue
+        if line.startswith("#"):
+            if previous_blank:
+                section = next((title for title in MODEL_SECTIONS if line.startswith(title)), "")
+                if section:
+                    found.add(section)
+        elif section:
+            requirement = re.sub(r"\s+#.*$", "", line)
+            name = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
+            if name:
+                pins[name.group().lower().replace("_", "-")] = " ".join(requirement.split())
+        previous_blank = False
+    missing = [title for title in MODEL_SECTIONS if title not in found]
+    if text and missing:
+        raise ValueError(f"{STANDALONE_REQUIREMENTS} 找不到「{'」「'.join(missing)}」這一段：標題改了的話，"
+                         f"跟著改 tools/pr_checks.py 的 MODEL_SECTIONS")
+    return pins
+
+
 @dataclass(frozen=True)
 class Reminder:
     one_way_door: tuple[str, ...]
     ml: tuple[str, ...]
+    transcription: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
-        return bool(self.one_way_door or self.ml)
+        return bool(self.one_way_door or self.ml or self.transcription)
 
 
-def reminder_for(paths: Iterable[str], patterns: Sequence[str]) -> Reminder:
-    """改動的檔案（含改名前的舊路徑）中，要提醒的那些；重複的只列一次，照路徑排序。"""
+def reminder_for(paths: Iterable[str], patterns: Sequence[str], *,
+                 model_requirements_changed: bool = False) -> Reminder:
+    """改動的檔案（含改名前的舊路徑）中，要提醒的那些；重複的只列一次，照路徑排序。
+
+    ``model_requirements_changed`` 是 requirements-standalone.txt 裡模型的依賴有沒有變
+    （:func:`model_requirements`）；變了時那個檔案也算動到模型與轉錄流程。
+    """
     unique = sorted(set(paths))
     return Reminder(
         one_way_door=tuple(p for p in unique if any(matches(p, pat) for pat in patterns)),
-        ml=tuple(p for p in unique if p in ML_PATHS))
+        ml=tuple(p for p in unique if p in ML_PATHS),
+        transcription=tuple(
+            p for p in unique
+            if p.startswith(TRANSCRIPTION_DIR) or p in TRANSCRIPTION_FILES
+            or (p == STANDALONE_REQUIREMENTS and model_requirements_changed)))
 
 
 def comment_body(reminder: Reminder) -> str:
     """留言的內文；開頭是 MARKER，下一次 push 用它找到這一則來改。"""
     out = [MARKER, "### CI 的路徑提醒", ""]
     if not reminder:
-        out.append("這個 PR 現在沒有動到單向門的路徑或 ML 依賴（之前提醒的檔案已經不在改動裡）。")
+        out.append("這個 PR 現在沒有動到單向門的路徑、ML 依賴或模型與轉錄流程（之前提醒的檔案已經不在改動裡）。")
         return "\n".join(out) + "\n"
     if reminder.one_way_door:
         out += ["**單向門**：動到 `docs/agents/merging.md` 第 4 步列出的路徑。PR 內文的「門的類型」"
@@ -138,6 +189,12 @@ def comment_body(reminder: Reminder) -> str:
                 "ML 那一段時）要在本機執行 `.\\dc.bat rebuild` 確認，等使用者回報通過再合併"
                 "（`docs/agents/merging.md` 的例外）。", ""]
         out += [f"- `{p}`" for p in reminder.ml]
+        out.append("")
+    if reminder.transcription:
+        out += ["**要跑本機 GPU 驗證**：動到模型或轉錄流程（`backend/app/transcription/` 與模型的依賴）。"
+                "合併前照 `docs/agents/merging.md` 的「需要本機 GPU 的 PR」驗證，PR 內文的「評測摘要」"
+                "照範本填寫。", ""]
+        out += [f"- `{p}`" for p in reminder.transcription]
         out.append("")
     out.append("_這則留言由 CI 依改動的路徑產生，之後每次 push 會更新同一則；不擋合併。_")
     return "\n".join(out) + "\n"
@@ -190,6 +247,25 @@ def _changed_paths(repo: str, number: str) -> list[str]:
     return paths
 
 
+def _file_at(repo: str, path: str, sha: str) -> str:
+    """``sha`` 那個版本的檔案內容；那個版本沒有這個檔案時是空字串。"""
+    try:
+        return _gh("api", "-H", "Accept: application/vnd.github.raw",
+                   f"repos/{repo}/contents/{path}?ref={sha}")
+    except RuntimeError as e:
+        if "404" in str(e) or "Not Found" in str(e):
+            return ""
+        raise
+
+
+def _model_requirements_changed(repo: str, number: str) -> bool:
+    """這個 PR 有沒有改 requirements-standalone.txt 裡模型的依賴（比對 base 與 head 兩個版本）。"""
+    pr = json.loads(_gh("api", f"repos/{repo}/pulls/{number}"))
+    base, head = pr["base"]["sha"], pr["head"]["sha"]
+    return (model_requirements(_file_at(repo, STANDALONE_REQUIREMENTS, base))
+            != model_requirements(_file_at(repo, STANDALONE_REQUIREMENTS, head)))
+
+
 def _previous_comment(repo: str, number: str) -> str | None:
     jq = (f'.[] | select(.user.login == "github-actions[bot]" and '
           f'(.body | startswith("{MARKER}"))) | .id')
@@ -202,8 +278,11 @@ def cmd_paths() -> int:
     if not _is_pull_request():
         return 0
     repo, number = _env("REPO"), _env("PR_NUMBER")
-    reminder = reminder_for(_changed_paths(repo, number),
-                            one_way_door_patterns(MERGING.read_text(encoding="utf-8")))
+    paths = _changed_paths(repo, number)
+    reminder = reminder_for(
+        paths, one_way_door_patterns(MERGING.read_text(encoding="utf-8")),
+        model_requirements_changed=(STANDALONE_REQUIREMENTS in paths
+                                    and _model_requirements_changed(repo, number)))
     body = comment_body(reminder)
     print(body)
 

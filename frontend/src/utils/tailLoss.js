@@ -1,6 +1,6 @@
 /**
  * 轉錄結果可能掉尾（#257）：一段送去轉錄的音檔，最後一句之後還有聲音，轉錄結果卻沒有內容，例如模型
- * 提早停止了輸出。後端找出可能掉尾的起點（backend/app/services/tail_loss.py），完成時隨結果送來
+ * 提早停止了輸出。後端找出可能掉尾的起點（backend/app/transcription/tail_loss.py），完成時隨結果送來
  * （tail_loss_from_seconds，原音檔的秒數），任務紀錄也記著；轉錄頁的檔案卡、結果頁與 History 照它寫出
  * 從哪裡起可能沒有轉錄到。
  *

@@ -227,7 +227,7 @@ def _out_of_memory(error: BaseException) -> Optional[Failure]:
 
 def _app_error(error: BaseException) -> Optional[Failure]:
     """其他模組定義、訊息寫給使用者看的例外；延遲 import，免得和那些模組互相 import。"""
-    from app.provider.local.weights import LocalNotReady
+    from app.transcription.local.weights import LocalNotReady
     from app.provider.registry import UnsupportedModelError
     from app.runtime.run_mode import RunModeClosedError
     from app.services.api_keys import PlaintextApiKeyError
@@ -255,7 +255,7 @@ _LOCAL_NOT_READY = {
     "package_load_failed": ErrorCode.LOCAL_PACKAGE_LOAD_FAILED,
     "missing_weights": ErrorCode.LOCAL_MISSING_WEIGHTS,
 }
-"""本機還不能轉錄的原因（:class:`~app.provider.local.weights.LocalNotReady` 的 ``reason``）→ 錯誤碼。"""
+"""本機還不能轉錄的原因（:class:`~app.transcription.local.weights.LocalNotReady` 的 ``reason``）→ 錯誤碼。"""
 
 
 def _clean(text: str) -> str:

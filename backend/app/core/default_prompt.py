@@ -67,7 +67,7 @@ DEFAULT_PROMPT_TEMPLATE = (
 # 說話者代號照 Gemini 轉接器解析的寫法（Speaker 1:），見 app.provider.google.provider
 _SPEAKER_LABELS = "請用 Speaker 1:、Speaker 2: 等標籤區分不同說話者"
 AUTO_SPEAKER_INSTRUCTION = f"音檔中有多位說話者時，{_SPEAKER_LABELS}；只有一位說話者時不要加標籤。"
-# 分段轉錄時每一段是分開的請求，同一份提示詞送給每一段（app.services.chunked_transcription）：寫明這一段
+# 分段轉錄時每一段是分開的請求，同一份提示詞送給每一段（app.transcription.chunked_transcription）：寫明這一段
 # 不一定每一位都出現，不逼它在每一段都湊滿人數。整段一次送出時這句也成立
 COUNTED_SPEAKER_INSTRUCTION = (
     "整份音檔共有 {n} 位說話者，" + _SPEAKER_LABELS + "。"
@@ -89,7 +89,7 @@ USER_TEXT_PROMPT_TEMPLATE = (
     "{speaker_instruction}"
 )
 
-# 附了使用者文稿時整段一次送出、不分段轉錄（app.tasks.transcribe_core），2 到 8 人只寫有幾位
+# 附了使用者文稿時整段一次送出、不分段轉錄（app.transcription.pipeline），2 到 8 人只寫有幾位
 USER_TEXT_COUNTED_SPEAKER_INSTRUCTION = "音檔中共有 {n} 位說話者，" + _SPEAKER_LABELS + "。"
 
 

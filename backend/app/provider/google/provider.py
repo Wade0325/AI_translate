@@ -101,7 +101,7 @@ def _capabilities() -> ModelCapabilities:
         # v0.1 不接續（#94 第 2 題）：還沒有 Gemini 掉尾的實測紀錄；可能掉尾時照樣有提示（#257）
         continuation=False,
         # 各段是分開的請求，「Speaker 1」只是那一段裡先說話的人：合併時用說話者嵌入對齊（#335）。片段多半
-        # 沒有結束時間，取嵌入的規則見 app.services.speaker_alignment
+        # 沒有結束時間，取嵌入的規則見 app.transcription.speaker_alignment
         align_speakers_across_chunks=True,
         # 說話者人數由提示詞寫明（#352），不另外收斂
         converge_to_speaker_count=False,

@@ -141,7 +141,7 @@ class TranscriptionLog(Base):
     # 人數做出來之前的任務是 NULL，照 multi_speaker 的舊規則
     speaker_count = Column(String(8), nullable=True)
     # 可能掉尾的起點（原音檔的秒數，#257）：完成的任務從這裡起可能有內容沒有轉錄到，畫面照它提醒使用者
-    # （app.services.tail_loss）。沒有掉尾、沒有完成，以及這一欄加上之前的任務是 NULL
+    # （app.transcription.tail_loss）。沒有掉尾、沒有完成，以及這一欄加上之前的任務是 NULL
     tail_loss_from_seconds = Column(Float, nullable=True)
     # 下面三欄在任務開始轉錄時記下（#343，app.tasks.lifecycle），畫面不顯示；沒開始就結束的任務（在佇列
     # 裡被取消、關閉時還在排隊），以及這三欄加上之前的任務是 NULL。
@@ -192,7 +192,7 @@ class TranscriptSegment(Base):
     text_alt = Column(Text, nullable=True)        # 另一模型的轉錄（分歧偵測用）
     source = Column(String, nullable=True)        # 原始轉錄的來源：qwen / vibevoice / aligned
     words_json = Column(Text, nullable=True)      # [{"text","start","end"}]，絕對時間
-    # 說話者機率（GLOSSARY，app.services.speaker_confidence）：本機的 MOSS 寫這個片段的說話者時，給原始轉錄的這位說話者
+    # 說話者機率（GLOSSARY，app.transcription.speaker_confidence）：本機的 MOSS 寫這個片段的說話者時，給原始轉錄的這位說話者
     # 的機率（0 到 1）；校正頁照它標出說話者不確定的片段。沒有的是 NULL：Gemini、加上這一欄之前的任務、沒有自己的
     # 說話者標籤的片段。欄名沿用一開始就有、從來沒有寫過值的 confidence，不必加欄位
     speaker_confidence = Column("confidence", Float, nullable=True)

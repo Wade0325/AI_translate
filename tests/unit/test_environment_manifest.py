@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.core.version import APP_VERSION
-from app.provider.local import weights
+from app.transcription.local import weights
 from app.services import environment_manifest
 
 GEMINI_MODEL = "gemini-4-hydrogen"

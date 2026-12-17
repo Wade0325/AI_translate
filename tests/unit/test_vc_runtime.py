@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from app.core.error_codes import ErrorCode, describe
-from app.provider.local import weights
+from app.transcription.local import weights
 from tests.support.fake_torch import DLL_LOAD_FAILED, torch_import_fails
 from tools.portable import start
 

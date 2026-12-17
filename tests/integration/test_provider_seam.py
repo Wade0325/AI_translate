@@ -31,7 +31,7 @@ from app.core.task_status import TaskStatus
 from app.core.version import APP_VERSION
 from app.exceptions import TransientError
 from app.provider import registry
-from app.provider.local import weights
+from app.transcription.local import weights
 from app.runtime import run_mode
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Empty, Fail, Listen, ServedAs
@@ -2645,7 +2645,7 @@ class TestUserSuppliedText:
 def local_fake(fake):
     """註冊成「local」的假供應商：模型與模型能力照本機的 moss-align（不吃提示詞、在 GPU 佇列上轉錄），
     轉錄照劇本；測試結束後換回真的本機。"""
-    from app.provider.local.provider import local_provider
+    from app.transcription.local.provider import local_provider
 
     fake.model = weights.MOSS_ALIGN
     fake.model_capabilities = local_provider.capabilities()[weights.MOSS_ALIGN]

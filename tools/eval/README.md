@@ -51,7 +51,7 @@ backend\.venv\Scripts\python.exe -m tools.eval eval --reference rec17_A.draft --
 
 ## 產生轉錄結果（transcribe）
 
-直接呼叫轉錄任務用的 `transcribe_audio`（`backend/app/tasks/transcribe_core.py`）：去靜音、分段轉錄與所選的模型都和應用程式相同，設定的讀法也一樣（見 `backend/app/core/config.py`）。不經 API、任務佇列與資料庫，不必啟動 Docker 或前端。
+直接呼叫轉錄任務用的 `transcribe_audio`（`backend/app/transcription/pipeline.py`）：去靜音、分段轉錄與所選的模型都和應用程式相同，設定的讀法也一樣（見 `backend/app/core/config.py`）。不經 API、任務佇列與資料庫，不必啟動 Docker 或前端。
 
 只跑不需要 API 金鑰的供應商（目前是 `local`），音檔不離開這台電腦。
 

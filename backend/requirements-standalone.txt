@@ -27,9 +27,9 @@ silero-vad==5.1.2
 torch==2.8.0+cu128
 torchaudio==2.8.0+cu128
 transformers==5.13.0
-accelerate==1.14.0 # transformers 用 device_map="auto" 載入模型時要它（provider/local/asr.py）
+accelerate==1.14.0 # transformers 用 device_map="auto" 載入模型時要它（transcription/local/asr.py）
 librosa==0.11.0 # MOSS 的套件要求它（它的 pyproject.toml），這裡只是釘版本
 huggingface_hub==1.23.0
-# MOSS 模型程式碼（不在 PyPI，釘 GitHub commit；權重 revision 釘在 provider/local/weights.py）
+# MOSS 模型程式碼（不在 PyPI，釘 GitHub commit；權重 revision 釘在 transcription/local/weights.py）
 av==18.1.0
 moss-transcribe-diarize @ https://github.com/OpenMOSS/MOSS-Transcribe-Diarize/archive/e3bdd93f8ad58418e04659818efd5fd87a0bc486.zip

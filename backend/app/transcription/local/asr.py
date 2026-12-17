@@ -33,9 +33,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional
 
 from app.core.error_codes import ErrorCode
-from app.provider.local import packages
+from app.transcription.local import packages
 # HF_HOME 由 weights 模組（權重單一事實來源）於 import 時設定
-from app.provider.local.weights import (  # noqa: F401 — re-export 供既有引用
+from app.transcription.local.weights import (  # noqa: F401 — re-export 供既有引用
     ALIGNER_MODEL_ID,
     ASR_MODEL_ID,
     DIARIZATION_MODEL_ID,
@@ -57,7 +57,7 @@ from app.utils.binaries import ffmpeg_bin
 from app.utils.logger import setup_logger
 
 if TYPE_CHECKING:
-    from app.provider.local.moss import MossOutput
+    from app.transcription.local.moss import MossOutput
 
 # transformers 只留 error（被消音的提示與理由見 packages.quiet_transformers）。要在第一次匯入
 # transformers 之前：上面的匯入都不會匯入它，transformers 在下面的函式裡才匯入
@@ -151,8 +151,8 @@ def _to_mono(audio_path: Path, sample_rate: int) -> Path:
 
 def _run_moss(wav_path: Path, progress: ProgressAndCancel) -> MossOutput:
     """MOSS 一次產生說話者、時間與文字：片段與 VibeVoice 相同結構，連同可能提早停止、或最後一段沒有
-    文字時擔保轉錄到哪一秒，以及輸出是不是被截斷（見 :class:`app.provider.local.moss.MossOutput`）。"""
-    from app.provider.local import moss
+    文字時擔保轉錄到哪一秒，以及輸出是不是被截斷（見 :class:`app.transcription.local.moss.MossOutput`）。"""
+    from app.transcription.local import moss
 
     output = moss.transcribe(
         wav_path,
@@ -373,7 +373,7 @@ def _build_segment_records(entries: List[dict], source: str = "qwen") -> List[di
 
     MOSS 分的說話者另帶 ``speaker_probs``：{說話者編號: 機率}，編號和 ``speaker`` 同一套（例如 ``S0``），是 MOSS
     寫這個片段的說話者標籤時給各編號的機率。分段轉錄換說話者編號時跟著換，最後只留下片段的說話者的機率
-    （:mod:`app.services.speaker_confidence`）。沒有的片段（VibeVoice、沒有自己的說話者標籤的段）不帶。
+    （:mod:`app.transcription.speaker_confidence`）。沒有的片段（VibeVoice、沒有自己的說話者標籤的段）不帶。
     """
     records: List[dict] = []
     for i, e in enumerate(entries):

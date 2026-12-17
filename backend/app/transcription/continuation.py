@@ -1,7 +1,7 @@
 """接續模組：分段轉錄的某一段提早停止輸出時，從停下的地方附近再轉錄一次並接回，以免掉尾（#94）。
 
 本機的 MOSS 轉長音檔時可能約輸出 16k token 就自己停下（實測日文 ASMR 約 50 分鐘、中文對話約 45 分鐘；
-朗讀的 61 分鐘音檔則一次轉完），片段照樣回來，只是少了後面。接續的迴圈在 :mod:`app.services.chunked_transcription`（它送音檔進轉接器、
+朗讀的 61 分鐘音檔則一次轉完），片段照樣回來，只是少了後面。接續的迴圈在 :mod:`app.transcription.chunked_transcription`（它送音檔進轉接器、
 切音檔、清暫存檔），模型能力的 ``continuation`` 開著才接續；這裡是不碰音檔的規則，時間軸都是那一段
 送進轉接器的音檔。
 
@@ -9,7 +9,7 @@
    - 轉接器回報擔保轉錄到哪一秒（``covered_until``）：MOSS 用完生成預算或輸出結尾不完整（輸出被截斷）
      時回報，但它不知道後面還有沒有語音。MOSS 在約 16k token 自己停下時輸出是完整的，不回報；最後幾段
      只有說話者標籤、被丟掉時（#325）照樣回報，擔保點是那幾段的結束。
-   - 分段轉錄照掉尾的規則（:mod:`app.services.tail_loss`）看語音視圖：從停下的地方（有回報時是
+   - 分段轉錄照掉尾的規則（:mod:`app.transcription.tail_loss`）看語音視圖：從停下的地方（有回報時是
      ``covered_until``，沒有時是最後一個片段的結束）到這一段的結尾，扣掉靜音還有至少
      ``TAIL_LOSS_MIN_SECONDS`` 秒的聲音才接續；轉接器回報輸出被截斷（``truncated``）時門檻是
      ``TAIL_LOSS_TRUNCATED_MIN_SECONDS``，之後還有聲音就接續（#326）。沒有回報也照樣看，抓得到模型
@@ -32,8 +32,8 @@ import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from app.core.config import get_settings
-from app.services import speaker_confidence
-from app.services.silence_removal import Span
+from app.transcription import speaker_confidence
+from app.transcription.silence_removal import Span
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

@@ -21,7 +21,7 @@ class TransientError(AppError):
     """供應商的暫時錯誤（429/503/網路抖動）：稍後再試可能就會好，不是這一段失敗。
 
     在出錯的那一步等一段時間（:meth:`wait_seconds`）再做一次，已經做完的不重做：單檔任務由分段轉錄
-    重轉出錯的那一段（見 :mod:`app.services.chunked_transcription`），批次重做上傳、送出或查詢的那一次
+    重轉出錯的那一段（見 :mod:`app.transcription.chunked_transcription`），批次重做上傳、送出或查詢的那一次
     （見 :mod:`app.tasks.batch_core`）。執行模式不重試整個任務或批次。
     """
 

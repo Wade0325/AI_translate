@@ -143,7 +143,7 @@ class TestMatchesLauncher:
 
     def test_hf_home_is_where_config_puts_it_without_the_variable(self, monkeypatch):
         # 沒設 HF_HOME 時，免安裝模式的預設也在資料目錄的同一個位置（config.py 的 _default_hf_home）。
-        # 別的測試 import 過 provider/local/weights.py 時，它已經替這個行程設了 HF_HOME
+        # 別的測試 import 過 transcription/local/weights.py 時，它已經替這個行程設了 HF_HOME
         monkeypatch.delenv("HF_HOME", raising=False)
         data = Path("X:/pkg/data")
         default = Path(Settings(_env_file=None, app_mode="standalone", data_dir=str(data)).hf_home)
