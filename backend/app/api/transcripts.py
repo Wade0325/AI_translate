@@ -180,7 +180,7 @@ def _set_single_speaker(db: Session, log: TranscriptionLog, single_speaker: bool
 
 
 def _normalized_text(text: str) -> str:
-    """前後的空白去掉，中間的換行（連同它前後的空白）收成一個空白。照使用者打的字存，不做繁體輸出的轉換。"""
+    """前後的空白去掉，中間的換行（連同它前後的空白）收成一個空白。照使用者打的字存。"""
     return _LINE_BREAKS.sub(" ", text.strip())
 
 

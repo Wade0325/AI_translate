@@ -28,7 +28,7 @@ test('點文字就改，按 Enter 存成一次校正；重新整理之後還在�
     await startEditing(page, 1)
     await expect(editor(page)).toBeFocused()
     await expect(editor(page)).toHaveValue('前端的校正頁可以播放了。')
-    // 照使用者打的字存，不轉換成繁體輸出
+    // 照使用者打的字存，簡體也不轉
     await editor(page).fill('前端的校正页可以边听边改了。')
     await editor(page).press('Enter')
 

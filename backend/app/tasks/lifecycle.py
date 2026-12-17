@@ -30,8 +30,6 @@
   文稿時只記有附（:class:`app.core.default_prompt.Prompt`）。沒開始就結束的任務不記；記不下轉錄環境時
   只記 log，任務照樣轉錄。畫面不顯示這些。它們說明的是原始轉錄，跟著轉錄結果走：同一個任務再執行一次
   而原本的轉錄結果留著時，轉錄環境與提示詞也留著原本的。
-- 中文一律輸出繁體：完成時先把片段轉成繁體輸出（:mod:`app.services.traditional_output`），
-  輸出格式、凍結的原始轉錄副本與片段都從轉換後的片段產生（ADR-0002）。
 - 計價照模型能力的計價方式；實際以 Flex 或批次完成的照設定打折。供應商已經回應的用量，
   不論任務完成、失敗或取消都記下用量與費用（供應商照樣收費）：例如取消之前已經轉完的段、
   回應解析不出任何一行、分段轉錄的某一段失敗、片段寫不進去。失敗與取消時 token 數是 0
@@ -80,7 +78,7 @@ from app.repositories.transcript_segment_repository import TranscriptSegmentRepo
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.runtime import run_mode
 from app.runtime.run_mode import publish_status
-from app.services import audio_store, environment_manifest, output_format, traditional_output
+from app.services import audio_store, environment_manifest, output_format
 from app.services.calculator.models import CalculationItem
 from app.services.calculator.service import CalculatorService
 from app.services.transcription.models import TranscriptionResponse, TranscriptionTaskResult
@@ -395,19 +393,14 @@ class TaskLifecycle:
             logger.warning(f"Could not read audio duration for {self._input.name}.")
 
     def _complete(self, db: Session, result: TranscriptionTaskResult) -> _Outcome:
-        """完成：中文轉成繁體輸出，產生輸出格式、計價、記下這一次執行，再存這次的轉錄結果；任務已經有
-        校正紀錄或確認狀態時改成留著原本的（:meth:`_keep_previous_transcript`）。"""
+        """完成：產生輸出格式、計價、記下這一次執行，再存這次的轉錄結果；任務已經有校正紀錄或確認狀態時
+        改成留著原本的（:meth:`_keep_previous_transcript`）。"""
         logger.info(
             f"Transcription complete. Task ID: {self._task_uuid}. "
             f"Tokens used: {result.total_tokens:,}")
         if result.tail_loss_from is not None:
             logger.warning(f"任務 {self._task_uuid} 可能掉尾：原音檔 {result.tail_loss_from:.1f} 秒"
                            f"之後可能沒有轉錄到（音檔長 {self._duration:.1f} 秒）")
-
-        # 輸出格式、凍結的原始轉錄副本與片段都從轉換後的片段產生（ADR-0002、ADR-0007）
-        result = result.model_copy(update={"segments": traditional_output.convert(
-            result.segments, source_lang=self._task.source_lang,
-            target_lang=self._task.target_lang)})
 
         self._progress.report("正在轉換字幕格式...")
         labels = self._task.speaker_labels

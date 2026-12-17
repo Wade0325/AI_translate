@@ -1,9 +1,8 @@
 """逐字時間：對齊器怎麼斷詞、逐字時間對不對得上文字，以及校正過文字的片段怎麼重算逐字時間。
 
 本機的片段帶逐字時間（``words``）：對齊器（Qwen3-ForcedAligner）把片段文字斷成詞，每個詞一個起訖
-時間。輸出格式模組（:mod:`app.services.output_format`）靠它斷句與拆字幕，繁體輸出
-（:mod:`app.services.traditional_output`）換字時讓它跟著換，校正頁靠它標出正在唸的字；三處都要
-照同一套規則斷詞，所以規則只寫在這裡（:func:`aligner_words`）。
+時間。輸出格式模組（:mod:`app.services.output_format`）靠它斷句與拆字幕，校正頁靠它標出正在唸的字；
+兩處都要照同一套規則斷詞，所以規則只寫在這裡（:func:`aligner_words`）。
 
 校正過文字的片段（#357）：片段存的是原始轉錄，逐字時間對的是原始轉錄的文字（ADR 0011）。讀校正後
 版本時，由 :func:`for_corrected_text` 算出一組對得上校正後文字的逐字時間，不寫回片段。

@@ -79,7 +79,7 @@ export function keepEditorFocus(event) {
 const LINE_BREAKS = /\s*[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]+\s*/gu;
 
 /**
- * 文字存進去的樣子：前後的空白去掉，換行連同前後的空白收成一個空白，其他照使用者打的字（不做繁體輸出的轉換）。
+ * 文字存進去的樣子：前後的空白去掉，換行連同前後的空白收成一個空白，其他照使用者打的字。
  * 和後端存的時候同一個規則（backend/app/api/transcripts.py 的 _normalized_text）：送出前先收好，存檔中畫面寫的
  * 就是會存進去的樣子；有沒有改也照它判斷。
  *

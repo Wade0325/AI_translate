@@ -293,8 +293,8 @@ class TestCorrectText:
         client.patch(_url(log.task_uuid), json={"text": "改過的"})
         assert client.patch(_url(log.task_uuid), json={"text": "第一行 第二行"}).json()["segment"]["corrected"] is False
 
-    def test_text_is_stored_as_typed_without_traditional_output_conversion(self, client, db_session):
-        log = _correctable(db_session)  # 來源語言 zh-TW：轉錄時會轉成繁體輸出
+    def test_chinese_text_is_stored_as_typed(self, client, db_session):
+        log = _correctable(db_session)  # 來源語言 zh-TW：照使用者打的字存，簡體也不轉
 
         client.patch(_url(log.task_uuid), json={"text": "软件开发"})
 
