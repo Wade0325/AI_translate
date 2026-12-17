@@ -7,7 +7,7 @@
 import pytest
 
 from app.core.config import get_settings
-from app.services import continuation
+from app.transcription import continuation
 
 
 def segment(start: float, end: float, speaker: str | None = "S0", text: str = "x") -> dict:
@@ -69,7 +69,7 @@ class TestMatchSpeakers:
         assert [s["speaker"] for s in spliced] == [None, "S0", None]
 
     def test_speaker_probabilities_follow_the_matched_numbers(self):
-        # 接續段把 S0、S1 對調了：說話者機率跟著換回前段的編號（app.services.speaker_confidence）
+        # 接續段把 S0、S1 對調了：說話者機率跟著換回前段的編號（app.transcription.speaker_confidence）
         earlier = [segment(6.0, 8.0, "S0"), segment(8.5, 10.5, "S1")]
         later = [{**segment(6.0, 8.0, "S1"), "speaker_probs": {"S1": 0.9, "S0": 0.1}},
                  {**segment(8.5, 10.5, "S0"), "speaker_probs": {"S0": 0.8, "S1": 0.2}},

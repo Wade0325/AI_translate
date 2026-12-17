@@ -21,7 +21,7 @@ import threading
 from dataclasses import dataclass
 from types import ModuleType
 
-from app.provider.local import weights
+from app.transcription.local import weights
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

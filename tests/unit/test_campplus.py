@@ -32,7 +32,7 @@ class TestFirstUse:
     def events(self, monkeypatch, tmp_path):
         from unittest.mock import MagicMock
 
-        from app.provider.local import campplus, weights
+        from app.transcription.local import campplus, weights
 
         happened: list[str] = []
         monkeypatch.setattr(weights, "resolve_repo",
@@ -41,7 +41,7 @@ class TestFirstUse:
         return happened
 
     def test_says_it_downloads_the_weights_before_it_does(self, monkeypatch, events):
-        from app.provider.local import campplus, weights
+        from app.transcription.local import campplus, weights
 
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: False)
 
@@ -52,7 +52,7 @@ class TestFirstUse:
             "取得權重 funasr/campplus"]
 
     def test_says_nothing_when_the_weights_are_already_there(self, monkeypatch, events):
-        from app.provider.local import campplus, weights
+        from app.transcription.local import campplus, weights
 
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: True)
 
@@ -67,7 +67,7 @@ def test_a_window_past_the_end_of_the_audio_has_no_embedding(tmp_path):
     import numpy as np
     import soundfile as sf
 
-    from app.provider.local import campplus
+    from app.transcription.local import campplus
 
     audio = tmp_path / "chunk.wav"
     sf.write(str(audio), np.zeros(16000, dtype="float32"), 16000)

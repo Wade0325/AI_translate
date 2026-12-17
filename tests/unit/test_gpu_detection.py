@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.error_codes import ErrorCode, describe
-from app.provider.local import weights
+from app.transcription.local import weights
 from tests.support.fake_torch import (
     DLL_LOAD_FAILED,
     INIT_FAILED,

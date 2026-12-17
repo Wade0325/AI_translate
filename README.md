@@ -351,8 +351,8 @@ Docker 模式的設定頁沒有模型權重的卡片，Settings 頁的 Test Conn
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m app.provider.local.download_weights       # 預設模型所需
-.\.venv\Scripts\python.exe -m app.provider.local.download_weights all   # 連同畫面上不列出、留給評測的模型
+.\.venv\Scripts\python.exe -m app.transcription.local.download_weights       # 預設模型所需
+.\.venv\Scripts\python.exe -m app.transcription.local.download_weights all   # 連同畫面上不列出、留給評測的模型
 ```
 
 ### 專案架構
@@ -390,8 +390,9 @@ AI_translate/
 │   │   ├── celery/          # 單檔 / 批次轉錄任務
 │   │   ├── core/            # 設定、預設 Prompt（單一真實來源）
 │   │   ├── database/        # ORM 模型、自動遷移
-│   │   ├── provider/        # google（Gemini）與 local（MOSS／VibeVoice + Qwen3-ASR／ForcedAligner）客戶端
-│   │   ├── services/        # silence_removal（去靜音）/ vad（找切點）/ transcription / output_format（輸出格式）/ calculator
+│   │   ├── provider/        # 供應商介面與 google（Gemini）客戶端
+│   │   ├── services/        # output_format（輸出格式）/ calculator（計價）/ 轉錄結果的資料型別
+│   │   ├── transcription/   # 模型與轉錄流程：local（MOSS／VibeVoice + Qwen3-ASR／ForcedAligner）、去靜音、找切點、分段轉錄、接續
 │   │   └── websocket/       # ConnectionManager + Redis 監聽器
 │   └── main.py
 ├── frontend/                # React 19 + Vite 6
@@ -407,7 +408,7 @@ AI_translate/
 
 供應商、模型與模型能力只寫在後端，前端從 `GET /api/v1/providers` 讀，不必改前端：
 
-1. Gemini 的模型加進 `backend/app/provider/google/provider.py` 的 `MODELS`；本機的模型加進 `backend/app/provider/local/weights.py` 的 `MODEL_REPOS`，畫面上的名稱寫在 `backend/app/provider/local/provider.py` 的 `MODEL_LABELS`。清單的順序就是畫面的順序，第一個是預設。
+1. Gemini 的模型加進 `backend/app/provider/google/provider.py` 的 `MODELS`；本機的模型加進 `backend/app/transcription/local/weights.py` 的 `MODEL_REPOS`，畫面上的名稱寫在 `backend/app/transcription/local/provider.py` 的 `MODEL_LABELS`。清單的順序就是畫面的順序，第一個是預設。
 2. 在 `backend/app/services/calculator/flows.py` 的 `MODEL_PRICES` 補上價格。
 3. 若是新供應商，於 `backend/app/provider/{provider}/` 新增轉接器，並在 `backend/app/provider/registry.py` 登記。
 

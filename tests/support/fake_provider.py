@@ -160,7 +160,7 @@ class FakeProvider:
         self.service_tier: Optional[str] = None
         # 成功的結果寫明的模型版本（像 Gemini 回應的 model_version）；None 是不寫
         self.model_version: Optional[str] = None
-        # 說話者機率（像本機的 MOSS，見 app.services.speaker_confidence）：{說話者編號: {說話者編號: 機率}}，
+        # 說話者機率（像本機的 MOSS，見 app.transcription.speaker_confidence）：{說話者編號: {說話者編號: 機率}}，
         # 例如 {"S0": {"S0": 0.9, "S1": 0.1}}。轉錄結果裡說話者是這個編號的片段都附上這一份（各段、各次接續
         # 用的是同一份），沒列到的片段不附
         self.speaker_probs: Dict[str, Dict[str, float]] = {}

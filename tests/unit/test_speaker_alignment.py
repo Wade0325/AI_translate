@@ -13,8 +13,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app.services import speaker_alignment
-from app.services.speaker_alignment import Piece, align, converge, needs_alignment, separate
+from app.transcription import speaker_alignment
+from app.transcription.speaker_alignment import Piece, align, converge, needs_alignment, separate
 
 FIRST, SECOND = Path("first.wav"), Path("second.wav")
 

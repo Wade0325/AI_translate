@@ -53,7 +53,7 @@ PROVISION_BANNER = """\
 ═══════════════════════════════════════════════════════"""
 
 # Microsoft Visual C++ 可轉散發套件（#304）：本機轉錄要從 System32 載入的 DLL，以及第一個
-# （msvcp140.dll）至少要的版本。依據寫在 backend/app/provider/local/weights.py 的同名常數；
+# （msvcp140.dll）至少要的版本。依據寫在 backend/app/transcription/local/weights.py 的同名常數；
 # 這裡、weights.py 與啟動器三邊要相同（tests/unit/test_vc_runtime.py 比對）
 VC_REDIST_URL = "https://aka.ms/vc14/vc_redist.x64.exe"
 VC_RUNTIME_DLLS = ("msvcp140.dll", "vcomp140.dll")

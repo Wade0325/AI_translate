@@ -139,7 +139,7 @@ def gpu() -> Optional[Dict[str, Any]]:
         name, vram_gb = str(card.name), round(card.total_memory / 1024 ** 3, 1)
     except Exception:
         return None
-    from app.provider.local import weights
+    from app.transcription.local import weights
 
     return {"name": name, "vram_gb": vram_gb, "driver": weights.nvidia_driver_version(),
             "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES")}
@@ -147,8 +147,8 @@ def gpu() -> Optional[Dict[str, Any]]:
 
 def model_revisions(model: str) -> Dict[str, str]:
     """模型權重釘住的 revision（Hugging Face 的 repo → commit）；只有本機的模型有（權重的清單
-    在 :mod:`app.provider.local.weights`），雲端模型的版本由供應商決定，這裡記不到。"""
-    from app.provider.local import weights
+    在 :mod:`app.transcription.local.weights`），雲端模型的版本由供應商決定，這裡記不到。"""
+    from app.transcription.local import weights
 
     # 不經 repos_for_model：它把不認得的模型當成預設模型
     return {repo: weights.REPO_REVISIONS[repo] for repo in weights.MODEL_REPOS.get(model, ())}

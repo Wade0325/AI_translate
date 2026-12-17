@@ -7,14 +7,14 @@
 
 聲音不一定是語音：去靜音只看音量，片尾音樂與 ASMR 的環境音也算，所以門檻留了餘裕，畫面也寫「可能」。
 
-- 單檔任務：分段轉錄對每一段各檢查一次，取最早的起點（:mod:`app.services.chunked_transcription`）。
+- 單檔任務：分段轉錄對每一段各檢查一次，取最早的起點（:mod:`app.transcription.chunked_transcription`）。
   分段轉錄時中間的段也可能停在約 16k token，最後一段卻轉到了結尾（#24）。
 - 批次：不分段，結果放回原音檔的時間軸之後檢查整個音檔（:mod:`app.tasks.batch_core`）。
 
 任務完成時，起點記在任務紀錄上（``tail_loss_from_seconds``），隨完成的廣播送給畫面；畫面照它寫
 「從 mm:ss 起可能沒有轉錄到」。
 
-接續（#94，:mod:`app.services.continuation`）用同一條規則決定要不要接續：分段轉錄的一段在這裡算起來
+接續（#94，:mod:`app.transcription.continuation`）用同一條規則決定要不要接續：分段轉錄的一段在這裡算起來
 可能掉尾，模型能力又允許接續時，先從停下的地方附近再轉錄一次並接回；接續放棄時，接回來的片段停在
 哪裡，起點就在哪裡，照這條路回報。轉接器回報了擔保轉錄到哪一秒（``covered_until``）時，從那裡算起，
 不看最後一個片段。轉接器還回報輸出被截斷（``truncated``，例如 MOSS 用完生成預算）時，門檻改成
@@ -26,7 +26,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Optional, Sequence
 
 from app.core.config import get_settings
-from app.services.silence_removal import Span
+from app.transcription.silence_removal import Span
 
 
 def tail_loss_from(segments: Sequence[Mapping[str, Any]], *, start: float, end: float,

@@ -2,7 +2,9 @@ import os
 from functools import lru_cache
 from pathlib import Path
 from pydantic import AliasChoices, Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
+
+from app.transcription.tuning import TranscriptionTuning
 
 # 設定檔搜尋順序：免安裝模式的 data 目錄/.env → backend/.env → 專案根目錄/.env
 # Docker 啟動時環境變數由 docker-compose 直接注入，此處為原生執行的備援。
@@ -27,16 +29,17 @@ def _find_env_file() -> Path | None:
 ENV_FILE_PATH = _find_env_file()
 
 # Docker 模式的模型權重位置：本機轉錄在主機的 GPU worker 執行，local_worker.bat 把 HF_HOME 設成
-# 這裡；在主機下載權重（app/provider/local/download_weights.py）沒設 HF_HOME 時也用這裡，兩邊
+# 這裡；在主機下載權重（app/transcription/local/download_weights.py）沒設 HF_HOME 時也用這裡，兩邊
 # 才是同一份（tests/unit/test_config_modes.py 檢查兩邊一致）
 DOCKER_HF_HOME = r"D:\AI_translate\models\hf_cache"
 
 
-class Settings(BaseSettings):
+class Settings(TranscriptionTuning):
     """
     應用程式集中設定管理
 
-    優先順序：環境變數 > .env 檔案 > 預設值
+    優先順序：環境變數 > .env 檔案 > 預設值。轉錄流程的調校設定（去靜音、切段、掉尾、接續）寫在
+    :class:`app.transcription.tuning.TranscriptionTuning`，讀法和這裡的設定相同。
     """
 
     # 執行模式：docker（Docker 模式：Postgres + Redis + Celery）或
@@ -182,34 +185,6 @@ class Settings(BaseSettings):
     # Batch / Flex 推論的費用折扣率（0.5 表示原價 50%）
     batch_cost_discount: float = 0.5
     flex_cost_discount: float = 0.5
-    # 語音佔比 >= 此閾值（預設 0.9）時跳過去靜音，直接用原檔轉錄；
-    # 空白超過 10%（語音佔比 < 90%）才執行去靜音。不去靜音的模型（本機的模型，#95）只用它決定
-    # 切點：低於閾值切在靜音的正中間，否則由 Silero 找
-    vad_speech_ratio_skip_threshold: float = 0.90
-    # 去靜音之後（或跳過去靜音時的原檔）仍超過此時長（秒）的音檔，
-    # 轉錄前先在最接近中點的靜音處切成兩段，遞迴直到每段低於閾值；0 = 停用。
-    # 適用 Gemini 與 Local 的 vibevoice-qwen3-asr；MOSS 模型改看下一個設定
-    long_audio_split_threshold_seconds: float = 900.0
-    # Local 的 MOSS 模型（moss-align / moss-qwen3-asr）的切段門檻：MOSS 單次可吃約
-    # 90 分鐘、整檔一次分離說話者編號才會一致；實際值再依顯卡容量與上下文上限下修
-    # （見 provider/local/moss.py）；0 = 停用切段
-    local_moss_single_pass_max_seconds: float = 4200.0
-    # 掉尾（#257）：一段送去轉錄的音檔，最後一個片段結束之後扣掉去靜音找到的靜音，還有這麼多秒的
-    # 聲音，就在任務上記下可能掉尾的起點，畫面寫「從 mm:ss 起可能沒有轉錄到」。去靜音只看音量，片尾
-    # 音樂與環境音也算聲音，Gemini 的最後一行也常沒有結束時間，所以留一分鐘的餘裕；MOSS 提早停下時
-    # 少的是約 16k token 之後的全部（#94）
-    tail_loss_min_seconds: float = 60.0
-    # 轉接器回報輸出被截斷（例如本機的 MOSS 用完生成預算，#326）時改用這個門檻：模型是說到一半被切斷
-    # 的，擔保點之後幾乎一定還有沒轉到的話，上一項的一分鐘餘裕會漏掉結尾的幾十秒。只濾掉零星的雜音。
-    # MOSS 最後幾段只有說話者標籤時（#325）也回報擔保點，但不是截斷，照樣看上一項
-    tail_loss_truncated_min_seconds: float = 1.0
-    # 接續（#94）：模型能力允許接續的模型（本機的 MOSS）在分段轉錄的某一段可能掉尾時（照上一項的規則），
-    # 從停下的地方往前重疊這麼多秒再轉錄一次並接回；重疊的部分用來去掉重複的片段、配對說話者編號
-    continuation_overlap_seconds: float = 120.0
-    # 每次接續至少要往後推進這麼多秒，不然算卡住、放棄接續，改用掉尾的提示告訴使用者
-    continuation_min_progress_seconds: float = 60.0
-    # 一段最多接續幾次，用完仍沒有轉到結尾時放棄
-    continuation_max_attempts: int = 4
     # 單檔紀錄卡在 PROCESSING 超過此時數即視為孤兒（worker 中斷後不會回寫狀態），
     # 後端啟動時標記為 FAILED；需大於最長的合理轉錄時間（本機跑長檔可達數小時）
     stale_processing_max_age_hours: int = 12

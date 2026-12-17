@@ -13,4 +13,4 @@ repository).
 This product includes code adapted from 3D-Speaker
 (https://github.com/modelscope/3D-Speaker), Copyright 3D-Speaker, licensed under
 the Apache License, Version 2.0: the CAM++ speaker embedding network in
-backend/app/provider/local/campplus.py (modified: inference only).
+backend/app/transcription/local/campplus.py (modified: inference only).

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.provider.base import ProviderInfo
-from app.provider.local import weights
+from app.transcription.local import weights
 from app.services.api_keys import mask_api_key
 from tests.support.fake_provider import FAKE_MODEL
 

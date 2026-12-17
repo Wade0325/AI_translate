@@ -1,7 +1,7 @@
 """說話者機率（GLOSSARY）：本機的模型寫一個片段的說話者編號時，給這個編號的機率。
 
 轉接器在片段上附 ``speaker_probs``：{說話者編號: 機率}，是模型寫這個片段的說話者時給各說話者編號的機率，編號和
-片段的 ``speaker`` 同一套（現在只有本機的 MOSS 有，見 ``app.provider.local.moss`` 與 ``app.provider.local.asr``）。
+片段的 ``speaker`` 同一套（現在只有本機的 MOSS 有，見 ``app.transcription.local.moss`` 與 ``app.transcription.local.asr``）。
 分段轉錄與接續換說話者編號時，機率跟著換（:func:`renamed`）；合併完成時每個片段只留下它最後的說話者的機率
 （:func:`settled`，``speaker_confidence``），存進片段，校正頁照它標出說話者不確定的片段。
 

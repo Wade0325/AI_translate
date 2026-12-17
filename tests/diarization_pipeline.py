@@ -40,8 +40,9 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from vad_pipeline import INPUT_DIR, OUTPUT_DIR, to_minutes, _collect_inputs  # noqa: E402
-from app.services.silence_removal.preprocess import remove_silence  # noqa: E402
-from app.utils.audio import convert_to_wav, get_audio_duration  # noqa: E402
+from app.transcription.silence_removal.preprocess import remove_silence  # noqa: E402
+from app.transcription.audio import convert_to_wav  # noqa: E402
+from app.utils.audio import get_audio_duration  # noqa: E402
 
 MODEL_ID = "microsoft/VibeVoice-ASR-HF"
 MODEL_SAMPLE_RATE = 24000

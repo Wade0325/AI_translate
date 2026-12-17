@@ -100,7 +100,7 @@ async def lifespan(app: FastAPI):
 
     # 預熱 VAD，避免首個任務才載模型
     try:
-        from app.services.vad.service import initialize_vad_service
+        from app.transcription.vad.service import initialize_vad_service
         vad_service = initialize_vad_service()
         if vad_service:
             logger.info("VAD 服務已在應用程式啟動時成功初始化")

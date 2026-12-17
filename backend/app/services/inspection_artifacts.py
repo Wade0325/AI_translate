@@ -2,8 +2,8 @@
 
 啟用 ``VAD_KEEP_ARTIFACTS=true`` 後，每次去靜音或在切點分割會把 wav 與
 segments 資訊複製到 ``vad_artifacts/{檔名}_{task_id}/``，不受轉錄完成後
-temp_uploads 清理影響。去靜音（:mod:`app.services.silence_removal`）與找切點
-（:mod:`app.services.vad`）共用這裡。
+temp_uploads 清理影響。去靜音（:mod:`app.transcription.silence_removal`）與找切點
+（:mod:`app.transcription.vad`）共用這裡。
 """
 
 from __future__ import annotations

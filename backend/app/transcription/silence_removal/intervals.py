@@ -1,6 +1,6 @@
 """去靜音找有聲段：以 RMS 音量閾值找出有聲段，需要時接成只剩語音的音檔；不使用 Silero。
 
-呼叫端是 :func:`app.services.silence_removal.preprocess.remove_silence`，它先把音檔轉成 wav。
+呼叫端是 :func:`app.transcription.silence_removal.preprocess.remove_silence`，它先把音檔轉成 wav。
 """
 
 import soundfile as sf

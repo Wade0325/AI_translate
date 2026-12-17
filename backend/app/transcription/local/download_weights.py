@@ -3,9 +3,9 @@
 Docker 模式的本機轉錄在主機的 GPU worker（``local_worker.bat``）執行，設定頁沒有權重卡，
 缺權重時任務失敗的訊息指向這個指令（#123）。在主機的 ``backend`` 資料夾用同一個 venv 執行::
 
-    .venv\\Scripts\\python.exe -m app.provider.local.download_weights                  # 預設模型所需
-    .venv\\Scripts\\python.exe -m app.provider.local.download_weights all              # 所有本機模型
-    .venv\\Scripts\\python.exe -m app.provider.local.download_weights moss-qwen3-asr   # 指定模型
+    .venv\\Scripts\\python.exe -m app.transcription.local.download_weights                  # 預設模型所需
+    .venv\\Scripts\\python.exe -m app.transcription.local.download_weights all              # 所有本機模型
+    .venv\\Scripts\\python.exe -m app.transcription.local.download_weights moss-qwen3-asr   # 指定模型
 
 權重下載到 HF_HOME；沒設時用設定的 ``hf_home``，和 ``local_worker.bat`` 設的相同。
 已下載的跳過，中斷後再執行一次會接著下載。
@@ -17,12 +17,12 @@ import argparse
 import os
 import sys
 
-from app.provider.local import weights
+from app.transcription.local import weights
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m app.provider.local.download_weights", description="下載本機模型的模型權重")
+        prog="python -m app.transcription.local.download_weights", description="下載本機模型的模型權重")
     parser.add_argument(
         "model", nargs="?", choices=[*weights.MODEL_REPOS, "all"],
         help="省略＝預設模型所需；all＝所有本機模型；或指定模型名稱")

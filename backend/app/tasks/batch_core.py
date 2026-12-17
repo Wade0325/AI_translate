@@ -22,7 +22,7 @@ batch_files 資料表各一列，建立批次時就有（#116 之前送出的批
 （:func:`completed_results`）從完成的檔案的任務紀錄與片段讀出，不另外存一份。
 
 每個檔案都走任務生命週期（:mod:`app.tasks.lifecycle`），和單檔任務一樣有任務紀錄、片段、計價與
-狀態廣播；去靜音也和單檔任務一樣經語音視圖（:func:`app.services.silence_removal.speech_view`）。
+狀態廣播；去靜音也和單檔任務一樣經語音視圖（:func:`app.transcription.silence_removal.speech_view`）。
 
 送出之前就失敗的檔案（開不了供應商、上傳失敗、送不出去）當場結束。輪詢中斷時，送出的檔案照失敗
 結束、批次記成失敗，之後還能從復原入口結束成完成；應用程式在輪詢時重啟的話，批次停在輪詢中、檔案
@@ -60,8 +60,8 @@ from app.provider.registry import open_batch_provider, provider_info, reopen_bat
 from app.repositories.batch_job_repository import BatchJobRepository
 from app.runtime import run_mode
 from app.runtime.run_mode import publish_status
-from app.services import tail_loss
-from app.services.silence_removal import (
+from app.transcription import tail_loss
+from app.transcription.silence_removal import (
     Span,
     SpeechTimeline,
     SpeechView,

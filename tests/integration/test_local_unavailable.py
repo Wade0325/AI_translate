@@ -13,7 +13,7 @@ import platform
 import pytest
 
 from app.core.config import get_settings
-from app.provider.local import packages, weights
+from app.transcription.local import packages, weights
 from tests.support.fake_torch import (
     DLL_LOAD_FAILED,
     INIT_FAILED,

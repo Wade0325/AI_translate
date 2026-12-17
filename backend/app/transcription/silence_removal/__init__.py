@@ -12,13 +12,13 @@
   門檻：幾乎全是語音的音檔不拿靜音當切點，切法和剪靜音的模型相同。
 
 語音視圖也記下去靜音找到的靜音（:attr:`SpeechView.silences`），剪不剪都有：檢查掉尾時扣掉它們，最後一個
-片段之後只剩靜音就不算沒轉到（:mod:`app.services.tail_loss`）。
+片段之後只剩靜音就不算沒轉到（:mod:`app.transcription.tail_loss`）。
 
-找靜音只看音量（RMS，見 :func:`app.services.silence_removal.preprocess.remove_silence`），用不到 Silero：
+找靜音只看音量（RMS，見 :func:`app.transcription.silence_removal.preprocess.remove_silence`），用不到 Silero：
 沒有 Silero 也照樣去靜音。找不到有聲段（全段靜音、轉檔失敗）時送原音檔。開了
 ``VAD_KEEP_ARTIFACTS`` 時，只剩語音的音檔與有聲段存進 vad_artifacts/，給本機檢查切得對不對。
 
-去靜音與切點預覽的端點（services/vad/test.py）不轉錄，只顯示去靜音找到的有聲段，判斷會不會剪用這裡的
+去靜音與切點預覽的端點（services/split_preview.py）不轉錄，只顯示去靜音找到的有聲段，判斷會不會剪用這裡的
 :func:`worth_removing`。
 """
 
@@ -146,7 +146,7 @@ class SpeechTimeline:
         """去靜音剪掉的靜音（原音檔的時間軸）：有聲段以外、到原音檔的 ``duration`` 秒為止的地方；沒有
         剪靜音時是空的。
 
-        批次只存下時間對照，檢查掉尾時用它（:mod:`app.services.tail_loss`）。和
+        批次只存下時間對照，檢查掉尾時用它（:mod:`app.transcription.tail_loss`）。和
         :attr:`SpeechView.silences` 不同：語音佔比不低於門檻、沒有剪靜音的音檔，這裡沒有靜音，片尾的
         靜音也當成聲音。"""
         return _silences_around(self.voiced, duration) if self.voiced else ()
@@ -185,7 +185,7 @@ class SpeechView:
     靜音的模型是原音檔裡每段靜音的正中間；語音佔比不低於門檻時沒有，切點交給分段轉錄另外找。"""
     silences: Tuple[Span, ...] = ()
     """去靜音在原音檔裡找到的靜音（原音檔的時間軸）：有聲段以外的地方，剪不剪靜音都有。檢查掉尾時
-    扣掉它們（:mod:`app.services.tail_loss`）；找不到有聲段時（轉檔或找有聲段失敗）是空的，整個音檔
+    扣掉它們（:mod:`app.transcription.tail_loss`）；找不到有聲段時（轉檔或找有聲段失敗）是空的，整個音檔
     都當成有聲音。"""
     temp_files: Tuple[Path, ...] = ()
     """這裡產生的暫存檔（轉成的 wav、只剩語音的音檔），呼叫端用完要清掉；輸入音檔不在裡面。"""

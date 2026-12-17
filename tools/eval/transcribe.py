@@ -1,7 +1,7 @@
 """``python -m tools.eval transcribe``：跑正式的轉錄路徑，輸出轉錄結果（LRC）與 manifest。
 
 和 eval、selftest 不同，這條指令會讀音檔、用顯卡：直接呼叫轉錄任務用的
-``app.tasks.transcribe_core.transcribe_audio``（去靜音、分段轉錄、所選的供應商轉接器），
+``app.transcription.pipeline.transcribe_audio``（去靜音、分段轉錄、所選的供應商轉接器），
 不經 API、任務佇列與資料庫，所以不必啟動 Docker 或前端。設定和應用程式讀同一份。
 
 不做簡轉繁與台灣用詞替換（#242）：寫出的是引擎寫的轉錄結果，錯字率只量辨識。應用程式完成任務時
@@ -147,7 +147,7 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
     from app.celery.models import TranscriptionTaskParams
     from app.provider.base import ProgressAndCancel
     from app.services import output_format
-    from app.tasks.transcribe_core import transcribe_audio
+    from app.transcription.pipeline import transcribe_audio
 
     task_id = f"eval-{uuid.uuid4().hex[:12]}"
     params = TranscriptionTaskParams(

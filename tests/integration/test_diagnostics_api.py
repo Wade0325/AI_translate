@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.database.models import TranscriptionLog
-from app.provider.local import packages, weights
+from app.transcription.local import packages, weights
 from app.services import diagnostics
 
 URL = "/api/v1/diagnostics"

@@ -23,7 +23,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Sequence, Tuple
 
-from app.provider.local import weights
+from app.transcription.local import weights
 
 if TYPE_CHECKING:
     import numpy as np
@@ -34,7 +34,7 @@ EMBEDDING_SIZE = 192
 
 
 class CamPlusPlus:
-    """CAM++ 說話者嵌入（:class:`app.services.speaker_alignment.SpeakerEmbedder`）。
+    """CAM++ 說話者嵌入（:class:`app.transcription.speaker_alignment.SpeakerEmbedder`）。
 
     建立時載入模型權重（本機沒有完整的權重時照 :func:`weights.resolve_repo` 下載，先用 ``report`` 告訴使用者）；
     下載或載入失敗時拋出原本的錯誤，由分段轉錄退回不對齊的做法。

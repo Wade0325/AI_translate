@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
 API = BACKEND / "app" / "api"
 RUNTIME = BACKEND / "app" / "runtime"
+TRANSCRIPTION = BACKEND / "app" / "transcription"
 
 
 def _backend_files() -> list[Path]:
@@ -175,7 +176,7 @@ USER_FACING_ERRORS = {
         "backend/app/services/api_keys.py",
         "訊息固定是 PLAINTEXT_API_KEY_MESSAGE，不帶金鑰（#16 Q8b）"),
     "LocalNotReady": (
-        "backend/app/provider/local/weights.py",
+        "backend/app/transcription/local/weights.py",
         "訊息是固定句子，只帶顯卡名稱、驅動與 PyTorch 的版本號、缺少的模型權重的 repo 名稱，以及"
         "匯入不了的套件或模組名稱（#11、#262、#311）；PyTorch 與套件的原始錯誤不放進訊息"),
     "SpeakerNameTaken": (
@@ -532,3 +533,55 @@ def test_timestamps_are_generated_in_python_not_by_the_database():
         "UTC），和 Python 端寫入、比較用的本地時間會差好幾個小時。欄位預設值用 "
         "default=datetime.now、onupdate=datetime.now（見 backend/app/database/models.py 的 "
         "ModelConfiguration.last_updated），查詢時也拿 datetime.now() 比較。")
+
+
+# 模型與轉錄流程（backend/app/transcription/）用到的外部模組（#399）：設定與錯誤碼、例外、logger 與路徑之類的
+# 共用工具，供應商介面與轉錄結果的資料型別，任務參數與提示詞，以及寫除錯產物的 inspection_artifacts
+TRANSCRIPTION_OUTSIDE_IMPORTS = frozenset({
+    "app.celery.models",
+    "app.core.config",
+    "app.core.default_prompt",
+    "app.core.error_codes",
+    "app.core.speaker_count",
+    "app.exceptions",
+    "app.provider.base",
+    "app.provider.registry",
+    "app.services.inspection_artifacts",
+    "app.services.transcription.models",
+    "app.utils.audio",
+    "app.utils.binaries",
+    "app.utils.commands",
+    "app.utils.logger",
+    "app.utils.paths",
+})
+
+
+def _backend_module(name: str) -> str | None:
+    """``name`` 對到的後端模組：``app.utils.audio.FFMPEG_ERRORS_ONLY`` → ``app.utils.audio``。"""
+    parts = name.split(".")
+    while parts:
+        path = BACKEND.joinpath(*parts)
+        if path.with_suffix(".py").is_file() or (path / "__init__.py").is_file():
+            return ".".join(parts)
+        parts.pop()
+    return None
+
+
+def test_transcription_imports_only_the_listed_outside_modules():
+    # 決定模型寫出什麼的程式都在 backend/app/transcription/，CI 照這個資料夾標出要跑本機 GPU 驗證的 PR
+    # （docs/agents/merging.md）。轉錄流程的新模組放進這個資料夾，這裡的清單只列共用的工具與資料型別
+    files = sorted(TRANSCRIPTION.rglob("*.py"))
+    assert files, f"{_rel(TRANSCRIPTION)} 底下沒有程式：轉錄流程搬家的話，跟著改這個測試的 TRANSCRIPTION"
+    outside = sorted({
+        f"  {_rel(path)}:{line}  {module}"
+        for path in files
+        for line, _, names in _imports(path)
+        for module in {_backend_module(name) for name in names if name.startswith("app.")}
+        if module and not module.startswith("app.transcription")
+        and module not in TRANSCRIPTION_OUTSIDE_IMPORTS
+    })
+    assert not outside, (
+        "轉錄流程用到了清單以外的後端模組：\n" + "\n".join(outside) + "\n"
+        "決定模型寫出什麼的程式（去靜音、切段、接續、說話者、模型本身）搬進 backend/app/transcription/，"
+        "CI 才會在動到它的 PR 上標出要跑本機 GPU 驗證；共用的工具或資料型別加進 "
+        "TRANSCRIPTION_OUTSIDE_IMPORTS，註解寫明它為什麼不影響模型寫出什麼。")

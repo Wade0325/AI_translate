@@ -4,7 +4,7 @@
 tests/integration/test_provider_seam.py 的 TestTailLoss 與 TestContinuation；這裡用 #326 的實際長度，
 看兩個門檻各自什麼時候成立。
 """
-from app.services import tail_loss
+from app.transcription import tail_loss
 
 END = 1842.35
 """#326 的立法院質詢有 30:42.35。"""

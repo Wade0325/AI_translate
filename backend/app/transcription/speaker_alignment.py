@@ -2,7 +2,7 @@
 
 本機的 MOSS 只在單次輸入內編號（模型卡寫明，也沒有說話者註冊），切成好幾段轉錄時，前一段的 ``S0`` 和後一段
 的 ``S0`` 可能是不同的人。接續段（#94）也是另外分離的：重疊區配不到的人拿新的編號
-（:func:`app.services.continuation.match_speakers`），其實可能是前面的某一位。Gemini 也一樣（#335）：每一段是
+（:func:`app.transcription.continuation.match_speakers`），其實可能是前面的某一位。Gemini 也一樣（#335）：每一段是
 另一次請求，Gemini 看不到前一段，「Speaker 1」只是那一段裡先說話的人。
 
 這裡只改片段的 ``speaker``，不改時間、文字與片段 key，也不改任何一段送進模型的音檔：錯字率和不對齊時
@@ -90,7 +90,7 @@ _PASS_RE = re.compile(r"(c\d+)\.")
 
 
 class SpeakerEmbedder(Protocol):
-    """說話者嵌入：CAM++（:class:`app.provider.local.campplus.CamPlusPlus`），本機與 Gemini 共用。"""
+    """說話者嵌入：CAM++（:class:`app.transcription.local.campplus.CamPlusPlus`），本機與 Gemini 共用。"""
 
     def embed(self, audio: Path, spans: Sequence[Span]) -> Sequence[Optional[np.ndarray]]:
         """``audio`` 裡每一段（起, 迄，秒）的嵌入，長度 1 的向量；取不到的段是 None。"""
@@ -104,7 +104,7 @@ EmbedderFactory = Callable[[Report], SpeakerEmbedder]
 
 def _campplus(report: Report) -> SpeakerEmbedder:
     # 延遲 import：會匯入 torch，只有真的要對齊時才載入
-    from app.provider.local.campplus import CamPlusPlus
+    from app.transcription.local.campplus import CamPlusPlus
     return CamPlusPlus(report)
 
 

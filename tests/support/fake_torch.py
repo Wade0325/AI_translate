@@ -1,4 +1,4 @@
-"""假的 torch：只有 :func:`app.provider.local.weights.detect_gpu` 用到的部分（#262）。
+"""假的 torch：只有 :func:`app.transcription.local.weights.detect_gpu` 用到的部分（#262）。
 
 CI 沒有顯卡也沒裝 torch（tests/conftest.py 換成 MagicMock）。錯誤訊息照 torch 2.8.0+cu128（Windows）的
 c10_cuda.dll 裡的原文：c10/cuda/CUDAFunctions.cpp 的 ``device_count_impl`` 與

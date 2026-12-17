@@ -2,7 +2,7 @@
 
 使用者照範本寫 .env，範本沒列的設定等於沒有說明，例如保留音檔要留幾天。後端讀的環境
 變數都經過 Settings：config.py 在 Settings 之外只讀 APP_MODE 與 AIT_DATA_DIR，兩者也是
-Settings 的欄位；provider/local 的 os.environ.setdefault 是替 Hugging Face 套件設預設值，
+Settings 的欄位；transcription/local 的 os.environ.setdefault 是替 Hugging Face 套件設預設值，
 不是讀設定。所以拿 Settings 的欄位和範本比對，新增設定卻忘了寫進範本時就會紅燈。
 """
 import re

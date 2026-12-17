@@ -20,7 +20,7 @@ from app.provider.base import (
     UploadNotice,
 )
 from app.provider.google.provider import GeminiProvider
-from app.provider.local.provider import local_provider
+from app.transcription.local.provider import local_provider
 
 
 class ProviderFactory(Protocol):

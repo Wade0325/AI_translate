@@ -36,8 +36,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from app.core.config import get_settings
-from app.provider.local import packages
-from app.provider.local.weights import (
+from app.transcription.local import packages
+from app.transcription.local.weights import (
     MOSS_MODEL_ID,
     load_pretrained,
     notice_if_missing,

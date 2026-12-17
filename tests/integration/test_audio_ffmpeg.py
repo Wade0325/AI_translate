@@ -13,14 +13,13 @@ import pytest
 import soundfile as sf
 
 from app.core.upload_formats import UPLOAD_FORMATS
-from app.provider.local import asr
+from app.transcription.local import asr
+from app.transcription.audio import convert_to_wav, slice_audio
 from app.utils.audio import (
     AudioExtraction,
-    convert_to_wav,
     extract_audio,
     get_audio_duration,
     has_video,
-    slice_audio,
 )
 from app.utils.binaries import ffmpeg_bin, ffprobe_bin
 from tests.support.synthetic_audio import VOICED

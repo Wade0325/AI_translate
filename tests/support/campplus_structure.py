@@ -20,7 +20,7 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 
-from app.provider.local import campplus  # noqa: E402
+from app.transcription.local import campplus  # noqa: E402
 
 problems = []
 state = campplus._network().state_dict()

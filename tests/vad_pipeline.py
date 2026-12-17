@@ -37,10 +37,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.core.config import get_settings          # noqa: E402
-from app.services.silence_removal import worth_removing     # noqa: E402
-from app.services.silence_removal.preprocess import remove_silence  # noqa: E402
-from app.services.vad.service import get_vad_service        # noqa: E402
-from app.utils.audio import AUDIO_MIME_MAP, convert_to_wav, get_audio_duration  # noqa: E402
+from app.transcription.silence_removal import worth_removing     # noqa: E402
+from app.transcription.silence_removal.preprocess import remove_silence  # noqa: E402
+from app.transcription.vad.service import get_vad_service        # noqa: E402
+from app.transcription.audio import convert_to_wav  # noqa: E402
+from app.utils.audio import AUDIO_MIME_MAP, get_audio_duration  # noqa: E402
 
 INPUT_DIR = REPO_ROOT / "tests" / "audio_input"
 OUTPUT_DIR = REPO_ROOT / "tests" / "audio_output"

@@ -1,10 +1,10 @@
-"""說話者機率跟著說話者編號換，合併完成時只留下片段的說話者的機率（app.services.speaker_confidence）。
+"""說話者機率跟著說話者編號換，合併完成時只留下片段的說話者的機率（app.transcription.speaker_confidence）。
 
 分段轉錄、接續與收斂實際換編號的流程見 tests/integration/test_provider_seam.py 的 TestSpeakerConfidence。
 """
 import pytest
 
-from app.services import speaker_confidence
+from app.transcription import speaker_confidence
 
 
 def segment(speaker, probs):

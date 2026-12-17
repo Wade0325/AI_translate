@@ -23,7 +23,7 @@
 * 有聲段交界的整段跳動：行開頭落在交界時，時間可能跳過一整段被剪掉的靜音，往前往後都會。
   副本先四捨五入才還原時間，交界前 0.005 秒內就跳到靜音之後；#111 之前存的片段也可能因為
   浮點誤差落在交界的另一邊。之後存的片段，交界上的開始算後一段、結束算前一段，不會跳動（見
-  :mod:`app.services.silence_removal`）。
+  :mod:`app.transcription.silence_removal`）。
 * 換行後的文字：副本還原時間時只留有時間戳的行，換行後的文字被丟掉；這裡收成空白留著。
 
 除了交界的跳動，這些差異都出在舊的處理，這裡的結果比較準。
@@ -650,7 +650,7 @@ def _subtitles(cues: Sequence[Cue]) -> List[Tuple[Cue, int, int]]:
 
     #111 之前存的去靜音任務，結束剛好落在有聲段交界的片段，還原時可能跳到被剪掉的靜音之後：
     這一行多顯示到那段靜音結束，或截到同一位說話者的下一行。之後存的片段，結束在交界的算前一段
-    （見 :mod:`app.services.silence_removal`）。
+    （見 :mod:`app.transcription.silence_removal`）。
     """
     ordered = sorted(cues, key=lambda cue: cue.time)
     starts = [_milliseconds(cue.time) for cue in ordered]

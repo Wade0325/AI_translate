@@ -17,7 +17,7 @@
    - 其他失敗：模型能力允許切段重試、這一段又不短於下限（``TRANSCRIPTION_MAX_DURATION_SECONDS``）時，
      只把這一段用同一套切點來源切成兩段，依序轉錄，兩段各自又失敗時照同一條規則；不允許或太短，整個
      分段轉錄以失敗結束。
-   - 接續（#94，規則見 :mod:`app.services.continuation`）：成功、模型能力允許接續，這一段又照掉尾的規則
+   - 接續（#94，規則見 :mod:`app.transcription.continuation`）：成功、模型能力允許接續，這一段又照掉尾的規則
      可能掉尾時，把這一段從停下的地方附近到結尾切出來再送一次，接回這一段，直到轉到結尾或放棄。接續段
      的暫時錯誤照樣等一段時間重試；接續失敗或卡住時保留已轉的部分，任務照樣完成。
    - 空段（#327）：轉接器回報成功、卻沒有片段的段，例如整段只有靜音或測試音（Gemini 正常結束卻沒有
@@ -27,17 +27,17 @@
      整個任務沒有片段時，任務生命週期拿第一個寫了原因的段回報失敗。
 4. 合併：每一段的片段平移到它在語音視圖上的起點，片段 key 加上這一段的前綴。模型能力開著
    ``align_speakers_across_chunks`` 時，先用說話者嵌入把各段（與接續段）的說話者編號對齊成同一套
-   （#93，規則見 :mod:`app.services.speaker_alignment`）：只改說話者編號，時間、文字與片段 key 不變。本機
+   （#93，規則見 :mod:`app.transcription.speaker_alignment`）：只改說話者編號，時間、文字與片段 key 不變。本機
    還沒有說話者嵌入的權重時（例如只用 Gemini、沒下載過本機模型，#335）先下載，狀態說明寫明。嵌入用不了
    時不讓任務失敗，後面的段的每個人改用新的編號，處理中的狀態說明與日誌寫明沒有對齊。
    模型能力開著 ``converge_to_speaker_count``、使用者選了 2 到 8 人、對齊之後的說話者編號又比所選多時，接著
-   照聲音收斂到所選人數（#377，:func:`app.services.speaker_alignment.converge`）；單次轉完的音檔也一樣。同樣只改
+   照聲音收斂到所選人數（#377，:func:`app.transcription.speaker_alignment.converge`）；單次轉完的音檔也一樣。同樣只改
    說話者編號；嵌入用不了時編號照對齊的結果，任務照樣完成，狀態說明與日誌寫明沒有收斂。轉接器附了說話者機率
-   （本機）時，機率跟著換編號，合併完成時每個片段只留下它的說話者的機率（:mod:`app.services.speaker_confidence`）。
+   （本機）時，機率跟著換編號，合併完成時每個片段只留下它的說話者的機率（:mod:`app.transcription.speaker_confidence`）。
 5. 放回原音檔的時間軸（:meth:`SpeechTimeline.in_original_order`）：時間還原回原音檔，依開始時間
    排好、重編序號。批次不分段，結果回來之後也經過同一步。
 6. 掉尾（#257）：每一段各自檢查停下的地方（轉接器回報的擔保點，沒有時是最後一個片段的結束）之後還有
-   沒有聲音（:mod:`app.services.tail_loss`，扣掉語音視圖記下的靜音；轉接器回報輸出被截斷時門檻較低，
+   沒有聲音（:mod:`app.transcription.tail_loss`，扣掉語音視圖記下的靜音；轉接器回報輸出被截斷時門檻較低，
    #326），取最早的起點寫進轉錄結果；中間的段也可能提早停止，最後一段卻轉到了結尾。接續放棄的段也從
    這裡回報。
 
@@ -66,12 +66,12 @@ from app.core.config import get_settings
 from app.core.error_codes import ErrorCode, Failure, describe
 from app.exceptions import TranscriptionCancelledError, TransientError
 from app.provider.base import ProgressAndCancel, Provider, TranscribeRequest
-from app.services import continuation, speaker_alignment, speaker_confidence, tail_loss
-from app.services.silence_removal import SpeechView
+from app.transcription import continuation, speaker_alignment, speaker_confidence, tail_loss
+from app.transcription.silence_removal import SpeechView
 from app.services.transcription.models import TranscriptionTaskResult
 from app.services.inspection_artifacts import persist_split
-from app.services.vad.service import get_vad_service
-from app.utils.audio import convert_to_wav, slice_audio
+from app.transcription.vad.service import get_vad_service
+from app.transcription.audio import convert_to_wav, slice_audio
 from app.utils.logger import setup_logger
 from app.utils.paths import delete_temp_files
 
@@ -309,7 +309,7 @@ class _ChunkedTranscription:
 
     # ── 接續 ─────────────────────────────────────────────────────
     def _continued(self, chunk: _Chunk, result: TranscriptionTaskResult) -> TranscriptionTaskResult:
-        """這一段可能掉尾時接續（規則見 :mod:`app.services.continuation`）：從停下的地方附近到結尾再送
+        """這一段可能掉尾時接續（規則見 :mod:`app.transcription.continuation`）：從停下的地方附近到結尾再送
         一次、接回，直到不再可能掉尾或放棄。回傳接回之後的轉錄結果，時間軸是這一段的音檔；
         ``covered_until`` 與 ``truncated`` 是最後一次停下的地方與那次的輸出是不是被截斷，放棄時掉尾的
         檢查照它們回報。"""
@@ -519,7 +519,7 @@ class _ChunkedTranscription:
         return self._converged(pieces, aligned, self._converge_to)
 
     def _aligned(self, pieces: Sequence[speaker_alignment.Piece]) -> Optional[List[Dict[str, str]]]:
-        """每一段的 {原本的說話者編號: 對齊後的編號}（:mod:`app.services.speaker_alignment`）；不必對齊
+        """每一段的 {原本的說話者編號: 對齊後的編號}（:mod:`app.transcription.speaker_alignment`）；不必對齊
         （模型能力沒開，或沒有任何兩位可能是同一個人）時是 None。嵌入用不了時改用
         :func:`speaker_alignment.separate`：後面的段的每個人都拿新的編號。"""
         if not self._align_speakers or not speaker_alignment.needs_alignment(pieces):

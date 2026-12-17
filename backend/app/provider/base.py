@@ -3,7 +3,7 @@
 介面只做三件事：轉錄一段音檔（回傳轉錄結果與用量）、釋放這次用到的遠端與暫存資源、
 回報每個模型的模型能力。供應商之間的差異收在各自的轉接器裡：
 
-- :class:`app.provider.local.provider.LocalProvider`：本機
+- :class:`app.transcription.local.provider.LocalProvider`：本機
 - :class:`app.provider.google.provider.GeminiProvider`：Gemini
 
 支援批次的供應商另外實作 :class:`BatchProvider`（上傳、送出、輪詢）。
@@ -48,15 +48,15 @@ class ModelCapabilities:
     continuation: bool
     """某一段提早停止輸出時，要不要從停下的地方附近再轉錄一次並接回（接續，#94）。開著時，分段轉錄
     看轉接器回報的 ``covered_until`` 與語音視圖決定要不要接續（見
-    :mod:`app.services.continuation`）。"""
+    :mod:`app.transcription.continuation`）。"""
     align_speakers_across_chunks: bool
     """分段轉錄合併時，要不要用說話者嵌入把各段的說話者編號對齊成同一套（#93）。各段（與接續段）的說話者
     分離互相獨立的模型才需要；只改片段的說話者編號，送進模型的音檔不變（見
-    :mod:`app.services.speaker_alignment`）。"""
+    :mod:`app.transcription.speaker_alignment`）。"""
     converge_to_speaker_count: bool
     """使用者選了 2 到 8 人、轉錄結果的說話者比所選多時，要不要用說話者嵌入收斂到所選人數（#377）。不能指定人數的
     模型才需要（本機的 MOSS：把人數寫進提示詞會讓輸出不帶時間戳，#353）；Gemini 由提示詞寫人數（#352）。只改片段的
-    說話者編號（見 :func:`app.services.speaker_alignment.converge`）。"""
+    說話者編號（見 :func:`app.transcription.speaker_alignment.converge`）。"""
     accepts_prompt: bool
     accepts_user_text: bool
     supports_batch: bool
@@ -65,7 +65,7 @@ class ModelCapabilities:
     pricing: Literal["per_token", "free"]
     remove_silence: bool
     """轉錄前要不要剪掉靜音；不剪的照樣找出靜音當分段轉錄的切點（見
-    :mod:`app.services.silence_removal`）。"""
+    :mod:`app.transcription.silence_removal`）。"""
 
 
 @dataclass(frozen=True)

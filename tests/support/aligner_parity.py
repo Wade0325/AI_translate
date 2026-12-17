@@ -23,7 +23,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 from transformers.models.qwen3_asr.processing_qwen3_asr import Qwen3ASRProcessor  # noqa: E402
 
-from app.provider.local import asr  # noqa: E402
+from app.transcription.local import asr  # noqa: E402
 from app.services import output_format  # noqa: E402
 from app.services.transcription.models import TranscriptionTaskResult  # noqa: E402
 

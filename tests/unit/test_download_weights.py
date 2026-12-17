@@ -9,7 +9,7 @@ import re
 import pytest
 
 from app.core.config import get_settings
-from app.provider.local import download_weights, weights
+from app.transcription.local import download_weights, weights
 
 
 @pytest.fixture

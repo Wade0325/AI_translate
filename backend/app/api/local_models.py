@@ -22,8 +22,8 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 
 from app.core.config import get_settings
-from app.provider.local import weights
-from app.provider.local.provider import vram_notice
+from app.transcription.local import weights
+from app.transcription.local.provider import vram_notice
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

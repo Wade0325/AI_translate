@@ -1,6 +1,6 @@
 """本機轉接器：在使用者自己的 NVIDIA 顯卡上轉錄。
 
-推論本體在 :mod:`app.provider.local.asr`，第一次轉錄時才 import：Docker 模式的
+推論本體在 :mod:`app.transcription.local.asr`，第一次轉錄時才 import：Docker 模式的
 容器 worker 與 API 不裝 transformers／CUDA，也要能列出模型能力與驗證模型。
 
 registry 認得的是 :data:`local_provider`：列模型能力不建立轉接器、不碰顯卡。
@@ -22,7 +22,7 @@ from app.provider.base import (
     ProviderInfo,
     TranscribeRequest,
 )
-from app.provider.local import weights
+from app.transcription.local import weights
 from app.services.transcription.models import TranscriptionTaskResult
 
 
@@ -44,7 +44,7 @@ def _single_pass_limit_seconds(model: str) -> float:
     """不查顯卡就知道的單次長度上限。MOSS 整檔一次分離說話者，編號才會一致，上限取
     設定值與上下文上限；VibeVoice 是依全域切段設定設計的。"""
     if weights.is_moss_model(model):
-        from app.provider.local import moss
+        from app.transcription.local import moss
         return moss.single_pass_limit_seconds()
     return get_settings().long_audio_split_threshold_seconds
 
@@ -52,7 +52,7 @@ def _single_pass_limit_seconds(model: str) -> float:
 def _single_pass_seconds_on_this_gpu(model: str) -> float:
     """這張顯卡上的單次長度：MOSS 再依顯存收斂（會 import torch）。"""
     if weights.is_moss_model(model):
-        from app.provider.local import moss
+        from app.transcription.local import moss
         return moss.max_single_pass_seconds()
     return _single_pass_limit_seconds(model)
 
@@ -67,7 +67,7 @@ def vram_notice(model: str | None) -> str | None:
     if not isinstance(gpu, weights.Gpu) or not gpu.supported:
         return None
     if weights.is_moss_model(model):
-        from app.provider.local import moss
+        from app.transcription.local import moss
         seconds = moss.single_pass_seconds_for_vram(gpu.vram_gb)
     else:
         seconds = _single_pass_limit_seconds(weights.normalize_model(model))
@@ -124,7 +124,7 @@ class LocalProvider:
         self, audio_path: Path, request: TranscribeRequest, progress: ProgressAndCancel,
     ) -> TranscriptionTaskResult:
         # 延遲 import：見模組說明
-        from app.provider.local.asr import transcribe_with_local_models
+        from app.transcription.local.asr import transcribe_with_local_models
 
         return TranscriptionTaskResult.model_validate(transcribe_with_local_models(
             audio_path, request.source_lang, progress, model=request.model))
