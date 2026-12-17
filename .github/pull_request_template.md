@@ -52,7 +52,7 @@ two-way：revert 就回到原樣。one-way：破壞性或難以回復。動到 d
 - backend/app/tasks/transcribe_core.py：任務本體，呼叫轉錄流程、寫入片段
 - backend/app/core/config.py 的轉錄調校設定：vad_speech_ratio_skip_threshold（語音佔比低於它才去靜音）、
   long_audio_split_threshold_seconds、local_moss_single_pass_max_seconds（切段門檻）；同一段的費用折扣不算
-- backend/requirements-standalone.txt、backend/requirements-ml.txt
+- backend/requirements-standalone.txt 的「音訊 / VAD」與「Local ASR」兩段、backend/requirements-ml.txt
 Gemini 專屬的路徑（backend/app/provider/google/**、backend/app/core/default_prompt.py、config.py 的
 transcription_max_duration_seconds）不列：Gemini 的改動不附評測，照 docs/agents/merging.md 由使用者實測。
 
