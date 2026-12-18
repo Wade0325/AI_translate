@@ -1,4 +1,4 @@
-"""唯一的檢查清單：ruff → basedpyright → pytest → ESLint → tsc → vitest → Playwright → ratchet。
+"""唯一的檢查清單：folders → ruff → basedpyright → pytest → ESLint → tsc → vitest → Playwright → ratchet。
 
 用法（在哪個目錄執行都可以，一律以 repo 根目錄為基準）：
 
@@ -7,7 +7,7 @@
     python tools/check.py --list        # 列出所有項目
     python tools/check.py --staged      # git 的 pre-commit（.githooks/pre-commit）用
 
-CI（.github/workflows/ci.yml）的 python、frontend 與 browser job、git 的 pre-commit、README 與
+CI（.github/workflows/ci.yml）的 python、frontend、browser 與 folders job、git 的 pre-commit、README 與
 .vscode/tasks.json 都呼叫這支腳本，不另寫檢查指令。要加檢查就加在 checks()；CI 的 job 是照
 名稱挑要跑的項目，新項目的名稱也要加進對應 job 的指令，CI 才會跑。快到可以每次 commit 都跑
 的，標上 pre_commit。它決定閘門跑哪些檢查，屬於單向門（docs/agents/merging.md）。
@@ -104,6 +104,9 @@ def checks(root: Path = ROOT) -> tuple[Check, ...]:
     frontend = root / "frontend"
     python = sys.executable
     return (
+        # 資料夾分類（tools/folders.py）：下一個 commit 的全部檔案都要在可以上傳的資料夾裡。暫存了
+        # 什麼都跑；CI 由 folders job 跑，只改文件的 PR 也跑
+        Check("folders", (python, str(root / "tools" / "folders.py")), root, pre_commit=True),
         Check("ruff", (python, "-m", "ruff", "check", "."), root,
               _python_module_missing("ruff"), _python_related, pre_commit=True),
         Check("basedpyright", (python, str(root / "tools" / "typecheck_py.py")), root,

@@ -1,0 +1,30 @@
+#!/bin/sh
+# git 的 pre-push：推上 GitHub 之前，照資料夾分類（tools/folders.py）檢查要推的每一個 commit。
+# repo 是公開的，推上任何分支就公開了，CI 只擋得住合併。一次性的安裝與「不准跳過」的規定見
+# docs/agents/merging.md。
+#
+# 用這個 checkout 的 tools/folders.py：分類跟著分支走，在分支上新增並分類的資料夾才推得上去。
+# 分支比資料夾分類舊、還沒有這支腳本時，改用主 checkout 的。直譯器和 pre-commit 一樣找
+# backend/.venv（腳本只用標準函式庫）。
+
+root=$(git rev-parse --show-toplevel) || exit 1
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+
+script="$root/tools/folders.py"
+[ -f "$script" ] || script="$main/tools/folders.py"
+if [ ! -f "$script" ]; then
+  echo "pre-push：找不到 tools/folders.py（找過 $root 與 $main）。" >&2
+  exit 1
+fi
+
+for venv in "$root/backend/.venv" "$main/backend/.venv"; do
+  for python in "$venv/Scripts/python.exe" "$venv/bin/python"; do
+    if [ -x "$python" ]; then
+      exec "$python" "$script" push
+    fi
+  done
+done
+
+echo "pre-push：找不到 backend/.venv（找過 $root 與 $main）。" >&2
+echo "在主 checkout 建 venv 並安裝 backend/requirements-dev.txt，見 README 的「執行測試」一節。" >&2
+exit 1

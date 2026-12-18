@@ -340,6 +340,27 @@ jobs:
           GH_TOKEN: ${{ github.token }} # 線上稽核（impostor-commit 等）要查 action 的 repo
         run: zizmor .
 
+  folders:
+    # 資料夾分類（tools/folders.py）：上傳的檔案都要在分類成可以上傳的資料夾裡。只改文件時也跑：
+    # docs/ 底下一樣可能夾帶音檔或機密。先檢查 checkout 的全部檔案；PR 再檢查每一個 commit 新增或
+    # 改過的檔案，加了又刪掉的檔案合併後一樣會留在 main 的歷史裡。這裡擋得住合併，擋不住已經推上來的，
+    # 所以本機的 pre-push（.githooks/pre-push）先擋同一份分類
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # PR 的每一個 commit 都要拿得到
+      - name: 全部檔案
+        run: python3 tools/check.py folders
+      - name: PR 的每一個 commit
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/folders.py commits "$BASE_SHA" "$HEAD_SHA"
+
   pr-body:
     # PR 內文要有「使用者看得到的變更」（#38）：用 --body-file 開的 PR 不會套用範本，靠這一步擋。
     # 從 API 讀 PR 現在的內文，重新執行時讀得到補上之後的版本。不是 PR 時不檢查、直接通過
@@ -362,7 +383,7 @@ jobs:
 
   check:
     if: always()
-    needs: [changes, python, frontend, browser, docker, portable, workflows, pr-body]
+    needs: [changes, python, frontend, browser, docker, portable, workflows, folders, pr-body]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
