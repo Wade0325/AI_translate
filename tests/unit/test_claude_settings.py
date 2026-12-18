@@ -1,6 +1,7 @@
 """進版控的 .claude/settings.json：只放權限規則，不登記 hook。
 
-為什麼不用 hook 保護檔案，見 .out-of-scope/protected-paths-hook.md。
+不該上傳的檔案由 git 的 hook 與 CI 照資料夾分類擋（tools/folders.py）：檢查的是 commit 與 push 的內容，
+不管檔案是怎麼寫出來的、由誰 commit，所以不靠 Claude Code 的 hook。
 """
 import json
 from pathlib import Path

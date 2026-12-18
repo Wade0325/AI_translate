@@ -1,4 +1,4 @@
-"""tools/check.py：唯一的檢查清單（ruff → basedpyright → pytest → ESLint → tsc → vitest → Playwright → ratchet）。
+"""tools/check.py：唯一的檢查清單（folders → ruff → basedpyright → pytest → ESLint → tsc → vitest → Playwright → ratchet）。
 
 CI 的 job 與本機都經由它跑檢查，所以最要緊的性質是：任何一項失敗或跑不起來，
 結束碼就不是 0，而且其餘項目照樣跑完，一次看到全部的紅燈。
@@ -37,14 +37,14 @@ def _ran(tmp_path):
     return log.read_text(encoding="utf-8") if log.exists() else ""
 
 
-def test_checks_are_lint_typecheck_test_ratchet_in_order(check):
+def test_checks_are_folders_lint_typecheck_test_ratchet_in_order(check):
     assert [c.name for c in check.CHECKS] == [
-        "ruff", "basedpyright", "pytest", "eslint", "tsc", "vitest", "playwright", "ratchet"]
+        "folders", "ruff", "basedpyright", "pytest", "eslint", "tsc", "vitest", "playwright", "ratchet"]
 
 
 def test_python_checks_use_running_interpreter_from_repo_root(check):
     by_name = {c.name: c for c in check.CHECKS}
-    for name in ("ruff", "basedpyright", "pytest", "ratchet"):
+    for name in ("folders", "ruff", "basedpyright", "pytest", "ratchet"):
         assert by_name[name].cmd[0] == sys.executable
         assert by_name[name].cwd == ROOT
     assert by_name["eslint"].cwd == ROOT / "frontend"
@@ -190,6 +190,15 @@ def test_python_change_triggers_ruff_and_frontend_change_triggers_eslint(check):
     assert by_name["playwright"].runs_for("frontend/src/App.jsx")
     assert by_name["playwright"].runs_for("frontend/e2e/history.spec.js")
     assert not by_name["playwright"].runs_for("backend/main.py")
+
+
+def test_folders_runs_before_every_commit_whatever_is_staged(check):
+    # 資料夾分類（tools/folders.py）檢查下一個 commit 的全部檔案：只暫存了文件或音檔也要跑
+    folders = {c.name: c for c in check.CHECKS}["folders"]
+    assert folders.pre_commit
+    assert folders.cmd[1:] == (str(ROOT / "tools" / "folders.py"),)
+    for path in ("docs/x.md", "README.md", "data/app.db", "tests/audio_input/x.m4a"):
+        assert folders.runs_for(path)
 
 
 def test_type_checks_run_when_their_config_changes(check):
