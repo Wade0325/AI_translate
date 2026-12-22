@@ -4,6 +4,7 @@
 子行程拿到的 ``sys.path`` 和這個行程相同（multiprocessing 的 spawn），最前面放一個假的 ``torch`` 模組：子行程設定
 執行緒數時匯入的是它，CI 沒有裝 torch 也跑得了，也看得到設成幾條。真的 MOSS 與強制對齊在子行程裡跑，由實機驗收。
 """
+import json
 import os
 import signal
 import subprocess
@@ -26,27 +27,11 @@ from tests.support.waiting import wait_until
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
 
-FAKE_TORCH = textwrap.dedent("""
-    _threads = 0
-
-    def set_num_threads(n):
-        global _threads
-        _threads = n
-
-    def get_num_threads():
-        return _threads
-""")
-"""子行程匯入的假 torch：記下設成幾條執行緒。"""
-
 
 @pytest.fixture(autouse=True)
 def child_imports_a_fake_torch(tmp_path, monkeypatch) -> Path:
-    """回傳放假 torch 的資料夾。"""
-    folder = tmp_path / "child_modules"
-    folder.mkdir()
-    (folder / "torch.py").write_text(FAKE_TORCH, encoding="utf-8")
-    monkeypatch.syspath_prepend(str(folder))
-    return folder
+    """子行程匯入假的 torch（tests/support/fake_model_work.py）；回傳放它的資料夾。"""
+    return fake_model_work.give_children_a_fake_torch(tmp_path / "child_modules", monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -201,6 +186,51 @@ class TestClosingTheApp:
             processes.run(fake_model_work.report_and_return, {"reports": [], "result": None}, progress(), name="強制對齊")
 
         assert describe(caught.value).code == ErrorCode.INTERRUPTED
+
+
+APP = textwrap.dedent("""
+    import json, sys, threading, time
+    sys.path[:0] = sys.argv[1:4]
+    from fastapi.testclient import TestClient
+    from main import app
+    from app.core.error_codes import describe
+    from app.provider.base import ProgressAndCancel
+    from app.transcription.local import model_process
+    from tests.support import fake_model_work
+
+    reports, errors = [], []
+
+    def task():
+        try:
+            model_process.run(fake_model_work.report_pid_and_wait, {}, ProgressAndCancel(reports.append, lambda: False),
+                              name="MOSS")
+        except BaseException as error:
+            errors.append(error)
+
+    with TestClient(app, base_url="http://127.0.0.1:8000"):
+        thread = threading.Thread(target=task)
+        thread.start()
+        while not reports:
+            time.sleep(0.05)
+    thread.join(15)
+    print(json.dumps({"pid": int(reports[0].removeprefix("pid ")), "task_ended": not thread.is_alive(),
+                      "code": str(describe(errors[0]).code) if errors else None}))
+""")
+"""以免安裝模式跑真的 lifespan：app 開著時起一個模型行程，再關掉 app。參數同 SERVER 的前三個。"""
+
+
+def test_closing_the_app_ends_the_model_process(tmp_path, child_imports_a_fake_torch):
+    # 不然 Python 結束前會等轉錄的執行緒，執行緒又等模型跑完：關掉 app 要等轉錄做完
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "APP_MODE": "standalone", "AIT_DATA_DIR": str(tmp_path / "data")}
+    env.pop("DATABASE_URL", None)
+    result = subprocess.run([sys.executable, "-c", APP, str(BACKEND), str(ROOT), str(child_imports_a_fake_torch)],
+                            cwd=BACKEND, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            timeout=180, env=env)
+
+    assert result.returncode == 0, result.stderr
+    ended = json.loads([line for line in result.stdout.splitlines() if line.startswith("{")][-1])
+    assert (ended["task_ended"], ended["code"]) == (True, "INTERRUPTED")
+    assert not is_running(ended["pid"])
 
 
 SERVER = textwrap.dedent("""

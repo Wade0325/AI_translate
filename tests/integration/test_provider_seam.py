@@ -35,6 +35,7 @@ from app.transcription.local import weights
 from app.runtime import run_mode
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Empty, Fail, Listen, ServedAs
+from tests.support import fake_cpu
 from tests.support.fake_torch import RTX_4080, fake_torch
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.synthetic_video import stream_types
@@ -2696,7 +2697,8 @@ def test_a_local_task_on_the_cpu_records_the_cpu(api, local_fake, db_session, mo
     assert end["status_code"] == TaskStatus.COMPLETED
     environment, _, _ = started_fields(db_session, end["task_uuid"])
     assert environment["gpu"] is None
-    assert environment["cpu"] == {"name": "Test CPU", "threads": 12, "dtype": "float32",
+    # 執行緒數是跑模型的行程會用的（#408：效能核心數，tests/conftest.py 的 Test CPU 是 6）
+    assert environment["cpu"] == {"name": "Test CPU", "threads": fake_cpu.PERFORMANCE_CORES, "dtype": "float32",
                                   "single_pass_seconds": 300.0}
 
 

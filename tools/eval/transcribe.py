@@ -10,6 +10,16 @@
 只跑不需要 API 金鑰的供應商（本機），音檔不離開這台電腦。manifest 只記數字與環境
 （commit、套件版本、用的裝置、模型權重的 revision、設定、耗時），不記任何轉錄文字，可以貼進 PR；
 轉錄結果的 LRC 交給 ``python -m tools.eval eval`` 計分。
+
+用 CPU 時 MOSS 與強制對齊各在獨立的行程裡跑（#408），``run.processes`` 照結束的順序記每個行程：``name``（MOSS 或
+強制對齊）、``succeeded``、``seconds``、``threads``（子行程裡 torch 實際開的執行緒數），以及記憶體峰值：
+
+- ``peak_private_working_set_gb``：私人工作集（工作管理員「記憶體（私人工作集）」那一欄，只有這個行程用的實體
+  記憶體），每 0.2 秒取樣一次的最大值；#404 的記憶體門檻照它算。較舊的 Windows 讀不到時是 null。
+- ``peak_working_set_gb``：工作集，作業系統記的確切峰值，含映射進來的模型檔，比私人工作集多。
+- ``peak_commit_gb``：認可大小，作業系統記的確切峰值，行程要過的記憶體（實體記憶體加分頁檔）。
+
+GB 是 2^30 位元組。用顯卡時沒有 ``processes``，照舊記峰值顯存。
 """
 
 from __future__ import annotations
@@ -155,6 +165,7 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
     from app.provider.base import LOCAL_QUEUE
     from app.provider.registry import model_capabilities
     from app.runtime import keep_awake
+    from app.transcription.local import model_process
 
     task_id = f"eval-{uuid.uuid4().hex[:12]}"
     params = TranscriptionTaskParams(
@@ -172,25 +183,27 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
     # 用本機的模型轉錄時不讓電腦自動睡眠，規則和應用程式的任務相同（#411）：在 CPU 上轉完評測集要好幾小時
     local = model_capabilities(provider, model).queue == LOCAL_QUEUE
     release = keep_awake.hold() if local else None
-    try:
-        result = transcribe_audio(params, task_id, audio, progress)
-    except Exception as e:
-        error = f"{type(e).__name__}: {e}"
-    else:
-        if result.success and result.segments:
-            segments = len(result.segments)
-            # newline=""：和應用程式下載的 LRC 一樣只用 LF，Windows 上也不換成 CRLF
-            transcript.write_text(output_format.for_result(result).lrc, encoding="utf-8",
-                                  newline="")
+    # 用 CPU 時 MOSS 與強制對齊各在獨立的行程裡跑（#408）：每個行程結束時記一筆
+    with model_process.recording() as processes:
+        try:
+            result = transcribe_audio(params, task_id, audio, progress)
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
         else:
-            error = result.text or "沒有轉錄出任何片段"
-    finally:
-        if release is not None:
-            release()
+            if result.success and result.segments:
+                segments = len(result.segments)
+                # newline=""：和應用程式下載的 LRC 一樣只用 LF，Windows 上也不換成 CRLF
+                transcript.write_text(output_format.for_result(result).lrc, encoding="utf-8",
+                                      newline="")
+            else:
+                error = result.text or "沒有轉錄出任何片段"
+        finally:
+            if release is not None:
+                release()
     seconds = time.perf_counter() - start
     # 選 CPU 時沒有用到顯卡：PyTorch 照樣看得到顯卡，問了只會拿到 0
     on_the_gpu = device != CPU_DEVICE
-    return {
+    run: dict[str, Any] = {
         "success": error is None,
         "error": error,
         "segments": segments,
@@ -200,6 +213,10 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
         "peak_vram_allocated_gb": _peak_vram_gb("max_memory_allocated") if on_the_gpu else None,
         "stages": _stages(reports, end=seconds),
     }
+    if processes:
+        # 沒有起跑模型的行程時（用顯卡、雲端的模型）不加，manifest 和以前一樣
+        run["processes"] = processes
+    return run
 
 
 def _stages(reports: list[tuple[float, str]], end: float) -> list[dict[str, Any]]:

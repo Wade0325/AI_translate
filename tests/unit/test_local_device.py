@@ -11,13 +11,21 @@ import pytest
 
 from app.provider.base import ProgressAndCancel, TranscribeRequest
 from app.core.config import get_settings
-from app.transcription.local import asr, moss, weights
+from app.transcription.local import asr, model_process, moss, weights
 from app.transcription.local.device import FIRST_GPU, Device
 from app.transcription.local.provider import local_provider
 from tests.support import fake_local_models as fake
+from tests.support.run_here import RunHere
 from tests.support.synthetic_audio import synthetic_audio
 
 SECOND_GPU = Device("cuda:1", "bfloat16")
+
+
+@pytest.fixture(autouse=True)
+def models_run_here(monkeypatch):
+    """用 CPU 時 MOSS 與強制對齊各在獨立的行程裡跑（#408）：這裡換成在同一個行程裡執行，假模組才看得到模型放在哪、
+    用什麼精度。跑模型的行程本身在 tests/integration/test_model_process.py 測。"""
+    monkeypatch.setattr(model_process, "run", RunHere())
 
 
 @pytest.fixture

@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.transcription.local import weights
 from app.services import environment_manifest
+from tests.support import fake_cpu
 from tests.support.fake_torch import NO_DEVICE, RTX_4080, fake_torch
 
 GEMINI_MODEL = "gemini-4-hydrogen"
@@ -55,7 +56,9 @@ def test_a_cpu_run_records_the_cpu_threads_precision_and_single_pass_length(monk
     described = environment_manifest.describe("local", weights.MOSS_ALIGN, "cpu")
 
     assert described["gpu"] is None
-    assert described["cpu"] == {"name": "Test CPU", "threads": 12, "dtype": "float32",
+    # 執行緒數是跑模型的行程會用的（#408：效能核心數，tests/conftest.py 的 Test CPU 是 6），不是這個行程的
+    # torch.get_num_threads()（假 torch 是 12；app 裡被 Silero 設成 1）
+    assert described["cpu"] == {"name": "Test CPU", "threads": fake_cpu.PERFORMANCE_CORES, "dtype": "float32",
                                 "single_pass_seconds": 300.0}
 
 

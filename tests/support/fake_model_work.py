@@ -9,8 +9,31 @@ from __future__ import annotations
 
 import os
 import re
+import textwrap
 import time
+from pathlib import Path
 from typing import Any
+
+FAKE_TORCH = textwrap.dedent("""
+    _threads = 0
+
+    def set_num_threads(n):
+        global _threads
+        _threads = n
+
+    def get_num_threads():
+        return _threads
+""")
+"""子行程匯入的假 torch：記下設成幾條執行緒。"""
+
+
+def give_children_a_fake_torch(folder: Path, monkeypatch: Any) -> Path:
+    """在 ``folder`` 放假的 ``torch.py``，放到 ``sys.path`` 最前面，回傳 ``folder``。子行程拿到的 ``sys.path`` 和這個
+    行程相同（spawn），設定執行緒數時匯入的是它：CI 沒有裝 torch 也跑得了，也看得到設成幾條。"""
+    folder.mkdir(exist_ok=True)
+    (folder / "torch.py").write_text(FAKE_TORCH, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(folder))
+    return folder
 
 
 def report_and_return(job: dict, child: Any) -> Any:

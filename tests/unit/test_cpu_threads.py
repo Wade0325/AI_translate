@@ -12,6 +12,9 @@ import pytest
 from app.transcription.local import cpu
 from app.transcription.local.cpu import Core
 
+REAL_CORES = cpu.cores
+"""真的讀 CPU 結構：tests/conftest.py 的 ``test_cpu`` 在每個測試把 ``cpu.cores`` 換成假的，這裡在換之前先留著。"""
+
 I7_12700K = (*(Core(1, (2 * i, 2 * i + 1)) for i in range(8)),   # 8 顆效能核心，各 2 個邏輯處理器
              *(Core(0, (16 + i,)) for i in range(4)))            # 4 顆節能核心
 """維護者的桌機：logical processor 0～15 是效能核心，16～19 是節能核心（研究區 runs/cpu-moss-bench/cpu_sets.py）。"""
@@ -53,7 +56,7 @@ class TestPinning:
 class TestThisComputer:
     @pytest.mark.skipif(sys.platform != "win32", reason="讀 Windows 的 CPU 結構")
     def test_windows_reports_every_logical_processor_once(self):
-        found = cpu.cores()
+        found = REAL_CORES()
 
         processors = [number for core in found for number in core.logical_processors]
         assert len(processors) == len(set(processors)) == os.cpu_count()
