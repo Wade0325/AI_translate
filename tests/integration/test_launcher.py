@@ -651,7 +651,10 @@ class TestLog:
             + [old_app_log, "launcher-notes.log"])
 
 
-VC_MISSING = "這台電腦沒有 Microsoft Visual C++ 可轉散發套件，本機轉錄不能用。"
+VC_MISSING = "這台電腦沒有 Microsoft Visual C++ 可轉散發套件。"
+VC_OLD = "這台電腦的 Microsoft Visual C++ 可轉散發套件太舊（目前 14.29，需要 14.38 以上）。"
+# 提示的第二行：本機轉錄用顯卡或 CPU 都要它（#412），只用 Gemini 的可以不裝
+VC_NEEDED = "本機轉錄要用它，用顯卡或 CPU 都一樣；只用 Gemini 的話可以不裝。"
 VC_URL = "https://aka.ms/vc14/vc_redist.x64.exe"
 VC_INSTALLED = "已經裝好 Microsoft Visual C++ 可轉散發套件。"
 PROVISION_BANNER = "首次啟動：正在下載執行環境"
@@ -680,8 +683,16 @@ def _install_vc_runtime(folder: Path, msvcp140: Path) -> None:
     (folder / "vcomp140.dll").write_bytes(b"")
 
 
+def _reminder(output: str) -> list[str]:
+    """視窗裡 VC++ 可轉散發套件的提示：第一組上下兩條橫線之間的幾行。"""
+    lines = output.splitlines()
+    rules = [i for i, line in enumerate(lines) if line and set(line) == {"─"}]
+    return lines[rules[0] + 1:rules[1]]
+
+
 class TestVcRuntime:
-    """有 NVIDIA 驅動、卻沒裝 VC++ 可轉散發套件（或太舊）時提示安裝，但照樣啟動（#304）。"""
+    """沒裝 VC++ 可轉散發套件（或太舊）時提示安裝，但照樣啟動（#304）；有沒有 NVIDIA 驅動都一樣（#412）。
+    用 nvidia 的是有 NVIDIA 驅動的電腦（行為和 #412 之前相同），用 app 的沒有驅動。"""
 
     @pytest.fixture
     def nvidia(self, app) -> App:
@@ -697,7 +708,7 @@ class TestVcRuntime:
         first = output.index(VC_MISSING)
         assert first < output.index(PROVISION_BANNER) < output.index(VC_MISSING, first + 1)
         assert output.count(VC_URL) == 2
-        assert "只用 Gemini 的話可以不裝" in output
+        assert output.count(VC_NEEDED) == 2
         # 不擋啟動：伺服器照樣起來
         assert "伺服器已就緒：http://127.0.0.1:" in output
         # 預先下載 PyTorch、uv 安裝、uv 清下載快取、伺服器
@@ -728,8 +739,8 @@ class TestVcRuntime:
 
         result = nvidia.run(server="exit:3")
 
-        assert ("這台電腦的 Microsoft Visual C++ 可轉散發套件太舊（目前 14.29，需要 14.38 以上），"
-                "本機轉錄不能用。") in result.output
+        assert VC_OLD in result.output
+        assert VC_NEEDED in result.output
         assert VC_URL in result.output
         assert "msvcp140.dll 的版本：14.29.30133.0" in result.log
 
@@ -757,11 +768,37 @@ class TestVcRuntime:
 
         assert "可轉散發套件" not in result.output
 
-    def test_without_nvidia_driver_nothing_is_said(self, app):
-        # 本機轉錄本來就不能用，轉錄頁會說明是沒有顯卡
+    def test_without_nvidia_driver_missing_runtime_is_reported_too(self, app):
+        # 沒有 NVIDIA 顯卡的電腦用 CPU 轉錄（#406），一樣要從 System32 載入這些 DLL（#412；以前沒有驅動時不說）
         app.sentinel.unlink()
+
+        result = app.run(server="serve-then-exit:7")
+
+        output = result.output
+        first = output.index(VC_MISSING)
+        assert first < output.index(PROVISION_BANNER) < output.index(VC_MISSING, first + 1)
+        assert output.count(VC_URL) == 2
+        assert output.count(VC_NEEDED) == 2
+        assert "伺服器已就緒：http://127.0.0.1:" in output  # 不擋啟動
+        assert "System32 沒有 msvcp140.dll" in result.log
+
+    def test_without_nvidia_driver_old_runtime_is_reported_too(self, app, msvcp140):
+        _install_vc_runtime(app.system, msvcp140["14.29.30133.0"])
 
         result = app.run(server="exit:3")
 
-        assert "可轉散發套件" not in result.output
-        assert "可轉散發套件" not in result.log
+        assert VC_OLD in result.output
+        assert VC_NEEDED in result.output
+        assert result.output.count(VC_URL) == 1
+
+    def test_start_bat_says_the_same(self, app, capsys):
+        # start.bat（tools/portable/start.py）是防毒軟體攔下 Mimiji.exe 時的替代：提示一字不差，只差檔名
+        (app.root / "backend" / "main.py").write_text("", encoding="utf-8")
+        launcher = app.run(server="exit:3")
+
+        assert start.main([], app.root, serve=lambda root, port: 0,
+                          vc_problem=lambda: start.vc_runtime_problem(app.system)) == 0
+
+        start_bat = _reminder(capsys.readouterr().out)
+        assert f" {VC_NEEDED}" in start_bat
+        assert start_bat == [line.replace("Mimiji.exe", "start.bat") for line in _reminder(launcher.output)]

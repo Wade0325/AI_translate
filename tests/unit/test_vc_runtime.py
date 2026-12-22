@@ -153,9 +153,6 @@ class TestLauncherAgrees:
     def test_same_download_link(self):
         assert f'const string VcRedistUrl = "{weights.VC_REDIST_URL}";' in self.source
 
-    def test_same_sign_of_an_nvidia_driver(self):
-        assert '"nvcuda.dll"' in self.source
-
 
 class TestStartBatAgrees:
     """start.bat（bin\\start.py）在佈建前做和啟動器一樣的提示。它只用標準函式庫（這時還沒佈建，
@@ -171,6 +168,7 @@ class TestStartBatAgrees:
 
         assert start.system_folder() == weights._system32()
 
+    @pytest.mark.parametrize("nvidia", [True, False], ids=["nvidia_driver", "no_nvidia_driver"])
     @pytest.mark.parametrize("installed, version", [
         ((), None),
         (("msvcp140.dll",), (14, 44)),
@@ -178,7 +176,10 @@ class TestStartBatAgrees:
         (("msvcp140.dll", "vcomp140.dll"), (14, 38)),
         (("msvcp140.dll", "vcomp140.dll"), None),
     ])
-    def test_same_reason(self, system32, monkeypatch, installed, version):
+    def test_same_reason(self, system32, monkeypatch, installed, version, nvidia):
+        # 有沒有 NVIDIA 驅動都一樣：用 CPU 轉錄也要這些 DLL（#412）
+        if not nvidia:
+            (system32 / "nvcuda.dll").unlink()
         for dll in installed:
             (system32 / dll).write_bytes(b"")
 
