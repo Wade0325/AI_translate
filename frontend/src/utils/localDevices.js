@@ -33,3 +33,30 @@ export const deviceOptions = (readiness) =>
 /** 這個裝置的顯卡記憶體提示（只提示、不擋，#11 Q2）；CPU、記憶體夠或沒有這個裝置時是 null。 */
 export const deviceNotice = (readiness, deviceId) =>
   devicesOf(readiness).find((device) => device.id === deviceId)?.vram_notice ?? null;
+
+/**
+ * 選 CPU 時寫的速度參考值（#402 Q11）：固定的參考值，不猜這台電腦有多快。#404 的實測、單次長度與 #414 的筆電驗收
+ * 之後可能會改，只寫在這裡。
+ */
+export const CPU_SPEED = '4 核的筆電大約要錄音長度的 1.5～2 倍時間';
+
+/** 正在用電池時加的一句（#402 Q11）。 */
+const ON_BATTERY = '正在用電池：CPU 轉錄很耗電，也會變慢，建議接上電源。';
+
+/** 選單上實際用的裝置（resolveDevice 的結果）是 CPU。 */
+export const usesCpu = (readiness, deviceId) =>
+  devicesOf(readiness).find((device) => device.id === deviceId)?.kind === 'cpu';
+
+/**
+ * 選 CPU 時的說明（#410、#402 Q11、Q17）：要顯示的句子；選顯卡、沒有裝置選單時是 null。選單裡有能用的顯卡時（使用者
+ * 自己改選 CPU）第一句寫 CPU 比顯卡慢很多；沒有時寫這台電腦沒有可用的 NVIDIA 顯卡。onBattery 是這台電腦正在用電池
+ * （hooks/useOnBattery.js）。
+ */
+export function cpuNotice(readiness, deviceId, onBattery) {
+  if (!usesCpu(readiness, deviceId)) return null;
+  const hasUsableGpu = devicesOf(readiness).some((device) => device.kind === 'gpu' && device.available);
+  const speed = hasUsableGpu
+    ? `CPU 比顯卡慢很多：${CPU_SPEED}。`
+    : `這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：${CPU_SPEED}。`;
+  return onBattery ? [speed, ON_BATTERY] : [speed];
+}

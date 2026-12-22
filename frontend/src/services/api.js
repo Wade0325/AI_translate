@@ -251,6 +251,10 @@ export const api = {
     readiness(model) {
       return request(`/setting/local-models/readiness?model=${encodeURIComponent(model)}`);
     },
+    /** 這台電腦是不是正在用電池：{ on_battery }（#410）；轉錄頁選 CPU 時問，見 hooks/useOnBattery.js */
+    power() {
+      return request('/setting/local-models/power');
+    },
     /** 啟動（或續傳）權重下載；model 省略＝預設模型所需，'all'＝含選用模型 */
     download(model) {
       const query = model ? `?model=${encodeURIComponent(model)}` : '';
