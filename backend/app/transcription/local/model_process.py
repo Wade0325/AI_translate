@@ -14,6 +14,7 @@ import contextlib
 import logging
 import multiprocessing
 import os
+import signal
 import sys
 import threading
 import time
@@ -440,6 +441,8 @@ def _the_process(name: str) -> str:
 
 def _child_main(work: Work[Any, Any], job: Any, plan: cpu.ThreadPlan, name: str, connection: Any) -> None:
     """子行程的進入點：照 ``plan`` 設定執行緒，執行工作，把結果傳回去。"""
+    # 在主控台按 Ctrl+C 時同一個主控台的行程都收到：由伺服器收尾（app 關閉時結束這個行程、任務記成中斷）
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     _end_with_the_server()
     # 用標準的優先順序 import 與載入模型（伺服器可能是被別的程式用較低的優先順序啟動的），載入完才調低（Child.loaded）
     _set_priority(_NORMAL_PRIORITY_CLASS)
@@ -449,11 +452,8 @@ def _child_main(work: Work[Any, Any], job: Any, plan: cpu.ThreadPlan, name: str,
     try:
         # 綁核心要在匯入 torch 之前：OpenMP 的執行緒照行程綁的邏輯處理器開
         _pin(plan.processors)
-        _use_threads(plan.threads)
-        import torch
-
         # 評測的 manifest 記的是 torch 實際開的執行緒數，和規則算出的不一致時才看得出來
-        send(("threads", int(torch.get_num_threads())))
+        send(("threads", _use_threads(plan.threads)))
         result = work(job, Child(send))
         send(("result", result))
     except BaseException as error:
@@ -520,13 +520,14 @@ def _pin(processors: tuple[int, ...] | None) -> None:
         logger.warning(f"跑模型的行程綁不到邏輯處理器 {list(processors)}: {ctypes.WinError(ctypes.get_last_error())}")
 
 
-def _use_threads(threads: int) -> None:
-    """PyTorch 開 ``threads`` 條執行緒。OpenMP 與 MKL 的環境變數要在匯入 torch 之前設（它們在載入時讀），torch 的
-    ``set_num_threads`` 在匯入之後。"""
+def _use_threads(threads: int) -> int:
+    """PyTorch 開 ``threads`` 條執行緒，回傳 torch 實際開的條數。OpenMP 與 MKL 的環境變數要在匯入 torch 之前設（它們
+    在載入時讀），torch 的 ``set_num_threads`` 在匯入之後。"""
     os.environ["OMP_NUM_THREADS"] = os.environ["MKL_NUM_THREADS"] = str(threads)
     import torch
 
     torch.set_num_threads(threads)
+    return int(torch.get_num_threads())
 
 
 class _Sender:

@@ -83,15 +83,10 @@ def plan_for(cores: Sequence[Core]) -> ThreadPlan:
     """
     fastest = max(core.efficiency_class for core in cores)
     performance = [core for core in cores if core.efficiency_class == fastest]
-    processors = None
-    if len(performance) < len(cores):
-        firsts = tuple(min(core.logical_processors) for core in performance)
-        processors = firsts if max(firsts) < 64 and max(_all_processors(cores)) < 64 else None
+    two_kinds = len(performance) < len(cores)
+    one_group = all(number < 64 for core in cores for number in core.logical_processors)
+    processors = tuple(min(core.logical_processors) for core in performance) if two_kinds and one_group else None
     return ThreadPlan(threads=len(performance), processors=processors)
-
-
-def _all_processors(cores: Sequence[Core]) -> list[int]:
-    return [number for core in cores for number in core.logical_processors]
 
 
 def transcription_plan() -> ThreadPlan:

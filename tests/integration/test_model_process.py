@@ -152,6 +152,23 @@ def test_cancelling_a_model_that_keeps_reporting_progress_stops_it_too():
     assert not is_running(pid_of(reports[0]))
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="Windows 的 Ctrl+C 送給同一個主控台的所有行程，沒辦法只送給子行程")
+def test_ctrl_c_is_left_to_the_server():
+    # 在主控台按 Ctrl+C 時伺服器也收到，由它收尾（app 關閉時記成中斷）；子行程不自己出錯結束
+    reports: list[str] = []
+    cancelled: list[bool] = []
+
+    def report(text: str) -> None:
+        reports.append(text)
+        os.kill(pid_of(text), signal.SIGINT)
+        threading.Timer(1.0, lambda: cancelled.append(True)).start()
+
+    with pytest.raises(TranscriptionCancelledError):
+        model_process.run(fake_model_work.report_pid_and_wait, {}, ProgressAndCancel(
+            report=report, cancel_requested=lambda: bool(cancelled)), name="MOSS")
+
+
 class TestClosingTheApp:
     """app 關閉時（lifespan 的收尾呼叫 stop_all）：正在跑的模型行程被結束，等著它的任務記成中斷，之後不再起新的。
     用自己的 ModelProcesses，不動伺服器共用的那一個。"""
