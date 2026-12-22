@@ -10,10 +10,12 @@ from app.api import local_models
 from app.core.config import get_settings
 from app.transcription.local import cpu, displays, weights
 from app.transcription.local.displays import DisplayAdapter
+from app.utils import power_status
 
 STATUS_URL = "/api/v1/setting/local-models/status"
 DOWNLOAD_URL = "/api/v1/setting/local-models/download"
 READINESS_URL = "/api/v1/setting/local-models/readiness"
+POWER_URL = "/api/v1/setting/local-models/power"
 TEST_URL = "/api/v1/setting/test"
 
 
@@ -448,3 +450,30 @@ class TestProviderTest:
                                              "device": "cpu"})
 
         assert answer.json()["message"].startswith("本機已就緒：CPU｜Test CPU，")
+
+
+class TestPower:
+    """轉錄頁選 CPU 時每隔幾秒問一次的電源狀態（#410）：正在用電池就建議接上電源（#402 Q11）。
+
+    Windows 的電源狀態換成假的（``read_windows_power_status`` 是系統呼叫那一層）。"""
+
+    def test_on_battery(self, client, monkeypatch):
+        monkeypatch.setattr(power_status, "read_windows_power_status", lambda: (0, 1))  # 沒接電源、電量高
+
+        assert client.get(POWER_URL).json() == {"on_battery": True}
+
+    def test_a_desktop_is_never_on_battery(self, client, monkeypatch):
+        monkeypatch.setattr(power_status, "read_windows_power_status", lambda: (1, 128))  # 接著電源、沒有電池
+
+        assert client.get(POWER_URL).json() == {"on_battery": False}
+
+    def test_does_not_run_the_readiness_check(self, client, monkeypatch):
+        # 就緒檢查第一次要載入 PyTorch 與模型的套件，很慢；電源狀態只讀一次系統呼叫
+        def no_detection(*args, **kwargs):
+            raise AssertionError("問電源狀態時偵測了裝置或查了模型權重")
+
+        monkeypatch.setattr(weights, "detect_gpus", no_detection)
+        monkeypatch.setattr(weights, "repo_is_ready", no_detection)
+        monkeypatch.setattr(power_status, "read_windows_power_status", lambda: (0, 1))
+
+        assert client.get(POWER_URL).json() == {"on_battery": True}
