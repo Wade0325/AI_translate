@@ -1,4 +1,9 @@
-"""這台電腦的 CPU：裝置選單的 CPU 那一列（#406）寫它的型號，能不能用看記憶體總量；以及用 CPU 轉錄時的暫定值。
+"""這台電腦的 CPU：裝置選單的 CPU 那一列（#406）寫它的型號，能不能用看記憶體總量；以及用 CPU 轉錄時的單次長度、記憶體
+門檻與提示（#409），和跑模型的行程怎麼用 CPU（#408）。
+
+單次長度與記憶體的數字照 #404 在維護者的桌機（i7-12700K）上的實測與維護者的定案（#402 Q28），見
+https://github.com/Wade0325/AI_translate/issues/404#issuecomment-7942845658 。記憶體的 GB 是 2^30 位元組，和工作管理員
+一樣；行程的峰值是私人工作集（工作管理員「記憶體（私人工作集）」那一欄）。
 
 只用標準函式庫：CI 與 Docker 的映像沒有 psutil，免安裝版的 psutil 是 accelerate 帶進來的、沒有釘版本。Windows 以外
 （Docker 模式的 GPU worker 在 Linux 上跑測試）讀 /proc 與 sysconf，讀不到就當成不知道。
@@ -6,6 +11,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import platform
 import re
@@ -13,15 +19,37 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-# ─── 用 CPU 轉錄的暫定值（#402 Q26：#409 照 #404 的實測改成定案的數字）─────────────────────────────
+# ─── 用 CPU 轉錄的單次長度與記憶體（#409，數字照 #404 的實測）──────────────────────────────────────
 
 CPU_SINGLE_PASS_SECONDS = 300.0
-"""用 CPU 時的單次長度（秒），每台電腦都一樣（Q6）。暫定 5 分鐘：2026-12-21 在 i7-12700K 上用 4 條執行緒轉 5 分鐘的
-公開錄音，記憶體峰值 7.75 GB，16 GB 的電腦放得下。"""
+"""用 CPU 時的單次長度（秒）：5 分鐘。每台電腦都一樣，維護者電腦上的 CPU 基準才代表筆電使用者（#402 Q6、Q28）。
 
-CPU_MIN_MEMORY_GB = 16
-"""記憶體總量（GB）低於這個數字時 CPU 停用（Q2、Q7）。暫定 16：放得下一段 :data:`CPU_SINGLE_PASS_SECONDS`，再扣掉
-Windows 與瀏覽器。比的是四捨五入到整數的 GB：Windows 讀不到實際裝了多少時，16 GB 的筆電可能只看得到約 15.7 GB。"""
+16 GB 的電腦 5 分鐘與 10 分鐘一段都放得下，但段越長越慢：逐字生成每個 token 都要讀過整份權重與到目前為止的 KV cache，
+段越長每個 token 越慢、token 也越多。分段轉錄把錄音對半切到不超過單次長度，1 小時的錄音是 16 段 3.75 分鐘對 8 段
+7.5 分鐘，單次 10 分鐘整檔推算慢 29～38%。記憶體總量的門檻也比較低（13 GB 對 14 GB），內顯保留比較多記憶體的 16 GB
+電腦不會被擋下。代價是接段多一倍，錯字率與說話者差多少在 #413 的 CPU 基準看。"""
+
+CPU_MIN_VISIBLE_MEMORY_GB = 13.0
+"""Windows 看得到的記憶體總量（:attr:`Memory.total_gb`）低於這個數字時 CPU 停用（Q2、Q7）。
+
+放得下一段：MOSS 的行程 5 分鐘一段最多 6.35 GB，加上 Windows 與開著 app 的瀏覽器約 5.7 GB、伺服器約 0.6 GB，約 12.7 GB。
+標示 16 GB 的電腦看得到約 15.7 GB（內顯在 BIOS 保留 2 GB 時約 13.9 GB），都過；12 GB 的電腦（約 11.7 GB）、內顯保留
+4 GB 的 16 GB 電腦（約 12 GB）停用。看實際裝了多少的話，後者會被放行，其實不夠用。強制對齊的行程在 MOSS 的行程結束
+之後才起，最多 5.1 GB，比 MOSS 小。"""
+
+CPU_MEMORY_REQUIREMENT_GB = 16
+"""CPU 停用時告訴使用者大約要多少記憶體（GB）：給人看的規格（標示 16 GB 的電腦），和 README 的系統需求一樣。真正的
+門檻是 :data:`CPU_MIN_VISIBLE_MEMORY_GB`。"""
+
+CPU_LOW_AVAILABLE_MEMORY_GB = 6.5
+"""每段開始前可用的記憶體（:attr:`Memory.available_gb`）低於這個數字時，進度提示其他程式佔用了很多記憶體，照樣轉
+（Q20）。放得下 MOSS 的行程 5 分鐘一段的峰值（6.27～6.35 GB，說話的密度差兩倍多也一樣）：那時 MOSS 的行程還沒起，
+伺服器與瀏覽器已經算在用掉的裡面。強制對齊的行程比較小，不另外看。"""
+
+
+def available_memory_is_low(available_gb: float | None) -> bool:
+    """每段開始前可用的記憶體不夠：低於 :data:`CPU_LOW_AVAILABLE_MEMORY_GB`；查不到時不算（不知道的不提示）。"""
+    return available_gb is not None and available_gb < CPU_LOW_AVAILABLE_MEMORY_GB
 
 
 @dataclass(frozen=True)
@@ -31,23 +59,23 @@ class Cpu:
     name: str
     """型號，例如「Intel Core i7-12700K」。"""
     memory_gb: float | None
-    """這台電腦的記憶體總量（GB）；查不到時是 None。"""
+    """Windows 看得到的記憶體總量（GB，:attr:`Memory.total_gb`）；查不到時是 None。"""
 
     @property
-    def nominal_memory_gb(self) -> int | None:
-        """記憶體總量四捨五入到整數 GB，和門檻比、寫給使用者看都用它；查不到時是 None。"""
-        return None if self.memory_gb is None else round(self.memory_gb)
+    def shown_memory_gb(self) -> float | None:
+        """寫給使用者看的記憶體總量（GB）：取到小數一位、無條件捨去，12.96 寫成 12.9，不會寫成門檻的 13.0 卻停用；查不到
+        時是 None。"""
+        return None if self.memory_gb is None else math.floor(self.memory_gb * 10) / 10
 
     @property
     def has_enough_memory(self) -> bool:
         """記憶體總量夠用 CPU 轉錄；查不到時不擋（不知道的不擋）。"""
-        nominal = self.nominal_memory_gb
-        return nominal is None or nominal >= CPU_MIN_MEMORY_GB
+        return self.memory_gb is None or self.memory_gb >= CPU_MIN_VISIBLE_MEMORY_GB
 
 
 def detect() -> Cpu:
     """這台電腦的 CPU 型號與記憶體總量。每次都重新讀：很快（登錄檔與一次系統呼叫），不必快取。"""
-    return Cpu(clean_name(_reported_name()), _memory_gb())
+    return Cpu(clean_name(_reported_name()), memory().total_gb)
 
 
 # ─── 用 CPU 轉錄時怎麼用 CPU（#408、#402 Q8）──────────────────────────────────────────────────
@@ -181,20 +209,31 @@ def _reported_name() -> str:
     return platform.processor()
 
 
-def _memory_gb() -> float | None:
+@dataclass(frozen=True)
+class Memory:
+    """這台電腦的記憶體（GB：2^30 位元組，和工作管理員一樣）。"""
+
+    total_gb: float | None
+    """Windows 看得到的總量（``ullTotalPhys``）：扣掉內顯等硬體保留的部分，標示 16 GB 的電腦約 15.7；查不到時是 None。"""
+    available_gb: float | None
+    """現在可用的量（``ullAvailPhys``）；查不到時是 None。"""
+
+
+def memory() -> Memory:
+    """這台電腦的記憶體總量與現在可用的量，兩個值用同一次系統呼叫讀（Windows ``GlobalMemoryStatusEx``）。Windows 以外
+    總量讀 sysconf，可用量不讀（用 CPU 轉錄只在 Windows 上）；讀不到的是 None。"""
     if sys.platform == "win32":
-        return _windows_memory_gb()
+        return _windows_memory()
     try:
-        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+        total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     except (AttributeError, OSError, ValueError):
-        return None
+        total = None
+    return Memory(total, None)
 
 
-def _windows_memory_gb() -> float | None:
-    """先讀實際裝了多少（``GetPhysicallyInstalledSystemMemory``，讀主機板的 SMBIOS：16 GB 的電腦就是 16.0）；讀不到時
-    （例如某些虛擬機）用 Windows 看得到的總量（``GlobalMemoryStatusEx``，扣掉硬體保留的部分，16 GB 的筆電約 15.7）。"""
+def _windows_memory() -> Memory:
     if sys.platform != "win32":
-        return None
+        return Memory(None, None)
     import ctypes
     from ctypes import wintypes
 
@@ -205,12 +244,12 @@ def _windows_memory_gb() -> float | None:
                     ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
                     ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
 
-    kernel32 = ctypes.WinDLL("kernel32")
-    installed_kib = ctypes.c_ulonglong()
-    if kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(installed_kib)) and installed_kib.value:
-        return installed_kib.value / 2**20
     status = MemoryStatus()
     status.dwLength = ctypes.sizeof(MemoryStatus)
-    if kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) and status.ullTotalPhys:
-        return status.ullTotalPhys / 2**30
-    return None
+    if not ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status)):
+        return Memory(None, None)
+    return Memory(_gib(status.ullTotalPhys), _gib(status.ullAvailPhys))
+
+
+def _gib(size: int) -> float | None:
+    return size / 2**30 if size else None

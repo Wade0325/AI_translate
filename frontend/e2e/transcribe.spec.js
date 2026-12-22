@@ -761,10 +761,10 @@ test('批次上傳時連不上伺服器：說明要重新開啟 Mimiji；重新�
     await expect(page.getByText('2 個任務失敗')).toBeVisible()
 })
 
-const NO_GPU = '這台電腦沒有可用的 NVIDIA 顯卡，記憶體也不夠用 CPU 轉錄（需要約 16 GB，這台電腦有 8 GB），本機轉錄不能用，可以改用 Gemini'
+const NO_GPU = '這台電腦沒有可用的 NVIDIA 顯卡，記憶體也不夠用 CPU 轉錄（需要約 16 GB，Windows 看得到的只有 7.8 GB），本機轉錄不能用，可以改用 Gemini'
 const CPU_WITHOUT_MEMORY = {
     ...CPU_DEVICE, label: 'CPU｜Intel Core i5-8250U', available: false,
-    unavailable_reason: '記憶體不夠：需要約 16 GB，這台電腦有 8 GB',
+    unavailable_reason: '記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB',
 }
 
 test('顯卡和 CPU 都用不了時仍預設本機：說明原因、停用 Start，按「改用 Gemini」才切換並記住（#11 Q1、#402 Q17）', async ({ page, mockBackend }) => {
@@ -781,7 +781,7 @@ test('顯卡和 CPU 都用不了時仍預設本機：說明原因、停用 Start
     await expect(page.getByLabel('供應商')).toHaveValue('local')
     await expect(page.getByText(NO_GPU)).toBeVisible()
     // CPU 照樣列出來，但停用並寫原因（Q2）
-    await expect(page.getByRole('option', { name: 'CPU｜Intel Core i5-8250U（記憶體不夠：需要約 16 GB，這台電腦有 8 GB）' }))
+    await expect(page.getByRole('option', { name: 'CPU｜Intel Core i5-8250U（記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB）' }))
         .toBeDisabled()
     await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled()
     expect(backend.requests.find((r) => r.path === '/setting/local-models/readiness').query)

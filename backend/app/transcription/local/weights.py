@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Callable, Sequence, TypeVar
 from app.core.config import get_settings
 from app.transcription.local import cpu as cpu_detection
 from app.transcription.local import displays as display_detection
-from app.transcription.local.cpu import CPU_MIN_MEMORY_GB, Cpu
+from app.transcription.local.cpu import CPU_MEMORY_REQUIREMENT_GB, Cpu
 from app.transcription.local.device import CPU, Device
 from app.transcription.local.device import gpu as gpu_device
 from app.transcription.local.displays import DisplayAdapter
@@ -763,19 +763,25 @@ def _cpu_unusable(gpu_problem: GpuUnavailable | None, cpu: Cpu, model: str) -> t
         problem = f"這個模型（{model}）只能用顯卡轉錄"
         return problem, LocalNotReady("unsupported_device", f"{problem}，不能選 CPU")
     if not cpu.has_enough_memory:
-        need, have = CPU_MIN_MEMORY_GB, cpu.nominal_memory_gb
-        return (f"記憶體不夠：需要約 {need} GB，這台電腦有 {have} GB",
-                LocalNotReady("not_enough_memory", f"記憶體不夠用 CPU 轉錄（需要約 {need} GB，這台電腦有 "
-                                                   f"{have} GB），請改選其他裝置或改用 Gemini"))
+        return (f"記憶體不夠：{_memory_needed(cpu)}",
+                LocalNotReady("not_enough_memory",
+                              f"記憶體不夠用 CPU 轉錄（{_memory_needed(cpu)}），請改選其他裝置或改用 Gemini"))
     return None
+
+
+def _memory_needed(cpu: Cpu) -> str:
+    """CPU 的記憶體不夠時寫的：大約要多少、這台有多少（Q2）。要多少寫給人看的規格（標示 16 GB 的電腦）；這台有多少寫
+    Windows 看得到的總量，不寫實際裝了多少：內顯在 BIOS 保留很多記憶體的 16 GB 電腦，使用者才看得懂為什麼不能用。"""
+    shown = cpu.shown_memory_gb
+    assert shown is not None  # 查不到記憶體時不擋，走不到這裡
+    return f"需要約 {CPU_MEMORY_REQUIREMENT_GB} GB，Windows 看得到的只有 {shown:.1f} GB"
 
 
 def _nothing_usable(gpu: GpuUnavailable, cpu: Cpu, cpu_is_a_default: bool) -> LocalNotReady:
     """沒有預設的裝置：原因照舊是顯卡的（錯誤碼不變）；CPU 本來可以接手、卻因為記憶體不夠才不行時，訊息另外寫出來。"""
     if cpu_is_a_default and gpu.torch_loaded and not cpu.has_enough_memory:
         return LocalNotReady(gpu.reason, (
-            f"{gpu.problem}，記憶體也不夠用 CPU 轉錄（需要約 {CPU_MIN_MEMORY_GB} GB，這台電腦有 "
-            f"{cpu.nominal_memory_gb} GB），本機轉錄不能用，{gpu.next_step}"))
+            f"{gpu.problem}，記憶體也不夠用 CPU 轉錄（{_memory_needed(cpu)}），本機轉錄不能用，{gpu.next_step}"))
     return LocalNotReady(gpu.reason, gpu.message)
 
 

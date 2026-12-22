@@ -92,7 +92,7 @@ class TestStandalone:
             "- NVIDIA 驅動：576.02",
             "- 裝置：顯卡｜NVIDIA GeForce RTX 4080（16 GB）",
             "- 裝置：CPU｜Test CPU",
-            "- CPU：Test CPU，記憶體 32 GB",
+            "- CPU：Test CPU，Windows 看得到的記憶體 32.0 GB",
             "- 預設裝置：顯卡｜NVIDIA GeForce RTX 4080（16 GB）",
             "- 本機模型的套件：都載入得了",
             "- 模型權重 moss-align（預設）：已下載",
@@ -178,7 +178,7 @@ class TestStandalone:
         # 和轉錄頁的就緒檢查一樣排在裝置之後：顯卡和 CPU 都用不了的電腦（多半只用 Gemini）不必為了複製
         # 診斷資訊載入 transformers
         machine["gpu"] = gpu
-        monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Intel Core i5-8250U", memory_gb=8.0))
+        monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Intel Core i5-8250U", memory_gb=7.8))
         checked = []
         monkeypatch.setattr(packages, "check", lambda package: checked.append(package))
 
@@ -186,7 +186,8 @@ class TestStandalone:
 
         assert checked == []
         assert not any(line.startswith("- 本機模型的套件") for line in lines)
-        assert "- CPU：Intel Core i5-8250U，記憶體 8 GB（記憶體不夠：需要約 16 GB，這台電腦有 8 GB）" in lines
+        assert ("- CPU：Intel Core i5-8250U，Windows 看得到的記憶體 7.8 GB"
+                "（記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB）") in lines
         assert "- 預設裝置：沒有能用的裝置" in lines
 
     def test_without_a_gpu_the_cpu_is_the_default_and_packages_are_checked(self, client, machine,
@@ -228,7 +229,7 @@ class TestStandalone:
             notice,
             "- 裝置：CPU｜Test CPU",
             "- 裝置：顯卡｜Intel UHD Graphics 770（不支援：本機只能用 NVIDIA 顯卡）",
-            "- CPU：Test CPU，記憶體 32 GB",
+            "- CPU：Test CPU，Windows 看得到的記憶體 32.0 GB",
             "- 預設裝置：顯卡｜NVIDIA GeForce RTX 4090（24 GB）",
         ]
 

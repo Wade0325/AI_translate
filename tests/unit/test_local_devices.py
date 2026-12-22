@@ -48,10 +48,11 @@ class TestWithAGpu:
         assert menu.default is not None and menu.default.id == RTX_4080_ID
 
     def test_with_too_little_memory_the_cpu_is_listed_but_disabled(self):
-        menu = menu_for((RTX_4080,), Cpu("Intel Core i5-8250U", memory_gb=8.0))
+        # 8 GB 的電腦：Windows 看得到約 7.8 GB
+        menu = menu_for((RTX_4080,), Cpu("Intel Core i5-8250U", memory_gb=7.8))
 
         assert [(option.id, option.problem) for option in menu.options] == [
-            (RTX_4080_ID, None), ("cpu", "記憶體不夠：需要約 16 GB，這台電腦有 8 GB")]
+            (RTX_4080_ID, None), ("cpu", "記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB")]
         assert menu.default is not None and menu.default.id == RTX_4080_ID
 
 
@@ -187,17 +188,47 @@ class TestWithoutAGpu:
         assert menu.default is not None and menu.default.id == "cpu"
 
     def test_a_16_gb_laptop_that_reports_less_is_not_blocked(self):
-        # Windows 讀不到實際裝了多少時，看得到的總量會扣掉硬體保留的部分：16 GB 的筆電可能只有約 15.7 GB
+        # Windows 看得到的總量扣掉硬體保留的部分：16 GB 的筆電約 15.7 GB
         menu = menu_for(weights.NO_GPU, Cpu("Intel Core i5-1135G7", memory_gb=15.7))
 
+        assert menu.default is not None and menu.default.id == "cpu"
+
+    @pytest.mark.parametrize("visible_gb", [13.9, 13.0])
+    def test_a_16_gb_laptop_whose_integrated_graphics_reserve_memory_can_still_use_the_cpu(self, visible_gb):
+        # 門檻是 Windows 看得到的總量 13 GB（#404：MOSS 的行程 5 分鐘一段 6.35 GB＋Windows 與瀏覽器約 5.7 GB＋伺服器約
+        # 0.6 GB）：內顯在 BIOS 保留 2 GB 時約 13.9 GB；剛好 13 GB 也放得下
+        menu = menu_for(weights.NO_GPU, Cpu("Intel Core i5-1135G7", memory_gb=visible_gb))
+
+        assert rows(menu) == [("cpu", "CPU｜Intel Core i5-1135G7", True)]
         assert menu.default is not None and menu.default.id == "cpu"
 
     def test_a_12_gb_laptop_cannot_use_the_cpu(self):
         menu = menu_for(weights.NO_GPU, Cpu("Intel Core i5-1135G7", memory_gb=11.7))
 
         assert [(option.id, option.problem) for option in menu.options] == [
-            ("cpu", "記憶體不夠：需要約 16 GB，這台電腦有 12 GB")]
+            ("cpu", "記憶體不夠：需要約 16 GB，Windows 看得到的只有 11.7 GB")]
         assert menu.default is None
+
+    def test_a_16_gb_laptop_left_with_12_gb_cannot_use_the_cpu_and_says_what_windows_sees(self):
+        # 內顯在 BIOS 保留了 4 GB：使用者知道自己裝了 16 GB，原因寫 Windows 看得到的量才看得懂為什麼不能用
+        menu = menu_for(weights.NO_GPU, Cpu("Intel Core i5-1135G7", memory_gb=12.0))
+
+        assert [(option.id, option.problem) for option in menu.options] == [
+            ("cpu", "記憶體不夠：需要約 16 GB，Windows 看得到的只有 12.0 GB")]
+        assert menu.default is None
+
+    def test_when_the_memory_cannot_be_read_the_cpu_is_not_blocked(self):
+        # 不知道的不擋：讀不到記憶體總量時照樣能選 CPU
+        menu = menu_for(weights.NO_GPU, Cpu("Intel Core i5-1135G7", memory_gb=None))
+
+        assert rows(menu) == [("cpu", "CPU｜Intel Core i5-1135G7", True)]
+
+    def test_just_under_the_threshold_is_not_shown_as_reaching_it(self):
+        # 取到小數一位時無條件捨去：12.96 GB 寫成 13.0 GB 卻停用，使用者看不懂
+        menu = menu_for(weights.NO_GPU, Cpu("Intel Core i5-1135G7", memory_gb=12.96))
+
+        assert [(option.id, option.problem) for option in menu.options] == [
+            ("cpu", "記憶體不夠：需要約 16 GB，Windows 看得到的只有 12.9 GB")]
 
 
 def not_ready(menu: weights.DeviceMenu, device: str | None = None) -> weights.LocalNotReady:
@@ -210,12 +241,12 @@ class TestNeitherTheGpuNorTheCpu:
     """顯卡和 CPU 都用不了：本機不能用，照現在的提示改用 Gemini（#11 Q1、Q17）。"""
 
     def test_without_a_gpu_and_with_too_little_memory(self):
-        error = not_ready(menu_for(weights.NO_GPU, Cpu("Intel Core i5-8250U", memory_gb=8.0)))
+        error = not_ready(menu_for(weights.NO_GPU, Cpu("Intel Core i5-8250U", memory_gb=7.8)))
 
         # 原因照舊是顯卡的（錯誤碼不變），訊息另外寫出 CPU 為什麼也不行
         assert error.reason == "no_gpu"
         assert str(error) == ("這台電腦沒有可用的 NVIDIA 顯卡，記憶體也不夠用 CPU 轉錄（需要約 16 GB，"
-                              "這台電腦有 8 GB），本機轉錄不能用，可以改用 Gemini")
+                              "Windows 看得到的只有 7.8 GB），本機轉錄不能用，可以改用 Gemini")
 
     def test_when_pytorch_does_not_load_the_cpu_cannot_run_either(self):
         torch_failed = weights.GpuUnavailable(
@@ -295,10 +326,11 @@ class TestPickingTheChosenDevice:
         assert menu.pick(RTX_4080_ID).runs_on.name == "cuda:0"
 
     def test_a_cpu_without_enough_memory_is_refused(self):
-        error = not_ready(menu_for((RTX_4080,), Cpu("Intel Core i5-8250U", memory_gb=8.0)), "cpu")
+        error = not_ready(menu_for((RTX_4080,), Cpu("Intel Core i5-8250U", memory_gb=7.8)), "cpu")
 
-        assert error.reason == "not_enough_memory"
-        assert "需要約 16 GB，這台電腦有 8 GB" in str(error)
+        assert (error.reason, str(error)) == (
+            "not_enough_memory",
+            "記憶體不夠用 CPU 轉錄（需要約 16 GB，Windows 看得到的只有 7.8 GB），請改選其他裝置或改用 Gemini")
 
     def test_a_device_this_computer_does_not_have_is_refused(self):
         error = not_ready(menu_for((RTX_4080,), DESKTOP), "GPU-00000000-0000-0000-0000-000000000000")

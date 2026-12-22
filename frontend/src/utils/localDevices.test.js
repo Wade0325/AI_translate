@@ -10,7 +10,7 @@ const CPU = {
   available: true, unavailable_reason: null, vram_notice: null,
 };
 const CPU_WITHOUT_MEMORY = {
-  ...CPU, available: false, unavailable_reason: '記憶體不夠：需要約 16 GB，這台電腦有 8 GB',
+  ...CPU, available: false, unavailable_reason: '記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB',
 };
 
 // 後端 GET /setting/local-models/readiness 回的形狀（只留裝置選單用到的欄位）
@@ -59,7 +59,7 @@ describe('裝置選單的選項（Q23）', () => {
   it('照後端的順序列出，用不了的停用並寫原因', () => {
     expect(deviceOptions(readiness([GPU, CPU_WITHOUT_MEMORY], GPU.id))).toEqual([
       { value: GPU.id, label: '顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）', disabled: false },
-      { value: 'cpu', label: 'CPU｜Intel Core i7-12700K（記憶體不夠：需要約 16 GB，這台電腦有 8 GB）',
+      { value: 'cpu', label: 'CPU｜Intel Core i7-12700K（記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB）',
         disabled: true },
     ]);
   });

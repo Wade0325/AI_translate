@@ -331,7 +331,7 @@ class TestStatus:
 
         assert body["default_device"] is None
         assert "PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980）" in body["local_problem"]
-        assert "需要約 16 GB，這台電腦有 8 GB" in body["local_problem"]
+        assert "需要約 16 GB，Windows 看得到的只有 8.0 GB" in body["local_problem"]
 
 
 class TestReadiness:
@@ -385,7 +385,7 @@ class TestReadiness:
 
         assert body["ready"] is True
         assert [(d["id"], d["available"], d["unavailable_reason"]) for d in body["devices"]] == [
-            (TEST_GPU_ID, True, None), ("cpu", False, "記憶體不夠：需要約 16 GB，這台電腦有 8 GB")]
+            (TEST_GPU_ID, True, None), ("cpu", False, "記憶體不夠：需要約 16 GB，Windows 看得到的只有 8.0 GB")]
 
     def test_neither_the_gpu_nor_the_cpu_suggests_another_provider(self, client, fake_env, monkeypatch):
         use_gpu(monkeypatch, weights.NO_GPU)
@@ -394,7 +394,7 @@ class TestReadiness:
         body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
 
         assert (body["checked"], body["ready"], body["reason"]) == (True, False, "no_gpu")
-        assert "沒有可用的 NVIDIA 顯卡" in body["message"] and "這台電腦有 8 GB" in body["message"]
+        assert "沒有可用的 NVIDIA 顯卡" in body["message"] and "Windows 看得到的只有 8.0 GB" in body["message"]
         assert body["default_device"] is None
 
     def test_missing_weights_of_the_chosen_model(self, client, fake_env):
