@@ -18,6 +18,10 @@ Docker 容器 worker 不需要 transformers/CUDA 相依。
 
 VRAM 策略：各模型依序載入、用完即釋放，不可同時常駐。依音檔長度把部分權重
 放到 CPU（_gpu_weight_limit）只有舊版 VibeVoice 會用到。
+
+裝置與精度：MOSS 與強制對齊照本機的轉接器傳入的裝置與精度跑（app.transcription.local.device），
+顯卡專用的記憶體釋放只在顯卡上做；兩個隱藏的模型自己的階段（VibeVoice、Qwen3-ASR）照舊只在顯卡上跑
+（#402 Q14）。
 """
 
 from __future__ import annotations
@@ -52,6 +56,7 @@ import soundfile as sf
 
 from app.exceptions import TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel
+from app.transcription.local.device import Device
 from app.utils.audio import FFMPEG_ERRORS_ONLY
 from app.utils.binaries import ffmpeg_bin
 from app.utils.logger import setup_logger
@@ -149,13 +154,14 @@ def _to_mono(audio_path: Path, sample_rate: int) -> Path:
     return output
 
 
-def _run_moss(wav_path: Path, progress: ProgressAndCancel) -> MossOutput:
-    """MOSS 一次產生說話者、時間與文字：片段與 VibeVoice 相同結構，連同可能提早停止、或最後一段沒有
-    文字時擔保轉錄到哪一秒，以及輸出是不是被截斷（見 :class:`app.transcription.local.moss.MossOutput`）。"""
+def _run_moss(wav_path: Path, progress: ProgressAndCancel, device: Device) -> MossOutput:
+    """MOSS 在 ``device`` 上一次產生說話者、時間與文字：片段與 VibeVoice 相同結構，連同可能提早停止、或最後一段
+    沒有文字時擔保轉錄到哪一秒，以及輸出是不是被截斷（見 :class:`app.transcription.local.moss.MossOutput`）。"""
     from app.transcription.local import moss
 
     output = moss.transcribe(
         wav_path,
+        device=device,
         stopping_criteria=_make_cancel_stopping_criteria(progress),
         status_callback=progress.report)
     # generate 可能因為取消而中途停下，輸出不完整，必須在使用前中止
@@ -293,12 +299,33 @@ def _transcribe_segments(
     return entries
 
 
+def _aligner_placement(device: Device) -> dict:
+    """強制對齊模型放在 ``device`` 上的方式（``from_pretrained`` 的參數）。
+
+    CPU：整個放在 CPU。顯卡：照舊交給 transformers 放（``device_map="auto"``），顯卡快滿時它把一部分放到 CPU，
+    照樣對得出逐字時間。好幾張顯卡時它會分到每一張，所以 ``max_memory`` 只留這張顯卡與 CPU。只有一張顯卡時
+    不給 ``max_memory``：給了，transformers 5.13 就不在顯卡與 CPU 各留一成的緩衝，顯卡快滿時放法會和改動前不同。
+    """
+    if not device.is_gpu:
+        return {"device_map": device.name}
+    import torch
+
+    if torch.cuda.device_count() <= 1:
+        return {"device_map": "auto"}
+    from accelerate.utils import get_max_memory
+
+    card = device.torch_device().index
+    return {"device_map": "auto",
+            "max_memory": {key: size for key, size in get_max_memory().items() if key in (card, "cpu")}}
+
+
 def _align_segments(
     wav_path: Path,
     entries: List[dict],
     progress: ProgressAndCancel,
+    device: Device,
 ):
-    """Qwen3-ForcedAligner 逐段強制對齊，將逐詞時間戳寫入 entry["words"]。
+    """Qwen3-ForcedAligner 在 ``device`` 上逐段強制對齊，將逐詞時間戳寫入 entry["words"]。
 
     詞的時間為「該段內」相對秒數；斷詞用內建逐字模式（language=None，
     不依賴 nagisa），對字幕級精度足夠。
@@ -308,10 +335,11 @@ def _align_segments(
 
     notice_if_missing(ALIGNER_MODEL_ID, "Qwen3-ForcedAligner", progress.report)
     processor = load_pretrained(ALIGNER_MODEL_ID, AutoProcessor.from_pretrained)
+    dtype = device.torch_dtype()
+    placement = _aligner_placement(device)
     model = load_pretrained(
         ALIGNER_MODEL_ID,
-        lambda path: Qwen3ASRForTokenClassification.from_pretrained(
-            path, device_map="auto", dtype=torch.bfloat16))
+        lambda path: Qwen3ASRForTokenClassification.from_pretrained(path, dtype=dtype, **placement))
     model.eval()
 
     audio_data, sr = sf.read(str(wav_path), dtype="float32")
@@ -332,7 +360,7 @@ def _align_segments(
                     transcript=_insert_align_breaks(entry["text"]),
                     language=None)
                 inputs.pop("num_audio_tokens", None)
-                inputs = inputs.to(model.device).to(torch.bfloat16)
+                inputs = inputs.to(model.device).to(dtype)
                 with torch.inference_mode():
                     logits = model(**inputs).logits
                 entry["words"] = processor.decode_forced_alignment(
@@ -343,7 +371,7 @@ def _align_segments(
             if i % 10 == 0 or i == total:
                 progress.report(f"本機模型：強制對齊中 {i}/{total}...")
     finally:
-        _free_model(model, processor)
+        device.free_memory()
         segment_wav.unlink(missing_ok=True)
 
 
@@ -351,12 +379,13 @@ def _align_with_fallback(
     wav_path: Path,
     entries: List[dict],
     progress: ProgressAndCancel,
+    device: Device,
 ) -> None:
-    """強制對齊，把逐字時間寫進各段；對齊流程整體失敗時不拋例外，只通知使用者，沒對到的段
+    """在 ``device`` 上強制對齊，把逐字時間寫進各段；對齊流程整體失敗時不拋例外，只通知使用者，沒對到的段
     不帶逐字時間，輸出格式模組把它們整段當成一行。"""
     try:
         progress.report("本機模型：Qwen3-ForcedAligner 強制對齊中...")
-        _align_segments(wav_path, entries, progress)
+        _align_segments(wav_path, entries, progress, device)
     except TranscriptionCancelledError:
         raise
     except Exception as e:
@@ -406,10 +435,13 @@ def transcribe_with_local_models(
     source_lang: Optional[str],
     progress: ProgressAndCancel,
     model: Optional[str] = None,
+    *,
+    device: Device,
 ) -> Dict:
     """對單一音訊檔執行分離＋轉錄，回傳轉錄結果（片段與用量）的 dict，不附著 LRC 文字。
 
-    model 為前端 Local 選項（見模組說明）；未指定或不認得時用預設的 moss-align。
+    model 為前端 Local 選項（見模組說明）；未指定或不認得時用預設的 moss-align。``device`` 是 MOSS 與強制對齊
+    用的裝置與精度，由本機的轉接器決定。
     使用者取消時，各檢查點經 ``progress`` 拋出 TranscriptionCancelledError；
     各階段的 finally 會照常釋放模型與暫存檔。
     """
@@ -427,7 +459,7 @@ def transcribe_with_local_models(
 
         if use_moss:
             progress.report("本機模型：MOSS 轉錄與說話者分離中...")
-            output = _run_moss(wav, progress)
+            output = _run_moss(wav, progress, device)
             segments, covered_until, truncated = output.segments, output.covered_until, output.truncated
         else:
             progress.report("本機模型：VibeVoice-ASR 說話者分離中（長檔需較久）...")
@@ -445,7 +477,7 @@ def transcribe_with_local_models(
             source = "qwen"
         if entries:
             # 沒有片段時不必載入對齊器
-            _align_with_fallback(wav, entries, progress)
+            _align_with_fallback(wav, entries, progress, device)
         records = _build_segment_records(entries, source)
         if not records:
             logger.warning("本機的模型沒有轉錄出任何內容")
