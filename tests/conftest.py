@@ -73,8 +73,17 @@ def db_session(test_engine):
 # ─── 3. 執行模式 ─────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def in_process_run_mode(request):
-    """換上行程內轉接器（免安裝模式），測試結束後還原並關閉。
+def system_power():
+    """系統的電源要求換成假的（#411，見 tests/support/fake_system_power.py）：行程內執行模式接上它，測試
+    不會真的向 Windows 提出電源要求，也看得到現在有沒有在要求系統不要自動睡眠。"""
+    from tests.support.fake_system_power import FakeSystemPower
+
+    return FakeSystemPower()
+
+
+@pytest.fixture
+def in_process_run_mode(request, system_power):
+    """換上行程內轉接器（免安裝模式），測試結束後還原並關閉。系統的電源要求接上假的（``system_power``）。
 
     一般佇列預設只有一個 worker；要兩個任務同時跑的測試以 indirect 參數給 worker 數，例如
     ``@pytest.mark.parametrize("in_process_run_mode", [2], indirect=True)``。
@@ -82,7 +91,8 @@ def in_process_run_mode(request):
     from app.runtime import run_mode
     from app.runtime.in_process import InProcessRunMode
 
-    mode = InProcessRunMode(concurrency=getattr(request, "param", 1))
+    mode = InProcessRunMode(concurrency=getattr(request, "param", 1),
+                            stay_awake=system_power.stay_awake)
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)
