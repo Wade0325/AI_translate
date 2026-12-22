@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.provider.base import DEFAULT_QUEUE
 from tests.support.fake_provider import FAKE_MODEL, Fail
 from tests.support.synthetic_audio import synthetic_audio
 from tools.eval import cli, lrc
@@ -393,3 +394,38 @@ def test_never_writes_into_the_reference_folder(fake, uploads, audio, tmp_path, 
 
     assert list(references.iterdir()) == []
     assert "標準答案" in capsys.readouterr().err
+
+
+def test_a_local_model_keeps_the_computer_awake_while_transcribing(
+        fake, uploads, audio, tmp_path, no_prompt, system_power):
+    # 和應用程式的本機任務一樣不讓電腦自動睡眠（#411）：在 CPU 上轉完評測集要好幾小時，中途睡著就停了
+    fake.script = [LINES]
+    fake.examine = lambda path: system_power.awake  # 轉錄當下看有沒有在要求
+
+    assert _run(audio, tmp_path / "out", "--yes") == 0
+
+    assert fake.examined == [True]
+    system_power.end_grace()
+    assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
+
+
+def test_a_provider_that_is_not_local_does_not_keep_the_computer_awake(
+        fake, uploads, audio, tmp_path, no_prompt, system_power):
+    # 規則和應用程式相同：只有本機佇列的模型要求，Gemini 那種排在預設佇列的不要求。這個指令本來就不跑要
+    # API 金鑰的供應商（test_refuses_providers_that_need_an_api_key），這裡用不要金鑰、排在預設佇列的假供應商
+    fake.model_capabilities = replace(fake.model_capabilities, queue=DEFAULT_QUEUE)
+    fake.script = [LINES]
+
+    assert _run(audio, tmp_path / "out", "--yes") == 0
+
+    assert system_power.reasons == []
+
+
+def test_a_failed_transcription_still_withdraws_the_request(
+        fake, uploads, audio, tmp_path, no_prompt, system_power):
+    fake.script = [Fail("假供應商：顯存不足")]
+
+    assert _run(audio, tmp_path / "out", "--yes") == 1
+
+    system_power.end_grace()
+    assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)

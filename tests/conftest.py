@@ -72,6 +72,20 @@ def db_session(test_engine):
 
 # ─── 3. 執行模式 ─────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def system_power():
+    """系統的電源要求與寬限時間的計時器換成假的（#411，見 tests/support/fake_system_power.py）：每個測試的
+    行程都接上它，測試不會真的向 Windows 提出電源要求，看得到現在有沒有在要求系統不要自動睡眠，寬限時間
+    由測試明確結束。"""
+    from app.runtime import keep_awake
+    from tests.support.fake_system_power import FakeSystemPower
+
+    fake = FakeSystemPower()
+    previous = keep_awake.use(keep_awake.KeepAwake(fake.stay_awake, later=fake.later))
+    yield fake
+    keep_awake.use(previous)
+
+
 @pytest.fixture
 def in_process_run_mode(request):
     """換上行程內轉接器（免安裝模式），測試結束後還原並關閉。

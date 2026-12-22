@@ -152,6 +152,9 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
     from app.provider.base import ProgressAndCancel
     from app.services import output_format
     from app.transcription.pipeline import transcribe_audio
+    from app.provider.base import LOCAL_QUEUE
+    from app.provider.registry import model_capabilities
+    from app.runtime import keep_awake
 
     task_id = f"eval-{uuid.uuid4().hex[:12]}"
     params = TranscriptionTaskParams(
@@ -166,6 +169,9 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
 
     error = None
     segments = 0
+    # 用本機的模型轉錄時不讓電腦自動睡眠，規則和應用程式的任務相同（#411）：在 CPU 上轉完評測集要好幾小時
+    local = model_capabilities(provider, model).queue == LOCAL_QUEUE
+    release = keep_awake.hold() if local else None
     try:
         result = transcribe_audio(params, task_id, audio, progress)
     except Exception as e:
@@ -178,6 +184,9 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
                                   newline="")
         else:
             error = result.text or "沒有轉錄出任何片段"
+    finally:
+        if release is not None:
+            release()
     seconds = time.perf_counter() - start
     # 選 CPU 時沒有用到顯卡：PyTorch 照樣看得到顯卡，問了只會拿到 0
     on_the_gpu = device != CPU_DEVICE

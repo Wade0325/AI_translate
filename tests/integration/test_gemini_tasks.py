@@ -370,6 +370,17 @@ def test_a_gemini_task_does_not_ask_torch_about_the_gpu(
     assert torch.cuda.mock_calls == []
 
 
+def test_a_gemini_task_does_not_keep_the_computer_awake(api, in_process_run_mode, genai, system_power):
+    # 只有本機的任務向系統要求不要自動睡眠（#411、#402 Q10）：Gemini 的批次模式可能要等一整天，不該讓電腦
+    # 一直醒著；單檔也一樣不要求
+    genai.replies = [Reply(text="[00:01.00]おはよう。")]
+
+    end = transcribe(api, in_process_run_mode, "gemini-not-kept-awake.wav")[-1]
+
+    assert end["status_code"] == TaskStatus.COMPLETED
+    assert system_power.reasons == []
+
+
 def test_the_log_file_still_has_no_prompt(api, in_process_run_mode, genai, log_file):
     # 日誌檔照舊不寫提示詞（#231 Q5），記進任務紀錄之後也一樣
     end = transcribe(api, in_process_run_mode, "gemini-prompt-not-logged.wav",

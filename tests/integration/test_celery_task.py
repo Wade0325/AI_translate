@@ -16,6 +16,7 @@ import pytest
 
 from app.core.task_status import TaskStatus
 from app.exceptions import TransientError
+from app.provider.base import DEFAULT_QUEUE
 from app.runtime import run_mode
 from app.runtime.celery_redis import CHANNEL, CeleryRedisRunMode
 from tests.support.fake_provider import FAKE_MODEL, Fail, Restart
@@ -202,6 +203,37 @@ def test_cancel_after_the_task_completed_finds_nothing_to_cancel(
     response = client.post("/api/v1/transcription/uid-done/cancel").json()
     assert response == {"file_uid": "uid-done", "cancelled": False, "reason": "not-started"}
     assert client.get(f"/api/v1/history/{task_id}").json()["status"] == TaskStatus.COMPLETED
+
+
+# ─── 本機的任務在跑時不讓電腦自動睡眠（#411） ──────────────────────────────
+
+def test_a_local_task_on_the_gpu_worker_keeps_the_computer_awake_until_the_grace_period_ends(
+        transcribe_media_task, uploads, fake, system_power):
+    # Docker 模式的本機任務在主機的 GPU worker（local_worker.bat，Windows 上的行程）執行，在那裡向系統要求
+    fake.script = [list(LINES)]
+    fake.examine = lambda audio: system_power.awake  # 轉錄當下看有沒有在要求
+
+    result = transcribe_media_task.apply(args=[task_params(uploads, "uid-host-awake")],
+                                         task_id=str(uuid.uuid4()))
+
+    assert result.state == "SUCCESS"
+    assert fake.examined == [True]
+    assert system_power.awake  # 寬限時間還沒過
+    system_power.end_grace()
+    assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
+
+
+def test_a_task_on_the_default_queue_does_not_keep_the_computer_awake(
+        transcribe_media_task, uploads, fake, system_power):
+    # 排在預設佇列的任務（Gemini，在 celery-worker 容器執行）不要求：批次模式可能要等一整天（#402 Q10）
+    fake.model_capabilities = replace(fake.model_capabilities, queue=DEFAULT_QUEUE)
+    fake.script = [list(LINES)]
+
+    result = transcribe_media_task.apply(args=[task_params(uploads, "uid-default-queue")],
+                                         task_id=str(uuid.uuid4()))
+
+    assert result.state == "SUCCESS"
+    assert system_power.reasons == []
 
 
 # ─── 撤銷之後不會再執行的任務 ────────────────────────────────────────────────
