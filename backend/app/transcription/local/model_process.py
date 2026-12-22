@@ -130,12 +130,14 @@ class ModelProcesses:
                     process.kill()
                     process.join()
                     raise TranscriptionCancelledError()
-            if not receiver.poll(CANCEL_CHECK_SECONDS):
-                continue
             try:
+                if not receiver.poll(CANCEL_CHECK_SECONDS):
+                    continue
                 message = receiver.recv()
-            except EOFError:
-                # 管線斷了、沒有結果：子行程已經結束
+            except (EOFError, BrokenPipeError):
+                # 管線斷了、沒有結果：子行程已經結束。在 poll() 等待時結束的，recv() 拋 EOFError；Windows 上在伺服器沒有
+                # 等管線時（處理訊息、看取消、量記憶體）結束、管線裡也沒有訊息了，poll() 一進去就拋 BrokenPipeError
+                # （PeekNamedPipe）。管線裡還有訊息時 poll() 照樣回 True，已經送到的結果照樣收得到
                 process.join()
                 if self._stopped:
                     raise _interrupted(name) from None
