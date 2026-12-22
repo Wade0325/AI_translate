@@ -255,6 +255,27 @@ def test_the_device_is_the_same_option_as_on_the_transcription_page(fake, upload
     assert json.loads((out / "meeting.manifest.json").read_text(encoding="utf-8"))["request"]["device"] == "cpu"
 
 
+def test_a_chosen_card_is_the_only_one_left_visible(fake, uploads, audio, tmp_path, no_prompt):
+    # --device 選了一張顯卡（#407）：只留那一張，不是第一張（CUDA 認得 nvidia-smi 寫法的 UUID，2026-12-22 實測）。
+    # 留下的那張在這個行程裡是 torch 的 0 號，峰值顯存照舊讀目前的裝置
+    fake.script = [LINES]
+    card = "GPU-c4a26d6e-f99e-efda-2728-7682d6d22d21"
+
+    assert _run(audio, tmp_path / "out", "--yes", "--device", card) == 0
+
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == card
+    assert fake.devices == [card]
+
+
+def test_a_cuda_visible_devices_set_by_the_user_is_kept(fake, uploads, audio, tmp_path, no_prompt, monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    fake.script = [LINES]
+
+    assert _run(audio, tmp_path / "out", "--yes", "--device", "GPU-c4a26d6e-f99e-efda-2728-7682d6d22d21") == 0
+
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "1"
+
+
 def test_on_the_cpu_it_does_not_ask_about_gpu_work_or_hide_gpus(fake, uploads, audio, tmp_path, no_prompt,
                                                                  capsys):
     # 用 CPU 時，停掉其他用顯卡的工作、只留一張顯卡都不必：不停下來等確認，也不設 CUDA_VISIBLE_DEVICES

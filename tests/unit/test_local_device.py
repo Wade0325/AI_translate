@@ -185,8 +185,8 @@ class TestTheAdapterUsesTheChosenDevice:
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: True)
 
     def test_choosing_the_cpu_runs_both_models_on_the_cpu_in_float32(self, monkeypatch, audio):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True,
-                                                                       uuid="c4a26d6e"))
+        monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True,
+                                                                         uuid="c4a26d6e"),))
         calls = fake.install(monkeypatch, gpus=0)
 
         local_provider(weights.MOSS_ALIGN, device="cpu").transcribe(
@@ -196,8 +196,32 @@ class TestTheAdapterUsesTheChosenDevice:
         assert calls.aligner_load == {"device_map": "cpu", "dtype": fake.FLOAT32}
         assert calls.cuda == []
 
+    def test_choosing_the_second_card_runs_both_models_on_it(self, monkeypatch, audio):
+        # 第一張的顯卡記憶體比較大、是預設；使用者改選第二張（#407）
+        monkeypatch.setattr(weights, "detect_gpus", lambda: (
+            weights.Gpu("NVIDIA GeForce RTX 4090", 24.0, True, uuid="4090", index=0),
+            weights.Gpu("NVIDIA GeForce RTX 3060", 12.0, True, uuid="3060", index=1)))
+        calls = fake.install(monkeypatch, gpus=2)
+
+        local_provider(weights.MOSS_ALIGN, device="GPU-3060").transcribe(
+            audio, TranscribeRequest(model=weights.MOSS_ALIGN, source_lang="ja"), progress())
+
+        assert (calls.moss.device, calls.moss.dtype) == ("cuda:1", fake.BFLOAT16)
+        assert set(calls.aligner_load["max_memory"]) == {1, "cpu"}  # 強制對齊只用那張顯卡與 CPU
+
+    def test_without_a_choice_the_card_with_the_most_memory_is_used(self, monkeypatch, audio):
+        monkeypatch.setattr(weights, "detect_gpus", lambda: (
+            weights.Gpu("NVIDIA GeForce RTX 3060", 12.0, True, uuid="3060", index=0),
+            weights.Gpu("NVIDIA GeForce RTX 4090", 24.0, True, uuid="4090", index=1)))
+        calls = fake.install(monkeypatch, gpus=2)
+
+        local_provider(weights.MOSS_ALIGN).transcribe(
+            audio, TranscribeRequest(model=weights.MOSS_ALIGN, source_lang="ja"), progress())
+
+        assert calls.moss.device == "cuda:1"
+
     def test_moss_features_are_float32_on_the_cpu(self, monkeypatch, audio):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
         calls = fake.install(monkeypatch, gpus=0)
 
         local_provider(weights.MOSS_ALIGN, device="cpu").transcribe(
@@ -215,7 +239,7 @@ class TestTheAdapterUsesTheChosenDevice:
         assert calls.moss_inputs["input_features"].dtype == fake.FEATURES
 
     def test_on_the_cpu_the_single_pass_length_is_fixed(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
 
         capabilities = local_provider(weights.MOSS_ALIGN, device="cpu").capabilities()
 
@@ -223,7 +247,7 @@ class TestTheAdapterUsesTheChosenDevice:
         assert capabilities[weights.MOSS_ALIGN].single_pass_seconds == 300
 
     def test_without_a_choice_it_uses_what_was_detected(self, monkeypatch, audio):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
         calls = fake.install(monkeypatch, gpus=0)
 
         local_provider(weights.MOSS_ALIGN).transcribe(
@@ -232,7 +256,7 @@ class TestTheAdapterUsesTheChosenDevice:
         assert calls.moss.device == "cpu"
 
     def test_a_hidden_model_on_the_cpu_is_refused(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
 
         with pytest.raises(weights.LocalNotReady) as caught:
             local_provider(weights.MOSS_QWEN, device="cpu")

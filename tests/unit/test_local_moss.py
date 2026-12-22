@@ -579,7 +579,7 @@ class TestWeights:
         assert weights.is_moss_model(model)
 
     def test_ensure_local_ready_reports_missing_for_selected_model(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("GPU", 16.0, True))
+        monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("GPU", 16.0, True),))
         monkeypatch.setattr(weights, "repo_is_ready",
                             lambda repo: repo != weights.ASR_MODEL_ID)
         weights.ensure_local_ready(weights.MOSS_ALIGN)  # 預設模型不需要 Qwen3-ASR
@@ -712,13 +712,13 @@ class TestWeights:
         assert weights.repo_is_ready(weights.CAMPPLUS_MODEL_ID)
 
     def test_ensure_local_ready_requires_gpu(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
         with pytest.raises(ValueError, match="NVIDIA 顯卡"):
             weights.ensure_local_ready()
 
     def test_ensure_local_ready_rejects_a_card_torch_does_not_support(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu",
-                            lambda: weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False))
+        monkeypatch.setattr(weights, "detect_gpus",
+                            lambda: (weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False),))
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: True)
         with pytest.raises(ValueError, match="PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980）"):
             weights.ensure_local_ready()
@@ -956,12 +956,12 @@ class TestLocalCapabilities:
 
 class TestLocalReadiness:
     def test_missing_gpu_fails_before_any_transcription(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
         with pytest.raises(ValueError, match="NVIDIA 顯卡"):
             LocalProvider("moss-align")
 
     def test_missing_weights_of_selected_model_fail(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("GPU", 16.0, True))
+        monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("GPU", 16.0, True),))
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: repo != weights.ASR_MODEL_ID)
         LocalProvider("moss-align")  # 不需要 Qwen3-ASR
         with pytest.raises(ValueError, match=weights.ASR_MODEL_ID):
