@@ -140,6 +140,8 @@ class FakeProvider:
         # 模型清單拿掉了這個模型（例如升級之後）：查模型能力時列不出它，建立轉接器照樣可以
         self.withdrawn = False
         self.opened = 0
+        # 每次建立轉接器收到的裝置（本機的裝置，#406）：None 是沒帶
+        self.devices: List[Optional[str]] = []
         # 建立轉接器時拋的錯，例如金鑰無效時的 ValueError
         self.open_error: Optional[Exception] = None
         self.calls: List[Path] = []
@@ -200,13 +202,14 @@ class FakeProvider:
     def capabilities(self):
         return {} if self.withdrawn else {self.model: self.model_capabilities}
 
-    def __call__(self, model: str, api_key: str) -> "FakeProvider":
+    def __call__(self, model: str, api_key: str, *, device: Optional[str] = None) -> "FakeProvider":
         self.opened += 1
+        self.devices.append(device)
         if self.open_error is not None:
             raise self.open_error
         return self
 
-    def check_ready(self, model: str, api_key: str) -> str:
+    def check_ready(self, model: str, api_key: str, *, device: Optional[str] = None) -> str:
         self.checked_keys.append(api_key)
         if self.not_ready is not None:
             raise self.not_ready

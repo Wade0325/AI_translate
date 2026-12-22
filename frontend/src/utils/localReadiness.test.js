@@ -3,9 +3,14 @@ import { readinessView } from './localReadiness.js';
 
 const NOTHING = { blockedReason: null, nextStep: null, warning: null };
 
-// 後端 GET /setting/local-models/readiness 回的形狀
-const answer = (fields) => ({
-  checked: true, ready: true, reason: null, message: null, vram_notice: null, ...fields,
+// 後端 GET /setting/local-models/readiness 回的形狀：裝置選單有一張顯卡與 CPU（#406）
+const GPU = { id: 'GPU-1', kind: 'gpu', label: '顯卡｜Test GPU（8 GB）', available: true, unavailable_reason: null,
+  vram_notice: null };
+const CPU = { id: 'cpu', kind: 'cpu', label: 'CPU｜Test CPU', available: true, unavailable_reason: null,
+  vram_notice: null };
+const answer = ({ vram_notice: notice = null, ...fields }) => ({
+  checked: true, ready: true, reason: null, message: null,
+  devices: [{ ...GPU, vram_notice: notice }, CPU], default_device: GPU.id, ...fields,
 });
 
 describe('轉錄頁選本機時，這台電腦能不能轉錄（#11）', () => {
@@ -52,16 +57,20 @@ describe('轉錄頁選本機時，這台電腦能不能轉錄（#11）', () => {
       .toEqual({ blockedReason: '缺權重', nextStep: 'settings', warning: null });
   });
 
-  it('顯卡記憶體低於最低需求只提示、不擋（Q2）', () => {
+  it('所選的顯卡記憶體低於最低需求只提示、不擋（Q2）', () => {
     const notice = '顯卡記憶體 8 GB 沒有測過';
-    expect(readinessView(answer({ vram_notice: notice })))
+    expect(readinessView(answer({ vram_notice: notice }), GPU.id))
       .toEqual({ blockedReason: null, nextStep: null, warning: notice });
+  });
+
+  it('選 CPU 時沒有顯卡記憶體的提示（#406）', () => {
+    expect(readinessView(answer({ vram_notice: '顯卡記憶體 8 GB 沒有測過' }), 'cpu')).toEqual(NOTHING);
   });
 
   it('擋下的原因和記憶體提示可以同時有', () => {
     const view = readinessView(answer({
       ready: false, reason: 'missing_weights', message: '缺權重', vram_notice: '低於 8 GB',
-    }));
+    }), GPU.id);
     expect([view.blockedReason, view.warning]).toEqual(['缺權重', '低於 8 GB']);
   });
 

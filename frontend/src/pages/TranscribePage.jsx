@@ -12,9 +12,9 @@ import VadTestModal from "@/components/transcribe/VadTestModal"
 import { useTranscription } from "@/context/TranscriptionContext"
 import { useModelManager } from "@/components/ModelManager"
 import { PROVIDER_LIST_FAILED } from "@/hooks/useProviderList"
-import { useLocalReadiness } from "@/hooks/useLocalReadiness"
-import { alternativeProvider, checksTranscribingMachine, modelOptions, processingModeNote, providerOptions, providerPromptDisabledReason, requiresApiKey, uploadNotice } from "@/utils/providerList"
+import { alternativeProvider, modelOptions, processingModeNote, providerOptions, providerPromptDisabledReason, requiresApiKey, uploadNotice } from "@/utils/providerList"
 import { readinessView } from "@/utils/localReadiness"
+import { deviceOptions } from "@/utils/localDevices"
 import { filePrompt, followsGlobalPrompt, globalSettingsPatch, promptToSend } from "@/utils/transcribeRequest"
 import { api } from "@/services/api"
 import { DownloadOutlined } from "@ant-design/icons"
@@ -48,6 +48,9 @@ export default function TranscribePage() {
         selectProvider,
         model,
         setModel,
+        localReadiness,
+        device,
+        chooseDevice,
         supports,
         estimatesCost,
         disabledReasons,
@@ -74,9 +77,10 @@ export default function TranscribePage() {
 
     const { handleEditProvider, handleEditProviderParams, handleTestProvider } = useModelManager()
     const modeNote = processingModeNote(supports)
-    // 選本機時先問這台電腦能不能轉錄：不能就寫出原因、停用 Start，由使用者自己改用 Gemini（#11）
-    const localReadiness = useLocalReadiness(checksTranscribingMachine(providerList, provider) ? model : null)
-    const readiness = readinessView(localReadiness)
+    // 選本機時先問這台電腦能不能轉錄：不能就寫出原因、停用 Start，由使用者自己改用 Gemini（#11）。
+    // 能轉錄時列出裝置選單（#406），顯卡記憶體的提示跟著所選的那張顯卡
+    const readiness = readinessView(localReadiness, device)
+    const devices = deviceOptions(localReadiness)
 
     const [currentPage, setCurrentPage] = useState(1)
     const [isTextModalVisible, setIsTextModalVisible] = useState(false)
@@ -287,6 +291,28 @@ export default function TranscribePage() {
                             </Space>
                         )}
                     </div>
+                    {/* 本機的裝置（#406）：這台電腦的顯卡與 CPU，用不了的停用並寫原因；Docker 模式不列（#402 Q14） */}
+                    {devices.length > 0 && (
+                        <>
+                            <div style={{ height: 32, width: 1, background: "#3a3a5c" }} />
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                <Text style={{ fontSize: 11, color: "#8888a8" }}>裝置</Text>
+                                <select
+                                    aria-label="裝置"
+                                    value={device ?? ""}
+                                    onChange={(e) => chooseDevice(e.target.value)}
+                                    style={selectStyle}
+                                >
+                                    {device === null && <option value="">沒有能用的裝置</option>}
+                                    {devices.map((option) => (
+                                        <option key={option.value} value={option.value} disabled={option.disabled}>
+                                            {option.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        </>
+                    )}
                     <div style={{ height: 32, width: 1, background: "#3a3a5c" }} />
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                         <Text style={{ fontSize: 11, color: "#8888a8" }}>處理模式</Text>
@@ -336,8 +362,8 @@ export default function TranscribePage() {
                                 編輯參數
                             </Button>
                         </ReasonTooltip>
-                        {/* 測模型選單上選的模型：本機要查的是這個模型的權重 */}
-                        <Button size="small" disabled={!provider} onClick={() => handleTestProvider(provider, model)}>
+                        {/* 測模型選單上選的模型：本機要查的是這個模型的權重與選的裝置 */}
+                        <Button size="small" disabled={!provider} onClick={() => handleTestProvider(provider, model, device)}>
                             測試 API
                         </Button>
                     </Space>

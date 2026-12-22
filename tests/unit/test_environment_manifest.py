@@ -5,9 +5,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.transcription.local import weights
 from app.services import environment_manifest
+from tests.support.fake_torch import NO_DEVICE, RTX_4080, fake_torch
 
 GEMINI_MODEL = "gemini-4-hydrogen"
 
@@ -28,11 +30,7 @@ def test_local_models_record_their_pinned_weight_revisions():
 
 def _one_gpu(monkeypatch, nvidia_smi):
     """一張 16 GB 的顯卡；``nvidia_smi`` 是 nvidia-smi 回報的驅動版本（None 是問不到）。"""
-    gib = 1024 ** 3
-    card = SimpleNamespace(name="NVIDIA GeForce RTX 4080 SUPER", total_memory=16 * gib)
-    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True,
-                                                 get_device_properties=lambda index: card))
-    monkeypatch.setitem(sys.modules, "torch", torch)
+    fake_torch(monkeypatch, card=RTX_4080)
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     monkeypatch.setattr(weights, "command_output", lambda *command: (
         nvidia_smi if command[0] == "nvidia-smi" else None))
@@ -46,6 +44,30 @@ def test_records_the_gpu_this_run_can_see(monkeypatch):
     # 換了驅動，同一段音檔可能轉出不同的結果：基準與 PR 的驅動要相同才比（#276）
     assert described["gpu"] == {"name": "NVIDIA GeForce RTX 4080 SUPER", "vram_gb": 16.0,
                                 "driver": "576.02", "cuda_visible_devices": "0"}
+    # 用顯卡時記的和加上裝置之前完全相同：舊的顯卡基準照樣能比（docs/adr/0009）
+    assert "cpu" not in described
+
+
+def test_a_cpu_run_records_the_cpu_threads_precision_and_single_pass_length(monkeypatch):
+    # 有顯卡的電腦選 CPU：記用的 CPU，不記沒用到的顯卡；兩套 CPU 環境（型號、執行緒數、精度、切法）才分得出來
+    _one_gpu(monkeypatch, "576.02\n")
+
+    described = environment_manifest.describe("local", weights.MOSS_ALIGN, "cpu")
+
+    assert described["gpu"] is None
+    assert described["cpu"] == {"name": "Test CPU", "threads": 12, "dtype": "float32",
+                                "single_pass_seconds": 300.0}
+
+
+def test_without_a_gpu_the_cpu_that_will_be_used_is_recorded(monkeypatch):
+    # 沒選裝置、偵測的結果是 CPU（免安裝模式、沒有可用的顯卡）
+    monkeypatch.setattr(get_settings(), "app_mode", "standalone")
+    fake_torch(monkeypatch, init_error=RuntimeError(NO_DEVICE))
+
+    described = environment_manifest.for_task("local", weights.MOSS_ALIGN)
+
+    assert described["gpu"] is None
+    assert described["cpu"]["name"] == "Test CPU"
 
 
 def test_a_driver_nvidia_smi_cannot_tell_is_recorded_as_none(monkeypatch):

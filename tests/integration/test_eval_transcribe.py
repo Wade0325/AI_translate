@@ -122,9 +122,9 @@ def test_manifest_records_the_run_without_any_transcript_text(fake, uploads, aud
     text = (out / "meeting.manifest.json").read_text(encoding="utf-8")
     assert "第一句測試" not in text and "第二句測試" not in text
     manifest = json.loads(text)
-    # 沒給 --speakers：照模型判斷，和應用程式的預設相同
+    # 沒給 --speakers：照模型判斷，和應用程式的預設相同；沒給 --device：照這台電腦偵測的結果
     assert manifest["request"] == {"provider": "fake", "model": FAKE_MODEL, "language": "zh-TW",
-                                   "speaker_count": "auto"}
+                                   "speaker_count": "auto", "device": None}
     assert manifest["audio"] == {
         "file": "meeting.wav",
         "sha256": hashlib.sha256(audio.read_bytes()).hexdigest(),
@@ -242,6 +242,42 @@ def test_uses_only_the_first_gpu_unless_told_otherwise(fake, uploads, audio, tmp
 
     # 本機的 ASR 模型用 device_map="auto"，看得到幾張顯卡就攤到幾張
     assert os.environ["CUDA_VISIBLE_DEVICES"] == "0"
+
+
+def test_the_device_is_the_same_option_as_on_the_transcription_page(fake, uploads, audio, tmp_path, no_prompt):
+    # 評測和轉錄頁用同一個裝置選項（#402 Q12、Q17）：一路帶到建立轉接器，manifest 記下
+    fake.script = [LINES]
+    out = tmp_path / "out"
+
+    assert _run(audio, out, "--yes", "--device", "cpu") == 0
+
+    assert fake.devices == ["cpu"]
+    assert json.loads((out / "meeting.manifest.json").read_text(encoding="utf-8"))["request"]["device"] == "cpu"
+
+
+def test_on_the_cpu_it_does_not_ask_about_gpu_work_or_hide_gpus(fake, uploads, audio, tmp_path, no_prompt,
+                                                                 capsys):
+    # 用 CPU 時，停掉其他用顯卡的工作、只留一張顯卡都不必：不停下來等確認，也不設 CUDA_VISIBLE_DEVICES
+    fake.script = [LINES]
+
+    assert _run(audio, tmp_path / "out", "--device", "cpu") == 0
+
+    assert "local_worker" not in capsys.readouterr().out
+    assert "CUDA_VISIBLE_DEVICES" not in os.environ
+
+
+def test_on_the_cpu_no_gpu_memory_is_recorded(fake, uploads, audio, tmp_path, no_prompt, monkeypatch):
+    # 有顯卡的電腦選 CPU：PyTorch 照樣看得到顯卡，但這次沒有用它，峰值顯存記成沒有用到顯卡（摘要印「沒有用到顯卡」）
+    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True, max_memory_reserved=lambda: 0,
+                                                 max_memory_allocated=lambda: 0))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    fake.script = [LINES]
+    out = tmp_path / "out"
+
+    assert _run(audio, out, "--yes", "--device", "cpu") == 0
+
+    run = json.loads((out / "meeting.manifest.json").read_text(encoding="utf-8"))["run"]
+    assert (run["peak_vram_gb"], run["peak_vram_allocated_gb"]) == (None, None)
 
 
 def test_refuses_more_than_one_gpu(fake, uploads, audio, tmp_path, monkeypatch, capsys, no_prompt):

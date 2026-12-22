@@ -13,8 +13,8 @@
 4. 第一次啟動：執行 Mimiji.exe。PATH 只留 Windows 內建的資料夾，拿掉 Python、uv、pip、Conda 與 Hugging Face
    的環境變數：app 不能靠 runner 預先裝好的東西才跑得起來。等視窗印出「執行環境佈建完成」與「伺服器已就緒」，
    再問幾個 API：health、版本號是這一版、供應商、本機模型的狀態（免安裝模式）、readiness、診斷資訊、首頁。
-   runner 沒有 NVIDIA 驅動，readiness 的原因要是 no_gpu：PyTorch 載入成功、正確說出沒有顯卡
-   （載入失敗時是 torch_load_failed）。
+   runner 沒有 NVIDIA 驅動，readiness 的原因要是 missing_weights：PyTorch 載入成功、沒有顯卡也能用 CPU 轉錄
+   （#406），只差模型權重（PyTorch 載入失敗時是 torch_load_failed；連 CPU 都不能用時照舊是 no_gpu）。
 5. 第二次啟動：不再佈建，伺服器就緒。之後確認佈建的收尾：完成標記在，下載的 torch、uv 的下載快取與 torch 的
    靜態庫都刪掉了（啟動器在佈建完、或下次啟動時刪），uv 沒有在 %LOCALAPPDATA% 另外留下快取。
 
@@ -206,7 +206,8 @@ def _not_ready(launch: Launch, timeout: float) -> str:
 
 
 def endpoint_checks(answers: Mapping[str, Answer], version: str, nvidia_driver: bool) -> list[Check]:
-    """API 的回應。runner 沒有 NVIDIA 驅動（System32 沒有 nvcuda.dll）時，readiness 的原因要是 no_gpu。"""
+    """API 的回應。runner 沒有 NVIDIA 驅動（System32 沒有 nvcuda.dll）時，readiness 的原因要是 missing_weights：
+    CPU 能用，只差模型權重（#406）。"""
     def body(path: str) -> object:
         return answers[path].json() if path in answers else None
 
@@ -226,7 +227,7 @@ def endpoint_checks(answers: Mapping[str, Answer], version: str, nvidia_driver: 
     readiness = body("/api/v1/setting/local-models/readiness")
     readiness = readiness if isinstance(readiness, dict) else {}
     reason = readiness.get("reason")
-    expected_reason = None if nvidia_driver else "no_gpu"
+    expected_reason = None if nvidia_driver else "missing_weights"
     readiness_ok = (ok("/api/v1/setting/local-models/readiness") and readiness.get("checked") is True
                     and (expected_reason is None or reason == expected_reason))
     diagnostics = body("/api/v1/diagnostics")

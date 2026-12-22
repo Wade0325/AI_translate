@@ -1,6 +1,6 @@
 """``python -m tools.eval transcribe``：跑正式的轉錄路徑，輸出轉錄結果（LRC）與 manifest。
 
-和 eval、selftest 不同，這條指令會讀音檔、用顯卡：直接呼叫轉錄任務用的
+和 eval、selftest 不同，這條指令會讀音檔、用顯卡或 CPU（``--device``，和轉錄頁的裝置選單同一個選項，#406）：直接呼叫轉錄任務用的
 ``app.transcription.pipeline.transcribe_audio``（去靜音、分段轉錄、所選的供應商轉接器），
 不經 API、任務佇列與資料庫，所以不必啟動 Docker 或前端。設定和應用程式讀同一份。
 
@@ -8,7 +8,7 @@
 也照引擎寫的存（#395 拿掉了 OpenCC 的繁體輸出）。
 
 只跑不需要 API 金鑰的供應商（本機），音檔不離開這台電腦。manifest 只記數字與環境
-（commit、套件版本、顯卡、模型權重的 revision、設定、耗時），不記任何轉錄文字，可以貼進 PR；
+（commit、套件版本、用的裝置、模型權重的 revision、設定、耗時），不記任何轉錄文字，可以貼進 PR；
 轉錄結果的 LRC 交給 ``python -m tools.eval eval`` 計分。
 """
 
@@ -26,6 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from .cli import REPO_ROOT, UsageError, _git, _refuse_writing_references, default_lab_dir
+
+CPU_DEVICE = "cpu"
+"""--device 選 CPU 時的值，和轉錄頁的裝置選單相同（``app.transcription.local.weights.CPU_ID``）。"""
 
 FIRST_STAGE = "建立供應商轉接器"
 """開始時記下的階段：轉錄任務在第一則進度訊息之前建立供應商轉接器，本機轉接器在這裡確認權重。"""
@@ -57,7 +60,8 @@ def cmd_transcribe(args) -> int:
     from app.provider.base import LOCAL_QUEUE
 
     provider, model, capabilities = _resolve_model(args.provider, args.model)
-    if capabilities.queue == LOCAL_QUEUE:
+    # 選 CPU 時不必停掉其他用顯卡的工作，也不必藏起其他顯卡（#406）
+    if capabilities.queue == LOCAL_QUEUE and args.device != CPU_DEVICE:
         devices = os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
         if "," in devices:
             raise UsageError(f"CUDA_VISIBLE_DEVICES={devices} 指定了不只一張顯卡；"
@@ -83,15 +87,15 @@ def cmd_transcribe(args) -> int:
     # 音檔轉不成 WAV，去靜音會悄悄退回送原音檔，結果就和應用程式不同
     get_settings().temp_uploads_path.mkdir(parents=True, exist_ok=True)
     speaker_count = from_column(args.speakers)
-    run = _run(audio, provider, model, args.language, speaker_count, transcript, duration)
+    run = _run(audio, provider, model, args.language, speaker_count, transcript, duration, args.device)
     manifest = {
         "command": "transcribe",
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "request": {"provider": provider, "model": model, "language": args.language,
-                    "speaker_count": speaker_count},
+                    "speaker_count": speaker_count, "device": args.device},
         "audio": {"file": audio.name, "sha256": _sha256(audio), "duration_seconds": duration},
         "code": code,
-        "environment": environment_manifest.describe(provider, model),
+        "environment": environment_manifest.describe(provider, model, args.device),
         "run": run,
         "outputs": {"transcript": transcript.name if run["success"] else None},
     }
@@ -141,9 +145,9 @@ def _resolve_model(provider: str, model: str | None):
 
 
 def _run(audio: Path, provider: str, model: str, language: str, speaker_count: str | int,
-         transcript: Path, duration: float | None) -> dict[str, Any]:
+         transcript: Path, duration: float | None, device: str | None = None) -> dict[str, Any]:
     """轉錄一次，成功時寫出 LRC；回傳 manifest 的 run 區塊。``speaker_count`` 是說話者人數（``"auto"`` 或
-    1 到 8），``duration`` 是音檔長度（秒），算 RTF 用。"""
+    1 到 8），``duration`` 是音檔長度（秒），算 RTF 用；``device`` 是 --device（None 是照偵測的結果）。"""
     from app.celery.models import TranscriptionTaskParams
     from app.provider.base import ProgressAndCancel
     from app.services import output_format
@@ -156,7 +160,7 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
     params = TranscriptionTaskParams(
         file_path=str(audio), provider=provider, model=model, api_keys="",
         source_lang=language, speaker_count=speaker_count, original_filename=audio.name,
-        client_id="tools.eval", file_uid=task_id)
+        client_id="tools.eval", file_uid=task_id, device=device)
     start = time.perf_counter()
     reports: list[tuple[float, str]] = [(0.0, FIRST_STAGE)]
     progress = ProgressAndCancel(
@@ -184,14 +188,16 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
         if release is not None:
             release()
     seconds = time.perf_counter() - start
+    # 選 CPU 時沒有用到顯卡：PyTorch 照樣看得到顯卡，問了只會拿到 0
+    on_the_gpu = device != CPU_DEVICE
     return {
         "success": error is None,
         "error": error,
         "segments": segments,
         "seconds": round(seconds, 3),
         "rtf": round(seconds / duration, 4) if duration else None,
-        "peak_vram_gb": _peak_vram_gb(),
-        "peak_vram_allocated_gb": _peak_vram_gb("max_memory_allocated"),
+        "peak_vram_gb": _peak_vram_gb() if on_the_gpu else None,
+        "peak_vram_allocated_gb": _peak_vram_gb("max_memory_allocated") if on_the_gpu else None,
         "stages": _stages(reports, end=seconds),
     }
 

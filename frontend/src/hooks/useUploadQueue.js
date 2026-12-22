@@ -211,7 +211,8 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
   }, []);
 
   // 標準與 Flex 模式：每個 file uid 一條 WebSocket
-  const startRegular = useCallback(async ({ provider, model, defaults, supports }) => {
+  // device：裝置選單上顯示的本機裝置（#406）；不是本機時是 null
+  const startRegular = useCallback(async ({ provider, model, defaults, supports, device = null }) => {
     const candidates = fileList.filter(isRestartable);
     if (candidates.length === 0) {
       return { skipped: true };
@@ -237,6 +238,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
             defaults,
             supports,
             sessionId,
+            device,
           });
           // sentPrompt：送出的補充說明，已送出的檔案卡照這個顯示
           updateFile(file.uid, {

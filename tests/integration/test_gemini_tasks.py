@@ -53,8 +53,8 @@ class _GeminiWithFakeClient:
     def capabilities(self):
         return GeminiProvider.capabilities()
 
-    def __call__(self, model: str, api_key: str) -> GeminiProvider:
-        return GeminiProvider(model, api_key, client=self._genai, sleep=lambda s: self.sleep(s))
+    def __call__(self, model: str, api_key: str, *, device: str | None = None) -> GeminiProvider:
+        return GeminiProvider(model, api_key, client=self._genai, sleep=lambda s: self.sleep(s), device=device)
 
 
 @pytest.fixture

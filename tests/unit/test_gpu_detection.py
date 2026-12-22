@@ -14,6 +14,7 @@ import pytest
 from app.core.error_codes import ErrorCode, describe
 from app.transcription.local import weights
 from tests.support.fake_torch import (
+    CARD_UUID,
     DLL_LOAD_FAILED,
     INIT_FAILED,
     NO_DEVICE,
@@ -51,11 +52,21 @@ class TestUsableGpu:
     def test_a_supported_card_is_ready_without_asking_why(self, monkeypatch, machine):
         calls = fake_torch(monkeypatch, card=RTX_4080)
 
-        gpu = weights.ensure_local_ready()
+        assert weights.detect_gpu() == weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID)
+        device = weights.ensure_local_ready()
 
-        assert gpu == weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True)
-        assert weights.gpu_problem(gpu) is None
+        # 識別用 torch 的 UUID：插拔別的顯卡、改 CUDA_VISIBLE_DEVICES 都不變（#406）
+        assert (device.id, device.label) == (f"GPU-{CARD_UUID}", "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）")
         assert calls == []  # 看得到顯卡時不再初始化一次
+
+
+class TestHiddenGpus:
+    def test_cuda_visible_devices_set_to_empty_reads_as_no_gpu(self, monkeypatch, machine):
+        # #406 的驗收用 CUDA_VISIBLE_DEVICES= 讓 PyTorch 看不到顯卡：torch 2.8 回報 CUDA 能用、卻一張卡也沒有。
+        # 照沒有可用的顯卡說，不說 CUDA 初始化失敗（那要使用者重新開機、重裝驅動）
+        fake_torch(monkeypatch, hidden=True)
+
+        assert weights.detect_gpu() == weights.NO_GPU
 
 
 class TestNoNvidiaGpu:

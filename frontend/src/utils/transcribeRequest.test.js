@@ -27,6 +27,12 @@ function singlePayload({ file = untouched(), defaults = DEFAULTS, supports = TAK
 
 const singlePrompt = (options) => singlePayload(options).prompt;
 
+describe('單檔任務帶的裝置（#406）', () => {
+  it('沒有裝置（不是本機、Docker 模式、還沒問到）時帶 null，後端照偵測的結果', () => {
+    expect(singlePayload().device).toBeNull();
+  });
+});
+
 // 送出的提示詞是補充說明：後端把它接在設定頁存的提示詞範本後面，範本由後端從設定讀（#144）
 describe('單檔任務送出的提示詞（補充說明）', () => {
   it('沒有自己設定提示詞的檔案，帶全域提示詞（不必先按 Apply to All）', () => {
@@ -197,7 +203,7 @@ describe('單檔任務送出的內容', () => {
   it('帶所選的供應商與模型，沒設定的欄位用全域預設；沒有提示詞範本的欄位（範本由後端讀）', () => {
     expect(buildSinglePayload({
       serverFilename: 'srv-a.wav', file: untouched(), provider: 'local', model: 'moss-align',
-      defaults: DEFAULTS, supports: NO_PROMPT, sessionId: 's1',
+      defaults: DEFAULTS, supports: NO_PROMPT, sessionId: 's1', device: 'cpu',
     })).toEqual({
       filename: 'srv-a.wav',
       original_filename: 'a.wav',
@@ -209,6 +215,8 @@ describe('單檔任務送出的內容', () => {
       speaker_count: 'auto',
       service_tier: null,
       session_id: 's1',
+      // 裝置選單上顯示的裝置（#406）
+      device: 'cpu',
     });
   });
 });

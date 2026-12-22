@@ -258,6 +258,9 @@ function LocalModelsCard() {
     // 只列、只下載預設模型（MOSS）所需的權重：選用模型（MOSS + Qwen3-ASR、舊版 VibeVoice）不在
     // 選單上，權重也不在這裡下載（#20）
     const requiredWeights = status.models.filter(m => m.required)
+    // 預設用哪個裝置（#406）：沒有可用的顯卡時是 CPU；顯卡和 CPU 都用不了時寫原因，也不必下載模型權重。
+    // 列出每個裝置在 #407
+    const defaultDevice = (status.devices ?? []).find(d => d.id === status.default_device) ?? null
     const handleDownload = async () => {
         setStarting(true)
         setStartError(null)
@@ -283,14 +286,14 @@ function LocalModelsCard() {
                 style={{ border: '1px solid #3a3a5c', height: '100%' }}
             >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {/* 顯卡跑不了時照後端給的原因（沒有顯卡、顯卡不支援）；記憶體低於最低需求只提示（#11） */}
-                    <Text style={{ color: status.gpu_available ? '#2dd4a8' : '#d46a2d', fontSize: 13 }}>
-                        {status.gpu_available
-                            ? `GPU: ${status.gpu_name}${status.gpu_vram_gb ? `（${Math.round(status.gpu_vram_gb)} GB）` : ''}`
-                            : <TextWithLinks text={status.gpu_problem ?? '未偵測到 NVIDIA GPU — 本機轉錄不可用（Gemini 不受影響）'} />}
+                    {/* 顯卡和 CPU 都用不了時照後端給的原因；顯卡記憶體低於最低需求只提示（#11） */}
+                    <Text style={{ color: defaultDevice ? '#2dd4a8' : '#d46a2d', fontSize: 13 }}>
+                        {defaultDevice
+                            ? `預設裝置：${defaultDevice.label}`
+                            : <TextWithLinks text={status.local_problem ?? '這台電腦現在不能用本機轉錄（Gemini 不受影響）'} />}
                     </Text>
-                    {status.vram_notice && (
-                        <Text style={{ color: '#d4a72d', fontSize: 12 }}>{status.vram_notice}</Text>
+                    {defaultDevice?.vram_notice && (
+                        <Text style={{ color: '#d4a72d', fontSize: 12 }}>{defaultDevice.vram_notice}</Text>
                     )}
 
                     {requiredWeights.map(m => (
@@ -331,7 +334,7 @@ function LocalModelsCard() {
                             icon={<Download size={16} />}
                             loading={starting}
                             onClick={() => handleDownload()}
-                            disabled={!status.gpu_available}
+                            disabled={!defaultDevice}
                         >
                             {dl.state === 'failed' ? '重試下載' : `下載模型權重 (~${status.required_size_gb} GB)`}
                         </Button>

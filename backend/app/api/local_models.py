@@ -164,18 +164,33 @@ def _target_repos(model: Optional[str]) -> tuple[str, ...]:
         raise HTTPException(status_code=400, detail=f"不支援的本機模型: {model}") from None
 
 
+def _devices(model: Optional[str], menu: weights.DeviceMenu) -> dict:
+    """裝置選單（#406）：每一列與偵測的預設。畫面照 ``id`` 記住使用者選的，選的用不了時改回 ``default_device``
+    （#402 Q17，前端的 utils/localDevices.js）。停用的列寫原因（``unavailable_reason``）；顯卡記憶體低於最低需求時，
+    那張顯卡附上提示（``vram_notice``，只提示、不擋，#11 Q2），都可以直接顯示給使用者。"""
+    return {
+        "devices": [{
+            "id": option.id,
+            "kind": option.kind,
+            "label": option.label,
+            "available": option.available,
+            "unavailable_reason": option.problem,
+            "vram_notice": vram_notice(model, option.gpu) if option.gpu is not None else None,
+        } for option in menu.options],
+        "default_device": menu.default.id if menu.default is not None else None,
+    }
+
+
 @router.get("/local-models/status")
 def local_models_status():
-    """GPU 與權重狀態；下載進行中時同時回報進度。
+    """裝置與權重狀態；下載進行中時同時回報進度。
 
     ``all_downloaded`` 只看預設模型所需的權重；選用權重以 ``required: false`` 標示。每個權重附上
     Hugging Face 模型卡寫的授權（``license``，照原文）與模型卡的網址（``model_card_url``）。
-    ``gpu_problem`` 是顯卡跑不了本機轉錄的原因與下一步（:func:`weights.gpu_problem`），``vram_notice``
-    是預設模型在這張顯卡上的記憶體提示（#11），都可以直接顯示給使用者。
+    裝置選單見 :func:`_devices`；``local_problem`` 是顯卡和 CPU 都用不了時本機不能轉錄的原因與下一步，
+    可以直接顯示給使用者。
     """
-    gpu = weights.detect_gpu()
-    card = gpu if isinstance(gpu, weights.Gpu) else None
-    problem = weights.gpu_problem(gpu)
+    menu = weights.device_menu(None)
     models = [
         {
             "repo_id": repo,
@@ -190,11 +205,8 @@ def local_models_status():
     download = _download_status()
     return {
         "standalone": get_settings().is_standalone,
-        "gpu_available": problem is None,
-        "gpu_name": card.name if card else None,
-        "gpu_vram_gb": card.vram_gb if card else None,
-        "gpu_problem": problem,
-        "vram_notice": vram_notice(None),
+        **_devices(None, menu),
+        "local_problem": str(menu.problem) if menu.problem is not None else None,
         "hf_home": get_settings().hf_home,
         "default_model": weights.DEFAULT_LOCAL_MODEL,
         "required_size_gb": weights.size_gb(weights.REQUIRED_REPOS),
@@ -212,23 +224,26 @@ def local_readiness(
     model: Optional[str] = Query(None, description="轉錄頁選的本機模型；省略＝預設模型"),
 ):
     """轉錄頁選本機時先問的事（#11）：現在能不能用這個模型轉錄，不能時的原因與 ``reason``
-    （見 :class:`weights.LocalNotReady`），以及顯卡記憶體的提示（只提示、不擋）。
+    （見 :class:`weights.LocalNotReady`），以及裝置選單（#406，見 :func:`_devices`）。
 
-    和轉錄前的檢查是同一套判斷，不載入模型。只在免安裝模式查：Docker 模式的本機轉錄在主機的
-    GPU worker，API 容器看到的不是它的顯卡與模型權重（和設定頁的「測試」相同），回
-    ``checked: false``，轉錄頁不提示也不擋，由任務時的檢查把關。
+    能不能轉錄和用哪個裝置無關：裝置選單裡能用的都能轉，只差所選模型的套件與模型權重；一個都不能用時才不能轉。
+    畫面換裝置不必重問。和轉錄前的檢查是同一套判斷，不載入模型。只在免安裝模式查：Docker 模式的本機轉錄在
+    主機的 GPU worker，API 容器看到的不是它的顯卡與模型權重（和設定頁的「測試」相同），回 ``checked: false``，
+    轉錄頁不提示也不擋、不顯示裝置選單（#402 Q14），由任務時的檢查把關。
     """
     if not get_settings().is_standalone:
         return {"checked": False, "ready": None, "reason": None, "message": None,
-                "vram_notice": None}
+                "devices": [], "default_device": None}
+    menu = weights.device_menu(model)
     try:
-        weights.ensure_local_ready(model)
+        menu.pick()
+        weights.ensure_installed(model)
     except weights.LocalNotReady as e:
         reason, message = e.reason, str(e)
     else:
         reason = message = None
     return {"checked": True, "ready": reason is None, "reason": reason, "message": message,
-            "vram_notice": vram_notice(model)}
+            **_devices(model, menu)}
 
 
 @router.post("/local-models/download")

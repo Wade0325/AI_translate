@@ -87,6 +87,10 @@ export const ERROR_CODES = Object.freeze({
     reason: '顯卡的記憶體不夠',
     nextStep: '關掉其他正在用顯卡的程式（例如遊戲、其他 AI 工具）再重新轉錄，或改用 Gemini。',
   },
+  LOCAL_NOT_ENOUGH_MEMORY: {
+    reason: '記憶體不夠用 CPU 轉錄',
+    nextStep: '原因寫在下面的細節。這台電腦的記憶體總量不夠時，請改用顯卡或 Gemini；轉錄途中不夠時，關掉其他程式再重新轉錄。',
+  },
   // ── 音檔與轉錄結果 ──
   AUDIO_UNREADABLE: {
     reason: '讀不出這個音檔',

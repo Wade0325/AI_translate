@@ -1,4 +1,4 @@
-"""Local ASR 模型權重的單一事實來源：repo 清單、就緒檢查、顯卡偵測。
+"""Local ASR 模型權重的單一事實來源：repo 清單、就緒檢查、顯卡偵測與裝置選單（#406）。
 
 asr.py（推論）與 api/local_models.py（下載管理）都從此模組取常數與檢查，
 避免兩處清單漂移。
@@ -11,12 +11,15 @@ import os
 import platform
 import re
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Callable, TypeVar
 
 from app.core.config import get_settings
+from app.transcription.local import cpu as cpu_detection
+from app.transcription.local.cpu import CPU_MIN_MEMORY_GB, Cpu
+from app.transcription.local.device import CPU, FIRST_GPU, Device
 from app.utils.commands import command_output
 from app.utils.logger import setup_logger
 
@@ -209,12 +212,15 @@ VRAM_UNVERIFIED_GB = 8
 
 @dataclass(frozen=True)
 class Gpu:
-    """這個行程看得到的第一張顯卡（本機轉錄只用它）。"""
+    """這個行程看得到的第一張顯卡（裝置選單只列它，其他顯卡在 #407）。"""
     name: str
     vram_gb: float
     """顯卡記憶體（GiB，取到小數一位）：標示 16 GB 的卡約 16.0，12 GB 的卡約 12.0。"""
     supported: bool
     """這版 torch 跑得動這張卡；它的架構不在 torch 支援的清單裡時是 False（#11 Q4）。"""
+    uuid: str = ""
+    """torch 回報的 UUID（``get_device_properties(i).uuid``）：插拔別的顯卡、改 ``CUDA_VISIBLE_DEVICES`` 都不變，
+    裝置的識別用它（:attr:`DeviceOption.id`），不用會變的編號。"""
 
 
 class LocalNotReady(ValueError):
@@ -223,10 +229,12 @@ class LocalNotReady(ValueError):
     下一步，轉錄頁另外建議改用別的供應商：
 
     - ``no_gpu``、``driver_too_old``、``cuda_init_failed``、``torch_load_failed``：PyTorch 用不了
-      顯卡，見 :class:`GpuUnavailable`（#262）
+      顯卡，見 :class:`GpuUnavailable`（#262）。顯卡和 CPU 都用不了時也用顯卡的原因（#406，見 :func:`menu_for`）
     - ``unsupported_gpu``：目前的 PyTorch 不支援這張顯卡的架構（#11 Q4）
     - ``missing_package``、``package_load_failed``：所選模型要用的套件沒裝，或裝了卻載入失敗，見
       :class:`app.transcription.local.packages.PackageUnavailable`（#311）
+    - ``not_enough_memory``：選了 CPU，這台電腦的記憶體總量卻不夠（#406）
+    - ``unsupported_device``：選的裝置這個請求用不了：隱藏的模型只能用顯卡，或這台電腦沒有那個裝置（#406）
     """
 
     def __init__(self, reason: str, message: str):
@@ -252,6 +260,8 @@ class GpuUnavailable:
     """下一步，例如「更新驅動後重新開啟 Mimiji，或改用 Gemini」。"""
     detail: str = ""
     """PyTorch 回報的原始錯誤（見 :func:`error_summary`），寫進診斷資訊與日誌，不上轉錄頁。"""
+    torch_loaded: bool = True
+    """PyTorch 本身載入得了，只是用不了顯卡；載入失敗時是 False，CPU 也跑不了（#406）。"""
 
     @property
     def message(self) -> str:
@@ -315,10 +325,15 @@ def detect_gpu() -> Gpu | GpuUnavailable:
     cuda = getattr(torch.version, "cuda", None)
     try:
         if torch.cuda.is_available():
+            if torch.cuda.device_count() == 0:
+                # CUDA_VISIBLE_DEVICES 設成空字串（藏起所有顯卡）時，torch 2.8 的 is_available() 照樣是 True，卻一張卡
+                # 也看不到，問第 0 張卡會丟 AssertionError（#406 實測）：照沒有可用的顯卡說
+                return _noted(NO_GPU)
             card = torch.cuda.get_device_properties(0)
             return Gpu(name=str(card.name), vram_gb=round(card.total_memory / 2**30, 1),
                        supported=arch_supported(torch.cuda.get_device_capability(0),
-                                                torch.cuda.get_arch_list()))
+                                                torch.cuda.get_arch_list()),
+                       uuid=str(getattr(card, "uuid", "") or ""))
         if cuda is None:
             return _noted(GpuUnavailable(
                 "torch_load_failed",
@@ -377,18 +392,19 @@ def _torch_load_failed(error: BaseException) -> GpuUnavailable:
     detail = error_summary(error)
     vc_runtime = _vc_runtime_problem()
     if vc_runtime and not _has_nvidia_driver():
-        # 沒有 NVIDIA 驅動時，裝好 VC++ 可轉散發套件本機轉錄也還是不能用：先說顯卡（#304）
+        # 沒有 NVIDIA 驅動的電腦，裝好 VC++ 可轉散發套件就能用 CPU 轉錄（#406；以前說本機不能用、先說顯卡，#304）
         return GpuUnavailable(
-            "no_gpu", "這台電腦沒有可用的 NVIDIA 顯卡（找不到 NVIDIA 驅動）",
-            "可以改用 Gemini；有 NVIDIA 顯卡的話，裝好驅動與 Microsoft Visual C++ 可轉散發套件"
-            f"（{VC_REDIST_URL}）後重新開啟 Mimiji", detail)
+            "torch_load_failed", f"PyTorch 載入失敗：{vc_runtime}",
+            f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，就能用 CPU 轉錄；或改用 Gemini", detail,
+            torch_loaded=False)
     if vc_runtime:
         return GpuUnavailable(
             "torch_load_failed", f"PyTorch 載入失敗：{vc_runtime}",
-            f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，或改用 Gemini", detail)
+            f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，或改用 Gemini", detail, torch_loaded=False)
     return GpuUnavailable(
         "torch_load_failed", "PyTorch 載入失敗",
-        "重新開機後再試；還是一樣的話，請回報問題並附上診斷資訊，或改用 Gemini", detail)
+        "重新開機後再試；還是一樣的話，請回報問題並附上診斷資訊，或改用 Gemini", detail,
+        torch_loaded=False)
 
 
 def _vc_runtime_problem() -> str | None:
@@ -519,21 +535,15 @@ def arch_supported(capability: tuple[int, int], arch_list: list[str]) -> bool:
     return False
 
 
-def _unusable_gpu(gpu: Gpu | GpuUnavailable) -> LocalNotReady:
+def _gpu_unavailable(gpu: Gpu | GpuUnavailable) -> GpuUnavailable | None:
+    """顯卡（:func:`detect_gpu` 的結果）用不了的原因與下一步；跑得了時是 None。裝置選單（:func:`menu_for`）照它，
+    診斷資訊寫同一個 :class:`GpuUnavailable` 的 ``problem``。"""
     if isinstance(gpu, GpuUnavailable):
-        return LocalNotReady(gpu.reason, gpu.message)
+        return gpu
+    if gpu.supported:
+        return None
     # 不在清單裡的通常是太舊的卡，也可能是比這版 torch 新一代的卡，所以不說「太舊」
-    return LocalNotReady("unsupported_gpu", f"目前的 PyTorch 不支援這張顯卡（{gpu.name}），"
-                         "本機轉錄不能用，可以改用 Gemini")
-
-
-def gpu_problem(gpu: Gpu | GpuUnavailable) -> str | None:
-    """這張顯卡（:func:`detect_gpu` 的結果）跑不了本機轉錄的原因與下一步；跑得了時是 None。
-
-    轉錄頁的就緒提示（經 :func:`ensure_local_ready`）與設定頁的本機卡片都照它；診斷資訊寫同一個
-    :class:`GpuUnavailable` 的 ``problem``。
-    """
-    return None if isinstance(gpu, Gpu) and gpu.supported else str(_unusable_gpu(gpu))
+    return GpuUnavailable("unsupported_gpu", f"目前的 PyTorch 不支援這張顯卡（{gpu.name}）", "可以改用 Gemini")
 
 
 def vram_notice(vram_gb: float, single_pass_seconds: float) -> str | None:
@@ -554,16 +564,147 @@ def vram_notice(vram_gb: float, single_pass_seconds: float) -> str | None:
             f"{chunks}各段的說話者編號容易對不上；多人或很長的音檔建議改用 Gemini")
 
 
-def ensure_local_ready(model: str | None = None) -> Gpu:
-    """本機轉錄前的前置檢查（由本機轉接器呼叫）；不符合直接拋 :class:`LocalNotReady`，
-    符合時回傳要用的顯卡。顯卡記憶體不足不在這裡擋（#11 Q2）。
+# ─── 裝置（#406）───────────────────────────────────────────────────────────
 
-    依序查顯卡、所選模型要用的套件（#311）與模型權重。套件排在模型權重前面：套件載入不了時，
-    下載好幾 GB 的模型權重也轉錄不了。
+CPU_ID = "cpu"
+"""CPU 那一列的識別（:attr:`DeviceOption.id`）。"""
+
+
+@dataclass(frozen=True)
+class DeviceOption:
+    """裝置選單的一列（GLOSSARY「裝置」）：這台電腦的一張顯卡或 CPU，以及用它轉錄時模型用的裝置與精度。"""
+    id: str
+    """識別：顯卡是 ``GPU-`` 加 torch 的 UUID（和 nvidia-smi 的寫法相同），CPU 是 :data:`CPU_ID`。轉錄頁記住的、
+    送出任務帶的都是它。"""
+    label: str
+    """選單上的一列，例如「顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）」「CPU｜Intel Core i7-12700K」。"""
+    runs_on: Device
+    """用它轉錄時，MOSS 與強制對齊用的裝置與精度。"""
+    problem: str | None = None
+    """用不了的原因（選單上停用並寫出）；能用時是 None。"""
+    refusal: LocalNotReady | None = field(default=None, compare=False)
+    """用不了卻被選來轉錄時拋的錯（:meth:`DeviceMenu.pick`）；能用時是 None。"""
+    gpu: Gpu | None = None
+    """是顯卡時，偵測到的那張卡（顯卡記憶體的提示照它的記憶體算）；CPU 是 None。"""
+    cpu: Cpu | None = None
+    """是 CPU 時，偵測到的 CPU（轉錄環境記它的型號）；顯卡是 None。"""
+
+    @property
+    def available(self) -> bool:
+        return self.problem is None
+
+    @property
+    def kind(self) -> str:
+        """``gpu`` 或 ``cpu``。"""
+        return "gpu" if self.runs_on.is_gpu else "cpu"
+
+
+@dataclass(frozen=True)
+class DeviceMenu:
+    """這台電腦的裝置選單：``options`` 照畫面的順序（能用的顯卡 → CPU → 停用的）。"""
+    options: tuple[DeviceOption, ...]
+    default: DeviceOption | None
+    """偵測的結果，使用者沒改過時預選它：能用的顯卡，沒有就 CPU；都用不了時是 None。"""
+    problem: LocalNotReady | None = field(default=None, compare=False)
+    """沒有預設時，本機不能轉錄的原因與下一步；有預設時是 None。"""
+
+    def pick(self, device: str | None = None) -> DeviceOption:
+        """轉錄要用的裝置：``device`` 是使用者選的識別（:attr:`DeviceOption.id`），None 是沒選、用偵測的結果。
+
+        選的裝置用不了、或這台電腦沒有它時拋 :class:`LocalNotReady`，不悄悄換成別的裝置（#402 Q13 的精神：
+        換裝置會換掉速度與轉錄環境）；沒選、又都用不了時也拋。
+        """
+        if device is None:
+            if self.default is None:
+                assert self.problem is not None
+                raise _copy(self.problem)
+            return self.default
+        option = next((option for option in self.options if option.id == device), None)
+        if option is None:
+            raise LocalNotReady("unsupported_device", f"這台電腦沒有所選的裝置（{device}），請重新選擇裝置")
+        if option.refusal is not None:
+            raise _copy(option.refusal)
+        return option
+
+
+def _copy(error: LocalNotReady) -> LocalNotReady:
+    """同一個錯每次拋一個新的，traceback 才不會越疊越長。"""
+    return LocalNotReady(error.reason, str(error))
+
+
+def menu_for(gpu: Gpu | GpuUnavailable, cpu: Cpu, *, model: str | None, standalone: bool) -> DeviceMenu:
+    """照偵測的結果（:func:`detect_gpu`、:func:`app.transcription.local.cpu.detect`）列出 ``model`` 的裝置選單；
+    純函式，不碰 torch 與 Windows。
+
+    ``standalone`` 是免安裝模式。Docker 模式照舊只用顯卡、不顯示裝置選單（#402 Q14）：CPU 從來不是預設，主機的
+    GPU worker 沒有顯卡時照舊說明原因。但明確選了 CPU 時照用：評測指令（``python -m tools.eval transcribe``）用
+    預設的設定跑，``app_mode`` 預設是 docker，不這樣的話評測選不了 CPU（#413 的 CPU 基準）。
     """
-    gpu = detect_gpu()
-    if not isinstance(gpu, Gpu) or not gpu.supported:
-        raise _unusable_gpu(gpu)
+    model = normalize_model(model)
+    gpu_problem = _gpu_unavailable(gpu)
+    gpus = []
+    if isinstance(gpu, Gpu) and gpu_problem is None:
+        gpus.append(DeviceOption(f"GPU-{gpu.uuid}", f"顯卡｜{gpu.name}（{round(gpu.vram_gb)} GB）", FIRST_GPU,
+                                 gpu=gpu))
+    cpu_problem = _cpu_unusable(gpu_problem, cpu, model)
+    cpu_option = (DeviceOption(CPU_ID, f"CPU｜{cpu.name}", CPU, cpu=cpu) if cpu_problem is None
+                  else DeviceOption(CPU_ID, f"CPU｜{cpu.name}", CPU, *cpu_problem, cpu=cpu))
+    options = (*gpus, cpu_option)
+    cpu_is_a_default = standalone and model == MOSS_ALIGN
+    default = next((option for option in (*gpus, *([cpu_option] if cpu_is_a_default else []))
+                    if option.available), None)
+    if default is not None:
+        return DeviceMenu(options, default)
+    assert gpu_problem is not None  # 能用的顯卡一定是預設
+    return DeviceMenu(options, None, _nothing_usable(gpu_problem, cpu, cpu_is_a_default))
+
+
+def _cpu_unusable(gpu_problem: GpuUnavailable | None, cpu: Cpu, model: str) -> tuple[str, LocalNotReady] | None:
+    """CPU 用不了時：選單上寫的原因，以及被選來轉錄時拋的錯；用得了時是 None。"""
+    if gpu_problem is not None and not gpu_problem.torch_loaded:
+        # PyTorch 本身載入失敗：CPU 也跑不了，原因與下一步和顯卡的相同
+        return gpu_problem.problem, LocalNotReady(gpu_problem.reason, gpu_problem.message)
+    if model != MOSS_ALIGN:
+        # 另外兩個隱藏的模型照舊只在顯卡上跑（Q14）：Qwen3-ASR 與 VibeVoice 的階段寫死顯卡
+        problem = f"這個模型（{model}）只能用顯卡轉錄"
+        return problem, LocalNotReady("unsupported_device", f"{problem}，不能選 CPU")
+    if not cpu.has_enough_memory:
+        need, have = CPU_MIN_MEMORY_GB, cpu.nominal_memory_gb
+        return (f"記憶體不夠：需要約 {need} GB，這台電腦有 {have} GB",
+                LocalNotReady("not_enough_memory", f"記憶體不夠用 CPU 轉錄（需要約 {need} GB，這台電腦有 "
+                                                   f"{have} GB），請改選其他裝置或改用 Gemini"))
+    return None
+
+
+def _nothing_usable(gpu: GpuUnavailable, cpu: Cpu, cpu_is_a_default: bool) -> LocalNotReady:
+    """沒有預設的裝置：原因照舊是顯卡的（錯誤碼不變）；CPU 本來可以接手、卻因為記憶體不夠才不行時，訊息另外寫出來。"""
+    if cpu_is_a_default and gpu.torch_loaded and not cpu.has_enough_memory:
+        return LocalNotReady(gpu.reason, (
+            f"{gpu.problem}，記憶體也不夠用 CPU 轉錄（需要約 {CPU_MIN_MEMORY_GB} GB，這台電腦有 "
+            f"{cpu.nominal_memory_gb} GB），本機轉錄不能用，{gpu.next_step}"))
+    return LocalNotReady(gpu.reason, gpu.message)
+
+
+def device_menu(model: str | None = None) -> DeviceMenu:
+    """這台電腦這個模型的裝置選單：偵測顯卡（會 import torch）與 CPU，交給 :func:`menu_for`。"""
+    return menu_for(detect_gpu(), cpu_detection.detect(), model=model, standalone=get_settings().is_standalone)
+
+
+def ensure_local_ready(model: str | None = None, device: str | None = None) -> DeviceOption:
+    """本機轉錄前的前置檢查（由本機轉接器呼叫）；不符合直接拋 :class:`LocalNotReady`，符合時回傳要用的裝置。
+    ``device`` 是使用者選的裝置（:attr:`DeviceOption.id`），None 是沒選、用偵測的結果（:meth:`DeviceMenu.pick`）。
+    顯卡記憶體不足不在這裡擋（#11 Q2）。
+
+    依序查裝置、所選模型要用的套件（#311）與模型權重（:func:`ensure_installed`）。
+    """
+    option = device_menu(model).pick(device)
+    ensure_installed(model)
+    return option
+
+
+def ensure_installed(model: str | None = None) -> None:
+    """所選模型要用的套件（#311）與模型權重都在；缺了拋 :class:`LocalNotReady`。套件排在模型權重前面：套件載入
+    不了時，下載好幾 GB 的模型權重也轉錄不了。和用哪個裝置無關。"""
     from app.transcription.local import packages  # 它用到這個模組的模型名稱，在這裡才匯入，免得互相匯入
     unavailable = packages.problem(model)
     if unavailable:
@@ -571,7 +712,6 @@ def ensure_local_ready(model: str | None = None) -> Gpu:
     missing = missing_repos(model)
     if missing:
         raise LocalNotReady("missing_weights", _missing_weights_message(model, missing))
-    return gpu
 
 
 def require_package(package: Package) -> ModuleType:

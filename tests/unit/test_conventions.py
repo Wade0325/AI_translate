@@ -177,8 +177,9 @@ USER_FACING_ERRORS = {
         "訊息固定是 PLAINTEXT_API_KEY_MESSAGE，不帶金鑰（#16 Q8b）"),
     "LocalNotReady": (
         "backend/app/transcription/local/weights.py",
-        "訊息是固定句子，只帶顯卡名稱、驅動與 PyTorch 的版本號、缺少的模型權重的 repo 名稱，以及"
-        "匯入不了的套件或模組名稱（#11、#262、#311）；PyTorch 與套件的原始錯誤不放進訊息"),
+        "訊息是固定句子，只帶顯卡名稱、驅動與 PyTorch 的版本號、缺少的模型權重的 repo 名稱、"
+        "匯入不了的套件或模組名稱，以及裝置選單上的裝置（顯卡與 CPU 的型號、請求帶的裝置識別、記憶體總量的 GB 數）"
+        "（#11、#262、#311、#406）；PyTorch 與套件的原始錯誤不放進訊息"),
     "SpeakerNameTaken": (
         "backend/app/repositories/correction_repository.py",
         "訊息是固定句子，只帶同一個任務裡已經用了這個名稱的說話者編號與它的名稱，都是使用者自己在這個"

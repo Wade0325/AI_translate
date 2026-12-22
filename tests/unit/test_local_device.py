@@ -10,8 +10,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.provider.base import ProgressAndCancel, TranscribeRequest
+from app.core.config import get_settings
 from app.transcription.local import asr, moss, weights
-from app.transcription.local.device import Device
+from app.transcription.local.device import FIRST_GPU, Device
 from app.transcription.local.provider import local_provider
 from tests.support import fake_local_models as fake
 from tests.support.synthetic_audio import synthetic_audio
@@ -40,9 +41,9 @@ def transcribe(audio: Path, device: Device) -> dict:
 
 @pytest.fixture
 def adapter(monkeypatch):
-    """本機的轉接器（moss-align）；轉錄前的檢查當成都過了（tests/unit/test_gpu_detection.py 測它）。"""
-    monkeypatch.setattr(weights, "ensure_local_ready",
-                        lambda model: weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True))
+    """本機的轉接器（moss-align），用第一張顯卡；轉錄前的檢查當成都過了（tests/unit/test_gpu_detection.py 測它）。"""
+    monkeypatch.setattr(weights, "ensure_local_ready", lambda model, device=None: weights.DeviceOption(
+        "GPU-test", "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）", FIRST_GPU))
     return local_provider(weights.MOSS_ALIGN)
 
 
@@ -172,6 +173,71 @@ class TestOnTheCpu:
 
         assert calls.aligner_load == {"device_map": "cpu", "dtype": fake.FLOAT32}
         assert [(inputs.device, inputs.dtype) for inputs in calls.aligner_inputs] == [("cpu", fake.FLOAT32)]
+
+
+class TestTheAdapterUsesTheChosenDevice:
+    """本機的轉接器照使用者選的裝置跑（#406）：選 CPU 時 MOSS 與強制對齊在 CPU 上用 float32 跑，單次長度用 CPU 固定的
+    長度；沒選時照偵測的結果。偵測換成假的（tests/unit/test_local_devices.py 測選單的規則）。"""
+
+    @pytest.fixture(autouse=True)
+    def _standalone_without_gpu_problems(self, monkeypatch):
+        monkeypatch.setattr(get_settings(), "app_mode", "standalone")
+        monkeypatch.setattr(weights, "repo_is_ready", lambda repo: True)
+
+    def test_choosing_the_cpu_runs_both_models_on_the_cpu_in_float32(self, monkeypatch, audio):
+        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True,
+                                                                       uuid="c4a26d6e"))
+        calls = fake.install(monkeypatch, gpus=0)
+
+        local_provider(weights.MOSS_ALIGN, device="cpu").transcribe(
+            audio, TranscribeRequest(model=weights.MOSS_ALIGN, source_lang="ja"), progress())
+
+        assert (calls.moss.device, calls.moss.dtype) == ("cpu", fake.FLOAT32)
+        assert calls.aligner_load == {"device_map": "cpu", "dtype": fake.FLOAT32}
+        assert calls.cuda == []
+
+    def test_moss_features_are_float32_on_the_cpu(self, monkeypatch, audio):
+        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        calls = fake.install(monkeypatch, gpus=0)
+
+        local_provider(weights.MOSS_ALIGN, device="cpu").transcribe(
+            audio, TranscribeRequest(model=weights.MOSS_ALIGN, source_lang="ja"), progress())
+
+        # 不開 autocast，輸入特徵要和模型同一個精度
+        assert calls.moss_inputs["input_features"].dtype == fake.FLOAT32
+
+    def test_moss_features_are_left_as_they_are_on_the_gpu(self, monkeypatch, audio, adapter):
+        calls = fake.install(monkeypatch, gpus=1)
+
+        adapter.transcribe(audio, TranscribeRequest(model=weights.MOSS_ALIGN, source_lang="ja"), progress())
+
+        # 顯卡在 bf16 的 autocast 裡算，特徵照處理器給的（和改動前一樣，顯卡的輸出才不變）
+        assert calls.moss_inputs["input_features"].dtype == fake.FEATURES
+
+    def test_on_the_cpu_the_single_pass_length_is_fixed(self, monkeypatch):
+        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+
+        capabilities = local_provider(weights.MOSS_ALIGN, device="cpu").capabilities()
+
+        # 暫定 5 分鐘（#409 定案）：每台用 CPU 的電腦切法都一樣（#402 Q6）
+        assert capabilities[weights.MOSS_ALIGN].single_pass_seconds == 300
+
+    def test_without_a_choice_it_uses_what_was_detected(self, monkeypatch, audio):
+        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        calls = fake.install(monkeypatch, gpus=0)
+
+        local_provider(weights.MOSS_ALIGN).transcribe(
+            audio, TranscribeRequest(model=weights.MOSS_ALIGN, source_lang="ja"), progress())
+
+        assert calls.moss.device == "cpu"
+
+    def test_a_hidden_model_on_the_cpu_is_refused(self, monkeypatch):
+        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+
+        with pytest.raises(weights.LocalNotReady) as caught:
+            local_provider(weights.MOSS_QWEN, device="cpu")
+
+        assert caught.value.reason == "unsupported_device"
 
 
 class TestSinglePassLength:

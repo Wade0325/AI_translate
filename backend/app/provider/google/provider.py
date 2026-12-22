@@ -469,8 +469,10 @@ class GeminiProvider:
         *,
         client: Any = None,
         sleep: Callable[[float], None] = time.sleep,
+        device: Optional[str] = None,
     ):
-        """client 沒給時用 api_key 建立 google-genai 用戶端；測試傳入假的用戶端與 sleep。
+        """client 沒給時用 api_key 建立 google-genai 用戶端；測試傳入假的用戶端與 sleep。``device``（本機的裝置，
+        見 :meth:`app.provider.registry.ProviderFactory.__call__`）不理會：Gemini 在雲端轉錄。
 
         Raises:
             ApiKeyMissingError: 沒有 API 金鑰。
@@ -495,8 +497,8 @@ class GeminiProvider:
         return {model: _capabilities() for model in MODELS}
 
     @staticmethod
-    def check_ready(model: str, api_key: str) -> str:
-        """設定頁的「測試」：用金鑰連一次 Gemini API（列出模型），結果和所選的模型無關。"""
+    def check_ready(model: str, api_key: str, *, device: Optional[str] = None) -> str:
+        """設定頁的「測試」：用金鑰連一次 Gemini API（列出模型），結果和所選的模型、裝置無關。"""
         status = GeminiClient(api_key=api_key).test_connection()
         if not status.success:
             raise ValueError(status.message or "測試失敗，但未提供具體原因。")

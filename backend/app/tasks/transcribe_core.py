@@ -69,4 +69,5 @@ def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> T
         target_lang=params.target_lang,
         session_id=params.session_id,
         prompt=prompt,
+        device=params.device,
     )

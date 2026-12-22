@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.provider.base import ProviderInfo
-from app.transcription.local import weights
+from app.transcription.local import cpu, weights
 from app.services.api_keys import mask_api_key
 from tests.support.fake_provider import FAKE_MODEL
 
@@ -277,7 +277,7 @@ def local_machine(monkeypatch):
 
 
 class TestLocalTestChecksGpuAndWeights:
-    """本機的「測試」：不必有金鑰，和轉錄前的檢查一樣查顯卡與所選模型的模型權重（#145）。"""
+    """本機的「測試」：不必有金鑰，和轉錄前的檢查一樣查裝置與所選模型的模型權重（#145、#406）。"""
 
     def test_ready_names_the_gpu_and_the_model(self, client: TestClient, local_machine):
         response = press_test(client, "local", "moss-align")
@@ -285,7 +285,7 @@ class TestLocalTestChecksGpuAndWeights:
         assert response.status_code == 200
         assert response.json() == {
             "success": True,
-            "message": "本機已就緒：顯卡 Test GPU，MOSS-Transcribe-Diarize 的模型權重都已下載",
+            "message": "本機已就緒：顯卡｜Test GPU（16 GB），MOSS-Transcribe-Diarize 的模型權重都已下載",
         }
 
     def test_names_the_weights_the_chosen_model_still_lacks(
@@ -296,13 +296,15 @@ class TestLocalTestChecksGpuAndWeights:
         assert data["success"] is False
         assert "Qwen/Qwen3-ASR-1.7B-hf" in data["message"]
 
-    def test_not_ready_without_an_nvidia_gpu(self, client: TestClient, local_machine):
+    def test_not_ready_without_a_gpu_or_enough_memory_for_the_cpu(
+            self, client: TestClient, local_machine, monkeypatch):
         local_machine.gpu = None
+        monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Intel Core i5-8250U", memory_gb=8.0))
 
         data = press_test(client, "local", "moss-align").json()
 
         assert data["success"] is False
-        assert "NVIDIA 顯卡" in data["message"]
+        assert "NVIDIA 顯卡" in data["message"] and "記憶體也不夠用 CPU 轉錄" in data["message"]
 
     def test_docker_mode_says_it_cannot_check_the_gpu_worker(
             self, client: TestClient, local_machine, monkeypatch):

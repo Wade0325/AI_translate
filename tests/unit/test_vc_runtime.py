@@ -63,17 +63,16 @@ class TestMissing:
 
         assert weights.detect_gpu().problem == MISSING
 
-    def test_without_nvidia_driver_the_card_comes_first(self, system32):
-        # 裝好 VC++ 之後本機轉錄也還是不能用：先說顯卡，下一步兩樣都寫
+    def test_without_nvidia_driver_it_says_what_is_missing_and_that_the_cpu_will_work(self, system32):
+        # 沒有顯卡的電腦裝好 VC++ 之後就能用 CPU 轉錄（#406）：寫缺什麼，不再先說沒有顯卡
         (system32 / "nvcuda.dll").unlink()
 
         gpu = weights.detect_gpu()
 
-        assert gpu.reason == "no_gpu"
+        assert gpu.reason == "torch_load_failed"
         assert gpu.message == (
-            "這台電腦沒有可用的 NVIDIA 顯卡（找不到 NVIDIA 驅動），本機轉錄不能用，可以改用 Gemini；"
-            "有 NVIDIA 顯卡的話，裝好驅動與 Microsoft Visual C++ 可轉散發套件"
-            "（https://aka.ms/vc14/vc_redist.x64.exe）後重新開啟 Mimiji")
+            f"{MISSING}，本機轉錄不能用，從 https://aka.ms/vc14/vc_redist.x64.exe 下載安裝後重新開啟 Mimiji，"
+            "就能用 CPU 轉錄；或改用 Gemini")
         assert gpu.detail.startswith("OSError:")
 
 

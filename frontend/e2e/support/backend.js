@@ -56,12 +56,23 @@ export const PROVIDERS = [
     },
 ]
 
+/** 裝置選單的一列（GET /setting/local-models/readiness 的 devices，#406）：這台電腦的顯卡與 CPU。 */
+export const GPU_DEVICE = {
+    id: 'GPU-c4a26d6e-f99e-efda-2728-7682d6d22d21', kind: 'gpu', label: '顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）',
+    available: true, unavailable_reason: null, vram_notice: null,
+}
+export const CPU_DEVICE = {
+    id: 'cpu', kind: 'cpu', label: 'CPU｜Intel Core i7-12700K', available: true, unavailable_reason: null, vram_notice: null,
+}
+
 /**
- * GET /setting/local-models/readiness：免安裝模式的回應（checked: true）。預設的路由用的是
- * Docker 模式的回應（沒有查），轉錄頁不提示也不擋；要模擬這台電腦的狀況時用這個組。
+ * GET /setting/local-models/readiness：免安裝模式的回應（checked: true），預設是有一張顯卡的電腦（顯卡與 CPU 都能用，
+ * 預選顯卡）。預設的路由用的是 Docker 模式的回應（沒有查），轉錄頁不提示也不擋、不列裝置；要模擬這台電腦的狀況時用
+ * 這個組。
  */
 export const readiness = (fields) => ({
-    checked: true, ready: true, reason: null, message: null, vram_notice: null, ...fields,
+    checked: true, ready: true, reason: null, message: null,
+    devices: [GPU_DEVICE, CPU_DEVICE], default_device: GPU_DEVICE.id, ...fields,
 })
 
 /** 後端回給畫面的金鑰只有遮罩值（前後 4 碼），明文不會出現在任何回應裡。 */
@@ -116,10 +127,10 @@ const DEFAULT_ROUTES = {
     'GET /upload/limits': UPLOAD_LIMITS,
     'GET /setting/models/google': GOOGLE_CONFIG,
     'GET /setting/models/local': { provider: 'Local', apiKeys: [], model: null, prompt: null },
-    // Docker 模式的回應：設定頁不顯示本機模型權重的卡片，轉錄頁不問這台電腦能不能轉錄（#11）
+    // Docker 模式的回應：設定頁不顯示本機模型權重的卡片，轉錄頁不問這台電腦能不能轉錄（#11）、不列裝置（#406）
     'GET /setting/local-models/status': { standalone: false },
     'GET /setting/local-models/readiness': {
-        checked: false, ready: null, reason: null, message: null, vram_notice: null,
+        checked: false, ready: null, reason: null, message: null, devices: [], default_device: null,
     },
     'GET /local-data': LOCAL_DATA,
     'GET /history/usage': { daily: [], by_model: [], pricing: [] },

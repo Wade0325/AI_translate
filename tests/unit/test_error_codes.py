@@ -149,6 +149,10 @@ def test_network_errors(error):
     ("missing_weights", ErrorCode.LOCAL_MISSING_WEIGHTS),
     ("missing_package", ErrorCode.LOCAL_PACKAGE_MISSING),
     ("package_load_failed", ErrorCode.LOCAL_PACKAGE_LOAD_FAILED),
+    # 選了 CPU、記憶體總量不夠（#406）
+    ("not_enough_memory", ErrorCode.LOCAL_NOT_ENOUGH_MEMORY),
+    # 選的裝置這個請求用不了：隱藏的模型只能用顯卡、這台電腦沒有那個裝置（#406）
+    ("unsupported_device", ErrorCode.UNSUPPORTED_REQUEST),
 ])
 def test_local_not_ready(reason, code):
     assert describe(LocalNotReady(reason, "本機還不能轉錄")) == Failure(code, "本機還不能轉錄")
@@ -162,6 +166,17 @@ def test_gpu_out_of_memory():
     # 舊版 torch：訊息寫著 out of memory 的 RuntimeError
     old = RuntimeError("CUDA error: out of memory")
     assert describe(old).code == ErrorCode.LOCAL_OUT_OF_MEMORY
+
+
+@pytest.mark.parametrize("error", [
+    # torch 2.8 在 CPU 上配置不到記憶體時的原文（c10/core/impl/alloc_cpu.cpp），不含 out of memory
+    RuntimeError("[enforce fail at alloc_cpu.cpp:121] data. DefaultCPUAllocator: not enough memory: "
+                 "you tried to allocate 1073741824 bytes."),
+    MemoryError(),  # Python 自己配置不到記憶體
+], ids=["torch", "python"])
+def test_cpu_out_of_memory_is_not_an_internal_error(error):
+    # 程式地圖的陷阱 7：以前落到 INTERNAL（「發生了非預期的錯誤」）。寫的是記憶體，不是顯卡記憶體
+    assert describe(error).code == ErrorCode.LOCAL_NOT_ENOUGH_MEMORY
 
 
 # ── 送出任務、任務 ──
@@ -233,7 +248,7 @@ def test_error_code_values_are_unchanged():
         "GEMINI_UNAVAILABLE", "GEMINI_BLOCKED", "GEMINI_REQUEST_FAILED", "NETWORK",
         "LOCAL_NO_GPU", "LOCAL_UNSUPPORTED_GPU", "LOCAL_MISSING_WEIGHTS", "LOCAL_OUT_OF_MEMORY",
         "LOCAL_DRIVER_TOO_OLD", "LOCAL_CUDA_INIT_FAILED", "LOCAL_TORCH_LOAD_FAILED",
-        "LOCAL_PACKAGE_MISSING", "LOCAL_PACKAGE_LOAD_FAILED",
+        "LOCAL_PACKAGE_MISSING", "LOCAL_PACKAGE_LOAD_FAILED", "LOCAL_NOT_ENOUGH_MEMORY",
         "AUDIO_UNREADABLE", "NO_TRANSCRIPT",
         "UNSUPPORTED_REQUEST", "UPLOAD_MISSING", "SUBMIT_FAILED",
         "INTERRUPTED", "DATABASE", "BATCH_FAILED", "INTERNAL",
