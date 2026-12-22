@@ -8,7 +8,8 @@ import pytest
 
 from app.api import local_models
 from app.core.config import get_settings
-from app.transcription.local import cpu, weights
+from app.transcription.local import cpu, displays, weights
+from app.transcription.local.displays import DisplayAdapter
 from app.utils import power_status
 
 STATUS_URL = "/api/v1/setting/local-models/status"
@@ -32,8 +33,8 @@ def fake_env(monkeypatch):
             started.append(list(self.args[0]))
 
     monkeypatch.setattr(weights, "repo_is_ready", lambda repo: repo in ready)
-    monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu(
-        "Test GPU", 16.0, True, uuid="11111111-2222-3333-4444-555555555555"))
+    monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu(
+        "Test GPU", 16.0, True, uuid="11111111-2222-3333-4444-555555555555"),))
     monkeypatch.setattr(local_models.threading, "Thread", FakeThread)
     monkeypatch.setattr(local_models.shutil, "disk_usage",
                         lambda path: type("U", (), {"free": 500 * 1024 ** 3})())
@@ -255,7 +256,8 @@ class TestModelCardLicense:
 
 
 def use_gpu(monkeypatch, gpu):
-    monkeypatch.setattr(weights, "detect_gpu", lambda: gpu)
+    """PyTorch 看得到 ``gpu`` 這張顯卡；給 :class:`weights.GpuUnavailable` 時是整台電腦用不了顯卡。"""
+    monkeypatch.setattr(weights, "detect_gpus", lambda: gpu if isinstance(gpu, weights.GpuUnavailable) else (gpu,))
 
 
 def use_cpu(monkeypatch, name, memory_gb):
@@ -266,8 +268,32 @@ TEST_GPU_ID = "GPU-11111111-2222-3333-4444-555555555555"
 GTX_980 = weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False, uuid="99999999-2222-3333-4444-555555555555")
 
 
+def two_cards_and_intel_graphics(monkeypatch):
+    """一台有兩張 NVIDIA 顯卡（torch 的 0 號 12 GB、1 號 24 GB）與 Intel 內顯的電腦：Windows 的顯示卡清單也列出這三張。"""
+    monkeypatch.setattr(weights, "detect_gpus", lambda: (
+        weights.Gpu("NVIDIA GeForce RTX 3060", 12.0, True, uuid="3060", index=0, pci_bus=1, pci_device=0),
+        weights.Gpu("NVIDIA GeForce RTX 4090", 24.0, True, uuid="4090", index=1, pci_bus=2, pci_device=0)))
+    monkeypatch.setattr(displays, "detect", lambda: (
+        DisplayAdapter("NVIDIA GeForce RTX 3060", "nvidia", pci_bus=1, pci_device=0),
+        DisplayAdapter("Intel UHD Graphics 770", "intel", pci_bus=0, pci_device=2),
+        DisplayAdapter("NVIDIA GeForce RTX 4090", "nvidia", pci_bus=2, pci_device=0)))
+
+
+EVERY_DEVICE = [
+    ("GPU-4090", "gpu", "顯卡｜NVIDIA GeForce RTX 4090（24 GB）", True, None),
+    ("GPU-3060", "gpu", "顯卡｜NVIDIA GeForce RTX 3060（12 GB）", True, None),
+    ("cpu", "cpu", "CPU｜Test CPU", True, None),
+    ("display-1", "gpu", "顯卡｜Intel UHD Graphics 770", False, "不支援：本機只能用 NVIDIA 顯卡"),
+]
+""":func:`two_cards_and_intel_graphics` 的裝置選單：能用的顯卡（顯卡記憶體大的在前）→ CPU → 停用的（#407）。"""
+
+
+def rows(body: dict) -> list[tuple]:
+    return [(d["id"], d["kind"], d["label"], d["available"], d["unavailable_reason"]) for d in body["devices"]]
+
+
 class TestStatus:
-    """設定頁的本機卡片：這台電腦的裝置與預設用哪一個（#406；全部列出在 #407）。"""
+    """設定頁的本機卡片：這台電腦的裝置與預設用哪一個（#406、#407）。"""
 
     @pytest.fixture(autouse=True)
     def standalone(self, monkeypatch):
@@ -279,6 +305,14 @@ class TestStatus:
         assert [device["id"] for device in body["devices"]] == [TEST_GPU_ID, "cpu"]
         assert body["default_device"] == TEST_GPU_ID
         assert body["local_problem"] is None
+
+    def test_lists_every_device_of_this_computer(self, client, fake_env, monkeypatch):
+        two_cards_and_intel_graphics(monkeypatch)
+
+        body = client.get(STATUS_URL).json()
+
+        assert rows(body) == EVERY_DEVICE
+        assert body["default_device"] == "GPU-4090"
 
     def test_without_a_usable_gpu_the_default_is_the_cpu(self, client, fake_env, monkeypatch):
         # torch 不支援這張顯卡（#11 Q4）：CPU 照樣能用，本機不是不能用
@@ -317,6 +351,13 @@ class TestReadiness:
                  "unavailable_reason": None, "vram_notice": None},
             ],
             "default_device": TEST_GPU_ID}
+
+    def test_every_card_and_the_intel_graphics_are_listed(self, client, fake_env, monkeypatch):
+        two_cards_and_intel_graphics(monkeypatch)
+
+        body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
+
+        assert (body["ready"], rows(body), body["default_device"]) == (True, EVERY_DEVICE, "GPU-4090")
 
     def test_without_a_gpu_the_cpu_is_ready(self, client, fake_env, monkeypatch):
         use_gpu(monkeypatch, weights.NO_GPU)
@@ -371,6 +412,15 @@ class TestReadiness:
         assert "低於 8 GB" in gpu["vram_notice"] and "約 12 分鐘一段" in gpu["vram_notice"]
         assert cpu_row["vram_notice"] is None
 
+    def test_a_card_pytorch_does_not_support_is_disabled_without_a_memory_notice(self, client, fake_env, monkeypatch):
+        use_gpu(monkeypatch, GTX_980)
+
+        body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
+
+        assert [(d["id"], d["available"], d["unavailable_reason"], d["vram_notice"]) for d in body["devices"]] == [
+            ("cpu", True, None, None),
+            ("GPU-99999999-2222-3333-4444-555555555555", False, "目前的 PyTorch 不支援這張顯卡", None)]
+
     def test_docker_mode_does_not_check_the_api_container(self, client, fake_env, monkeypatch):
         # Docker 模式的本機轉錄在主機的 GPU worker，API 容器看到的不是它的顯卡；畫面也不顯示裝置選單（#402 Q14）
         monkeypatch.setattr(get_settings(), "app_mode", "docker")
@@ -422,7 +472,7 @@ class TestPower:
         def no_detection(*args, **kwargs):
             raise AssertionError("問電源狀態時偵測了裝置或查了模型權重")
 
-        monkeypatch.setattr(weights, "detect_gpu", no_detection)
+        monkeypatch.setattr(weights, "detect_gpus", no_detection)
         monkeypatch.setattr(weights, "repo_is_ready", no_detection)
         monkeypatch.setattr(power_status, "read_windows_power_status", lambda: (0, 1))
 

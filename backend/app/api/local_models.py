@@ -166,9 +166,10 @@ def _target_repos(model: Optional[str]) -> tuple[str, ...]:
 
 
 def _devices(model: Optional[str], menu: weights.DeviceMenu) -> dict:
-    """裝置選單（#406）：每一列與偵測的預設。畫面照 ``id`` 記住使用者選的，選的用不了時改回 ``default_device``
-    （#402 Q17，前端的 utils/localDevices.js）。停用的列寫原因（``unavailable_reason``）；顯卡記憶體低於最低需求時，
-    那張顯卡附上提示（``vram_notice``，只提示、不擋，#11 Q2），都可以直接顯示給使用者。"""
+    """裝置選單（#406、#407）：每一列與偵測的預設，照畫面的順序（能用的顯卡 → CPU → 停用的）。畫面照 ``id`` 記住使用者
+    選的，選的用不了時改回 ``default_device``（#402 Q17，前端的 utils/localDevices.js）。停用的列寫原因
+    （``unavailable_reason``）；能用的顯卡的記憶體低於最低需求時，那張顯卡附上提示（``vram_notice``，只提示、不擋，
+    #11 Q2），都可以直接顯示給使用者。"""
     return {
         "devices": [{
             "id": option.id,
@@ -176,7 +177,8 @@ def _devices(model: Optional[str], menu: weights.DeviceMenu) -> dict:
             "label": option.label,
             "available": option.available,
             "unavailable_reason": option.problem,
-            "vram_notice": vram_notice(model, option.gpu) if option.gpu is not None else None,
+            "vram_notice": (vram_notice(model, option.gpu) if option.gpu is not None and option.available
+                            else None),
         } for option in menu.options],
         "default_device": menu.default.id if menu.default is not None else None,
     }

@@ -299,7 +299,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="輸出資料夾：寫 <音檔名稱>.lrc 與 <音檔名稱>.manifest.json，已經有時拒絕；"
                         "不能是標準答案的資料夾")
     p.add_argument("--device", help="本機的裝置，和轉錄頁的「裝置」選單是同一個選項（#406）：cpu，或顯卡的識別 "
-                                    "GPU-<uuid>；不給時照這台電腦偵測的結果（有能用的顯卡就用顯卡）")
+                                    "GPU-<uuid>（nvidia-smi -L 列出的，只留那一張顯卡）；不給時照這台電腦偵測的結果"
+                                    "（有能用的顯卡就用顯卡）")
     p.add_argument("--yes", action="store_true", help="不停下來確認已經停掉其他使用顯卡的工作")
     p.set_defaults(fn=cmd_transcribe)
 

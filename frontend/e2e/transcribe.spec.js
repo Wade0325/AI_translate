@@ -867,6 +867,52 @@ test('沒有可用的顯卡：選單只有 CPU 並預選它，可以按 Start，
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: 'cpu' })])
 })
 
+test('好幾張顯卡的電腦：每張顯卡一列，CPU 之後列出停用的內顯並寫原因（#407）', async ({ page, mockBackend }) => {
+    const big = { ...GPU_DEVICE, id: 'GPU-5e1c0e6c', label: '顯卡｜NVIDIA GeForce RTX 4090（24 GB）' }
+    const intel = {
+        id: 'display-1', kind: 'gpu', label: '顯卡｜Intel UHD Graphics 770', available: false,
+        unavailable_reason: '不支援：本機只能用 NVIDIA 顯卡', vram_notice: null,
+    }
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': readiness({
+                devices: [big, GPU_DEVICE, CPU_DEVICE, intel], default_device: big.id,
+            }),
+        },
+    })
+    await page.goto('/transcribe')
+
+    // 能用的顯卡（顯卡記憶體大的在前）→ CPU → 停用的；預選顯卡記憶體最大的那張
+    const device = page.getByLabel('裝置')
+    await expect(device).toHaveValue(big.id)
+    await expect(device.getByRole('option')).toHaveText([
+        big.label, GPU_DEVICE.label, CPU_DEVICE.label, '顯卡｜Intel UHD Graphics 770（不支援：本機只能用 NVIDIA 顯卡）'])
+    await expect(device.getByRole('option', { name: /Intel UHD Graphics 770/ })).toBeDisabled()
+    // 原生的選單照最長的選項撐寬：停用的那幾列寫了原因比較長，選單不跟著撐寬、把同一列的其他選單擠到下一行
+    expect((await device.boundingBox()).width).toBeLessThanOrEqual(360)
+})
+
+test('就緒檢查還沒回來就按 Start：送出的請求帶記住的裝置，不照偵測的預設（#407）', async ({ page, mockBackend }) => {
+    // 就緒檢查一直不回來（例如第一次要載入 PyTorch 與模型的套件，要等好幾秒）
+    const backend = await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': () => new Promise(() => {}),
+            'POST /upload': { filename: 'meeting_1.wav' },
+        },
+        transcribe: (request, send) => send(transcriptionMessages(request).completed),
+    })
+    // 上次在這台有顯卡的電腦上改選了 CPU
+    // eslint-disable-next-line no-restricted-syntax -- 測試先放使用者改選過的裝置識別 cpu，不是金鑰
+    await page.addInitScript(() => localStorage.setItem('ai_translate_last_device', '"cpu"'))
+    await page.goto('/transcribe')
+    await addAudio(page)
+
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    await expect(page.getByText('轉錄完成')).toBeVisible()
+    expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ provider: 'local', device: 'cpu' })])
+})
+
 test('改選的裝置會記住；記住的裝置跑不了時改回偵測的結果（#402 Q17）', async ({ page, mockBackend }) => {
     const answer = { current: readiness({}) }
     await mockBackend({ routes: { 'GET /setting/local-models/readiness': () => answer.current } })

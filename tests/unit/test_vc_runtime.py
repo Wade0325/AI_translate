@@ -1,7 +1,7 @@
 """沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）的 Windows 電腦，本機轉錄說清楚原因與下一步（#304）。
 
 免安裝版只附 vcruntime140*.dll，torch 要的 msvcp140.dll、vcomp140.dll 從 System32 載入。從
-:func:`weights.detect_gpu` 觀察：torch 換成載入失敗的假 torch，System32 換成測試的資料夾。
+:func:`weights.detect_gpus` 觀察：torch 換成載入失敗的假 torch，System32 換成測試的資料夾。
 啟動器（tools/launcher.cs）與 start.bat（tools/portable/start.py）在啟動伺服器前做同一個檢查：
 三邊的清單、版本與連結要相同。
 """
@@ -47,7 +47,7 @@ def install(folder: Path, version: tuple[int, int] | None, monkeypatch) -> None:
 
 class TestMissing:
     def test_missing_runtime_says_where_to_download_it(self, system32):
-        gpu = weights.detect_gpu()
+        gpu = weights.detect_gpus()
 
         assert gpu.reason == "torch_load_failed"
         assert gpu.message == f"{MISSING}，本機轉錄不能用，{INSTALL}"
@@ -61,13 +61,13 @@ class TestMissing:
         install(system32, (14, 44), monkeypatch)
         (system32 / dll).unlink()
 
-        assert weights.detect_gpu().problem == MISSING
+        assert weights.detect_gpus().problem == MISSING
 
     def test_without_nvidia_driver_it_says_what_is_missing_and_that_the_cpu_will_work(self, system32):
         # 沒有顯卡的電腦裝好 VC++ 之後就能用 CPU 轉錄（#406）：寫缺什麼，不再先說沒有顯卡
         (system32 / "nvcuda.dll").unlink()
 
-        gpu = weights.detect_gpu()
+        gpu = weights.detect_gpus()
 
         assert gpu.reason == "torch_load_failed"
         assert gpu.message == (
@@ -80,7 +80,7 @@ class TestVersion:
     def test_old_runtime_says_both_versions(self, system32, monkeypatch):
         install(system32, (14, 29), monkeypatch)
 
-        gpu = weights.detect_gpu()
+        gpu = weights.detect_gpus()
 
         assert gpu.reason == "torch_load_failed"
         assert gpu.message == (
@@ -91,12 +91,12 @@ class TestVersion:
     def test_recent_runtime_is_not_blamed(self, system32, monkeypatch, version):
         install(system32, version, monkeypatch)
 
-        assert weights.detect_gpu().problem == "PyTorch 載入失敗"
+        assert weights.detect_gpus().problem == "PyTorch 載入失敗"
 
     def test_unreadable_version_is_not_called_old(self, system32, monkeypatch):
         install(system32, None, monkeypatch)
 
-        assert weights.detect_gpu().problem == "PyTorch 載入失敗"
+        assert weights.detect_gpus().problem == "PyTorch 載入失敗"
 
     def test_the_minimum_was_checked_for_the_shipped_torch(self):
         # 最低版本是照 torch 2.8.0+cu128（Windows）的 DLL 由 linker 14.38 連結查的：

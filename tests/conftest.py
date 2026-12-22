@@ -312,6 +312,15 @@ def test_cpu(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_display_adapters(monkeypatch):
+    """測試不讀跑測試那台電腦的 Windows 顯示卡清單（#407）：裝置選單沒有 Intel、AMD 顯卡那幾列，CI 的 runner 與開發的
+    電腦結果相同。要列出它們的測試自己再換 ``displays.detect``。"""
+    from app.transcription.local import displays
+
+    monkeypatch.setattr(displays, "detect", lambda: ())
+
+
+@pytest.fixture(autouse=True)
 def gpu_asked_afresh():
     """每個測試重新問顯卡：任務記轉錄環境時，同一個行程只問一次顯卡（#343），前一個測試換上的假 torch
     問到的顯卡不留給下一個測試。"""

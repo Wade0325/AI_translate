@@ -36,6 +36,10 @@ const selectStyle = {
     fontSize: 12,
 }
 
+// 原生的選單照最長的選項撐寬：裝置選單停用的那幾列接著寫原因（例如 Intel 顯卡，#407），比顯卡的名稱長很多。限制寬度，
+// 選著的顯卡名稱照常放得下，打開時每一列照樣寫全，同一列的其他選單不會被擠到下一行
+const deviceSelectStyle = { ...selectStyle, maxWidth: 360, textOverflow: "ellipsis" }
+
 export default function TranscribePage() {
     const {
         fileList,
@@ -302,7 +306,7 @@ export default function TranscribePage() {
                                     aria-label="裝置"
                                     value={device ?? ""}
                                     onChange={(e) => chooseDevice(e.target.value)}
-                                    style={selectStyle}
+                                    style={deviceSelectStyle}
                                 >
                                     {device === null && <option value="">沒有能用的裝置</option>}
                                     {devices.map((option) => (

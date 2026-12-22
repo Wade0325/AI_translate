@@ -270,8 +270,8 @@ def local_machine(monkeypatch):
     machine = SimpleNamespace(
         gpu="Test GPU", downloaded=set(weights.REQUIRED_REPOS))
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
-    monkeypatch.setattr(weights, "detect_gpu",
-                        lambda: weights.Gpu(machine.gpu, 16.0, True) if machine.gpu else weights.NO_GPU)
+    monkeypatch.setattr(weights, "detect_gpus",
+                        lambda: (weights.Gpu(machine.gpu, 16.0, True),) if machine.gpu else weights.NO_GPU)
     monkeypatch.setattr(weights, "repo_is_ready", lambda repo: repo in machine.downloaded)
     return machine
 

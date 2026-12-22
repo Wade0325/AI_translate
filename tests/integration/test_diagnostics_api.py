@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.database.models import TranscriptionLog
-from app.transcription.local import cpu, packages, weights
+from app.transcription.local import cpu, displays, packages, weights
+from app.transcription.local.displays import DisplayAdapter
 from app.services import diagnostics
 
 URL = "/api/v1/diagnostics"
@@ -30,8 +31,8 @@ FFMPEG_OUTPUT = ("ffmpeg version n7.1.1-20250101 Copyright (c) 2000-2025 the FFm
 def machine(monkeypatch):
     """一台 Windows 11、RTX 4080、驅動 576.02 的電腦，預設模型的權重已下載、選用的沒有。
 
-    回傳可以改的狀態：``gpu``、``ready``（已下載的權重）與 ``commands``（指令 → 標準輸出，
-    None 是找不到或失敗）。
+    回傳可以改的狀態：``gpu``（一張顯卡、好幾張顯卡的 tuple，或整台電腦用不了顯卡的原因）、``ready``（已下載的
+    權重）與 ``commands``（指令 → 標準輸出，None 是找不到或失敗）。
     """
     state = {
         "gpu": weights.Gpu("NVIDIA GeForce RTX 4080", 15.99, True),
@@ -46,7 +47,8 @@ def machine(monkeypatch):
     monkeypatch.setattr(diagnostics, "package", lambda name: {"version": {
         "torch": "2.8.0+cu128", "transformers": "5.13.0", "moss-transcribe-diarize": "0.1.0",
         "google-genai": "2.6.0"}[name], "source": None})
-    monkeypatch.setattr(weights, "detect_gpu", lambda: state["gpu"])
+    monkeypatch.setattr(weights, "detect_gpus", lambda: (
+        state["gpu"] if isinstance(state["gpu"], (weights.GpuUnavailable, tuple)) else (state["gpu"],)))
     monkeypatch.setattr(weights, "repo_is_ready", lambda repo: repo in state["ready"])
     monkeypatch.setattr(diagnostics, "ffmpeg_bin", lambda: "ffmpeg")
     for module in (diagnostics, weights):  # weights 問 nvidia-smi，diagnostics 問 ffmpeg
@@ -88,7 +90,8 @@ class TestStandalone:
             "- 套件：torch 2.8.0+cu128、transformers 5.13.0、moss-transcribe-diarize 0.1.0、"
             "google-genai 2.6.0",
             "- NVIDIA 驅動：576.02",
-            "- 顯卡：NVIDIA GeForce RTX 4080（16 GB）",
+            "- 裝置：顯卡｜NVIDIA GeForce RTX 4080（16 GB）",
+            "- 裝置：CPU｜Test CPU",
             "- CPU：Test CPU，記憶體 32 GB",
             "- 預設裝置：顯卡｜NVIDIA GeForce RTX 4080（16 GB）",
             "- 本機模型的套件：都載入得了",
@@ -201,9 +204,49 @@ class TestStandalone:
 
         lines = report(client).splitlines()
 
-        assert "- 顯卡：NVIDIA GeForce GTX 970（4 GB，目前的 PyTorch 不支援這張顯卡）" in lines
+        assert "- 裝置：顯卡｜NVIDIA GeForce GTX 970（4 GB）（目前的 PyTorch 不支援這張顯卡）" in lines
         # 跑不了的卡沒有記憶體的提示（和轉錄頁相同）
         assert not any(line.startswith("- 顯卡記憶體") for line in lines)
+
+    def test_every_device_of_the_menu_on_its_own_line(self, client, machine, standalone, monkeypatch):
+        # 和轉錄頁的裝置選單同一份清單、同樣的文字（#407）；顯卡記憶體的提示接在那張卡的下一行
+        machine["gpu"] = (
+            weights.Gpu("NVIDIA GeForce RTX 4090", 24.0, True, uuid="4090", index=0, pci_bus=1, pci_device=0),
+            weights.Gpu("NVIDIA GeForce RTX 3050", 6.0, True, uuid="3050", index=1, pci_bus=2, pci_device=0))
+        monkeypatch.setattr(displays, "detect", lambda: (
+            DisplayAdapter("NVIDIA GeForce RTX 4090", "nvidia", pci_bus=1, pci_device=0),
+            DisplayAdapter("Intel UHD Graphics 770", "intel", pci_bus=0, pci_device=2)))
+
+        lines = report(client).splitlines()
+
+        start = lines.index("- NVIDIA 驅動：576.02") + 1
+        notice = "- 顯卡記憶體：顯卡記憶體 6 GB，低於 8 GB"
+        shown = [notice if line.startswith(notice) else line for line in lines[start:start + 7]]
+        assert shown == [
+            "- 裝置：顯卡｜NVIDIA GeForce RTX 4090（24 GB）",
+            "- 裝置：顯卡｜NVIDIA GeForce RTX 3050（6 GB）",
+            notice,
+            "- 裝置：CPU｜Test CPU",
+            "- 裝置：顯卡｜Intel UHD Graphics 770（不支援：本機只能用 NVIDIA 顯卡）",
+            "- CPU：Test CPU，記憶體 32 GB",
+            "- 預設裝置：顯卡｜NVIDIA GeForce RTX 4090（24 GB）",
+        ]
+
+    def test_a_card_pytorch_cannot_use_is_listed_with_how_to_fix_it(self, client, machine, standalone, monkeypatch):
+        machine["gpu"] = weights.GpuUnavailable(
+            "driver_too_old", "NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上）",
+            "更新驅動後重新開啟 Mimiji，或改用 Gemini",
+            card_problem="NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上），更新驅動後重新開啟 Mimiji")
+        monkeypatch.setattr(displays, "detect", lambda: (
+            DisplayAdapter("NVIDIA GeForce GTX 1060 6GB", "nvidia", pci_bus=1, pci_device=0),))
+
+        lines = report(client).splitlines()
+
+        # 整台電腦的原因照舊寫在「顯卡」那一行
+        assert "- 顯卡：NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上）" in lines
+        assert ("- 裝置：顯卡｜NVIDIA GeForce GTX 1060 6GB（NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上），"
+                "更新驅動後重新開啟 Mimiji）") in lines
+        assert "- 預設裝置：CPU｜Test CPU" in lines
 
     def test_vram_below_the_minimum(self, client, machine, standalone):
         machine["gpu"] = weights.Gpu("NVIDIA GeForce RTX 3060 Ti", 8.0, True)
