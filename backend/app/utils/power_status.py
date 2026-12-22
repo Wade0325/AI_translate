@@ -1,6 +1,9 @@
-"""這台電腦現在是不是在用電池（#410）：轉錄頁選 CPU 時，正在用電池就建議接上電源（#402 Q11）。
+"""這台電腦的電源狀態：從後端讀 Windows 的，只用標準函式庫。
 
-從後端讀 Windows 的電源狀態，不靠瀏覽器：使用者的瀏覽器可能是 Firefox，沒有電池的 API。只用標準函式庫。
+- 現在是不是在用電池（#410）：轉錄頁選 CPU 時，正在用電池就建議接上電源（#402 Q11）。不靠瀏覽器：使用者的瀏覽器
+  可能是 Firefox，沒有電池的 API。
+- 是不是新式待命（#411）：新式待命的筆電用電池時，本機有任務在跑就連螢幕也要求亮著（#402 Q29，
+  :mod:`app.runtime.keep_awake`）。
 """
 
 from __future__ import annotations
@@ -15,6 +18,9 @@ NO_SYSTEM_BATTERY = 128
 
 BATTERY_FLAG_UNKNOWN = 255
 """``BatteryFlag``：讀不到電池的狀態（每個位元都是 1，所以不能只看 :data:`NO_SYSTEM_BATTERY`）。"""
+
+SYSTEM_POWER_CAPABILITIES = 4
+"""``CallNtPowerInformation`` 的 ``SystemPowerCapabilities``：讀 ``SYSTEM_POWER_CAPABILITIES``。"""
 
 
 def runs_on_battery(ac_line_status: int, battery_flag: int) -> bool:
@@ -58,3 +64,51 @@ def read_windows_power_status() -> tuple[int, int] | None:
     except (OSError, AttributeError):
         return None
     return status.ACLineStatus, status.BatteryFlag
+
+
+def modern_standby() -> bool:
+    """這台電腦用新式待命（Modern Standby）；讀不到、不是 Windows 時是 False。
+
+    用新式待命還是傳統的睡眠（S3）由硬體與韌體決定，換一種要重灌 Windows，app 執行途中不會變。
+    """
+    return read_windows_aoac() is True
+
+
+def read_windows_aoac() -> bool | None:
+    """Windows 的 ``CallNtPowerInformation(SystemPowerCapabilities)`` 回報的 ``AoAc``：系統支援 S0 低電源閒置，也就是
+    新式待命。呼叫失敗、不是 Windows 時是 None。不需要系統管理員。
+    https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-system_power_capabilities
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class BatteryReportingScale(ctypes.Structure):  # BATTERY_REPORTING_SCALE
+        _fields_ = [("Granularity", wintypes.DWORD), ("Capacity", wintypes.DWORD)]
+
+    class SystemPowerCapabilities(ctypes.Structure):  # SYSTEM_POWER_CAPABILITIES，照 winnt.h，共 76 位元組
+        # BOOLEAN 與 BYTE 都是無號的一個位元組，用 c_ubyte（見上面的 SystemPowerStatus）；SYSTEM_POWER_STATE 是 enum
+        _fields_ = [(name, ctypes.c_ubyte) for name in (
+            "PowerButtonPresent", "SleepButtonPresent", "LidPresent", "SystemS1", "SystemS2", "SystemS3",
+            "SystemS4", "SystemS5", "HiberFilePresent", "FullWake", "VideoDimPresent", "ApmPresent",
+            "UpsPresent", "ThermalControl", "ProcessorThrottle", "ProcessorMinThrottle",
+            "ProcessorMaxThrottle", "FastSystemS4", "Hiberboot", "WakeAlarmPresent", "AoAc",
+            "DiskSpinDown", "HiberFileType", "AoAcConnectivitySupported")] + [
+            ("spare3", ctypes.c_ubyte * 6), ("SystemBatteriesPresent", ctypes.c_ubyte),
+            ("BatteriesAreShortTerm", ctypes.c_ubyte), ("BatteryScale", BatteryReportingScale * 3)] + [
+            (name, ctypes.c_int) for name in (
+                "AcOnLineWake", "SoftLidWake", "RtcWake", "MinDeviceWakeState", "DefaultLowLatencyWake")]
+
+    try:
+        powrprof = ctypes.WinDLL("powrprof")
+        powrprof.CallNtPowerInformation.argtypes = [ctypes.c_int, ctypes.c_void_p, wintypes.ULONG,
+                                                    ctypes.c_void_p, wintypes.ULONG]
+        powrprof.CallNtPowerInformation.restype = ctypes.c_long  # NTSTATUS，0 是成功
+        capabilities = SystemPowerCapabilities()
+        if powrprof.CallNtPowerInformation(SYSTEM_POWER_CAPABILITIES, None, 0, ctypes.byref(capabilities),
+                                           ctypes.sizeof(capabilities)) != 0:
+            return None
+    except (OSError, AttributeError):
+        return None
+    return bool(capabilities.AoAc)

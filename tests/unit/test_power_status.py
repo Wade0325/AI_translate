@@ -3,6 +3,10 @@
 Windows 的 ``GetSystemPowerStatus`` 回報兩個值：``ACLineStatus``（0 沒接電源、1 接著電源、255 不知道）與 ``BatteryFlag``
 （位元旗標：1 電量高、2 低、4 極低、8 充電中、128 沒有電池；255 讀不到電池的狀態）。
 https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-system_power_status
+
+這台電腦是不是新式待命（#411）：新式待命的筆電用電池時，本機有任務在跑就連螢幕也要求亮著（#402 Q29）。看 Windows 的
+``CallNtPowerInformation(SystemPowerCapabilities)`` 回報的 ``AoAc``（支援 S0 低電源閒置）。
+https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-system_power_capabilities
 """
 import sys
 
@@ -53,3 +57,24 @@ def test_reads_the_power_status_of_this_windows_machine():
 def test_other_systems_never_run_on_battery():
     assert power_status.read_windows_power_status() is None
     assert not power_status.on_battery()
+
+
+@pytest.mark.parametrize(("aoac", "expected"), [(True, True), (False, False), (None, False)],
+                         ids=["新式待命", "傳統的睡眠（S3）", "讀不到"])
+def test_says_whether_windows_reports_modern_standby(monkeypatch, aoac, expected):
+    # 讀不到時當成不是：螢幕照樣會關
+    monkeypatch.setattr(power_status, "read_windows_aoac", lambda: aoac)
+    assert power_status.modern_standby() is expected
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="CallNtPowerInformation 只有 Windows 有")
+def test_reads_whether_this_windows_machine_uses_modern_standby():
+    # 不需要系統管理員。維護者的桌機讀到 False，和 powercfg /a 的「待命 (S0 低電源閒置)：系統韌體不支援」一致
+    assert isinstance(power_status.read_windows_aoac(), bool)
+
+
+def test_other_systems_never_use_modern_standby(monkeypatch):
+    # 例如 Docker 模式的容器（Linux）：不碰 Windows 的 API
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert power_status.read_windows_aoac() is None
+    assert not power_status.modern_standby()
