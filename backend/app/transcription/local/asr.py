@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
 from app.core.error_codes import ErrorCode, TaskFailedError
-from app.transcription.local import model_process, packages
+from app.transcription.local import cpu, model_process, packages
 # HF_HOME 由 weights 模組（權重單一事實來源）於 import 時設定
 from app.transcription.local.weights import (  # noqa: F401 — re-export 供既有引用
     ALIGNER_MODEL_ID,
@@ -185,8 +185,8 @@ class _MossJob:
 def _moss_on_the_cpu(wav_path: Path, progress: ProgressAndCancel, device: Device) -> MossOutput:
     """用 CPU 時，MOSS 在獨立的行程裡跑，跑完就結束（#408、#402 Q9）：記憶體一定全部還回去，按取消直接結束行程。
 
-    分段轉錄的每一段（含接續段）都從這裡起一個 MOSS 的行程：每段開始前要看的事（#409：可用的記憶體不夠時在進度
-    提示）掛在這裡。"""
+    分段轉錄的每一段（含接續段）都從這裡起一個 MOSS 的行程；起之前看可用的記憶體的是呼叫端
+    （:func:`_notice_if_memory_is_low`），提示才涵蓋同一段的強制對齊。"""
     return model_process.run(_moss_in_its_process, _MossJob(wav_path, device), progress, name="MOSS")
 
 
@@ -196,6 +196,27 @@ def _moss_in_its_process(job: _MossJob, child: model_process.Child) -> MossOutpu
     from app.transcription.local import moss
 
     return moss.transcribe(job.wav, device=job.device, status_callback=child.progress.report, loaded=child.loaded)
+
+
+LOW_MEMORY_NOTICE = "其他程式佔用了很多記憶體，轉錄可能很慢，關掉一些程式會快一點"
+"""用 CPU 時，每段開始前可用的記憶體不夠的提示（#402 Q20 的原文，#409）：照樣轉。"""
+
+
+def _notice_if_memory_is_low(progress: ProgressAndCancel, device: Device) -> bool:
+    """用 CPU 時，每段開始前（起 MOSS 的行程之前）可用的記憶體放不下 MOSS 的行程，就設提示（:meth:`ProgressAndCancel.notice`），
+    回傳設了沒有；呼叫端在這一段結束時拿掉。畫面只顯示最新一則進度，提示要跟著這一段之後的每一則才一直看得到。
+
+    只在這裡看：那時伺服器與瀏覽器已經算在用掉的裡面，MOSS 的行程是一段裡最大的；強制對齊的行程比較小，不另外看
+    （#404）。用顯卡時不看。"""
+    if device.is_gpu:
+        return False
+    available = cpu.memory().available_gb
+    if not cpu.available_memory_is_low(available):
+        return False
+    logger.info(f"可用的記憶體 {available:.1f} GB，低於 {cpu.CPU_LOW_AVAILABLE_MEMORY_GB} GB：提示其他程式佔用了很多記憶體，"
+                "照樣轉")
+    progress.notice(LOW_MEMORY_NOTICE)
+    return True
 
 
 def _entries_from_segments(segments: List[dict]) -> List[dict]:
@@ -516,6 +537,7 @@ def transcribe_with_local_models(
     wav: Optional[Path] = None
     covered_until: Optional[float] = None
     truncated = False
+    noticed = False
 
     try:
         progress.report("本機模型：準備音訊...")
@@ -523,6 +545,8 @@ def transcribe_with_local_models(
         progress.raise_if_cancelled()
 
         if use_moss:
+            # 每段開始前看可用的記憶體（#409）：提示和下面這一則同時出現，跟著這一段的每一則進度
+            noticed = _notice_if_memory_is_low(progress, device)
             progress.report("本機模型：MOSS 轉錄與說話者分離中...")
             output = _run_moss(wav, progress, device)
             segments, covered_until, truncated = output.segments, output.covered_until, output.truncated
@@ -566,5 +590,8 @@ def transcribe_with_local_models(
             "truncated": truncated,
         }
     finally:
+        if noticed:
+            # 這一段結束（含失敗與取消）就拿掉：下一段夠了就不再提示，結束的檔案卡上也不留著
+            progress.notice(None)
         if wav:
             wav.unlink(missing_ok=True)

@@ -122,15 +122,25 @@ class ProgressAndCancel:
     分段轉錄與轉接器只收到它，不另外收 callable。轉接器在自己的檢查點呼叫
     :meth:`raise_if_cancelled`，本機轉接器另用 :meth:`cancel_requested` 產生停止生成的條件。
     沒有檢查點的轉接器照樣跑完時，任務生命週期仍把任務記為已取消、不採用結果。
+
+    畫面只顯示最新一則進度，只報一次的提示會被下一則蓋掉；要一直看得到的提示用 :meth:`notice`。
     """
 
-    def __init__(self, report: Callable[[str], None], cancel_requested: Callable[[], bool]):
+    def __init__(self, report: Callable[[str], None], cancel_requested: Callable[[], bool],
+                 notice: Optional[Callable[[Optional[str]], None]] = None):
         self._report = report
         self._cancel_requested = cancel_requested
+        self._notice = notice
 
     def report(self, text: str) -> None:
         """回報一則進度文字。"""
         self._report(text)
+
+    def notice(self, text: Optional[str]) -> None:
+        """設一則提示：從下一則進度起，每則進度都帶著它，直到換掉或拿掉（``None``）。例如本機用 CPU、可用的記憶體
+        不夠時，那一段轉錄的整段期間都提示（#409）。建立時沒給 ``notice`` 的（例如評測工具）不記。"""
+        if self._notice is not None:
+            self._notice(text)
 
     def cancel_requested(self) -> bool:
         """使用者是否已要求取消這個任務。"""

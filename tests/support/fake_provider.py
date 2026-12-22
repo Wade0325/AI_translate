@@ -156,6 +156,9 @@ class FakeProvider:
         self.cancelled = 0
         # 每一段轉錄經進度與取消物件回報的進度文字
         self.reports: List[str] = []
+        # 每一段轉錄開始時設的提示（ProgressAndCancel.notice，像本機用 CPU、可用的記憶體不夠時，#409）：這一段的進度
+        # 都帶著它，這一段結束時拿掉；None 是不設
+        self.notice: Optional[str] = None
         # 每一段轉錄回報的用量（輸入、輸出 token）與實際用到的處理模式；失敗的回應照樣帶用量，
         # 和 Gemini 的回應被阻擋時一樣照樣收費
         self.usage: Tuple[int, int] = (0, 0)
@@ -221,6 +224,15 @@ class FakeProvider:
     ) -> TranscriptionTaskResult:
         self._received(audio_path)
         self.prompts.append(request.prompt)
+        if self.notice is None:
+            return self._transcribed(audio_path, progress)
+        progress.notice(self.notice)
+        try:
+            return self._transcribed(audio_path, progress)
+        finally:
+            progress.notice(None)
+
+    def _transcribed(self, audio_path: Path, progress: ProgressAndCancel) -> TranscriptionTaskResult:
         self.started.set()
         for text in self.reports:
             progress.report(text)

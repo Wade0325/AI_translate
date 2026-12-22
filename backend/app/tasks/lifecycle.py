@@ -182,7 +182,9 @@ class TaskLifecycle:
         # 開始時記下的轉錄環境與提示詞（:meth:`_start`）；接回的任務沒有
         self._started: Optional[dict] = None
         self._records = TranscriptionLogRepository()
-        self._progress = ProgressAndCancel(self._report, self._cancel_requested)
+        # 轉接器設的提示（:meth:`ProgressAndCancel.notice`）：處理中的廣播都帶著它，直到拿掉
+        self._notice: Optional[str] = None
+        self._progress = ProgressAndCancel(self._report, self._cancel_requested, self._set_notice)
 
     @classmethod
     def resume(cls, task_uuid: str, *, file_path: Optional[str],
@@ -545,7 +547,12 @@ class TaskLifecycle:
 
     # ── 進度與廣播 ────────────────────────────────────────────────
     def _report(self, text: str) -> None:
-        self._publish(text, TaskStatus.PROCESSING)
+        # 提示放在另一個欄位（progress_notice），畫面寫在檔案卡下方；只跟著處理中的廣播，結束的宣告不帶
+        notice = {"progress_notice": self._notice} if self._notice else None
+        self._publish(text, TaskStatus.PROCESSING, extra=notice)
+
+    def _set_notice(self, text: Optional[str]) -> None:
+        self._notice = text
 
     def _cancel_requested(self) -> bool:
         return run_mode.get().is_cancel_requested(self._task.file_uid)
@@ -554,12 +561,15 @@ class TaskLifecycle:
         self._publish(outcome.text, outcome.status, outcome.broadcast_result, outcome.failure)
 
     def _publish(self, text: str, status: TaskStatus, result: Optional[dict] = None,
-                 failure: Optional[Failure] = None) -> None:
-        """狀態廣播；失敗時另外帶錯誤碼與細節（``error_code``、``error_message``，和任務紀錄同名）。"""
+                 failure: Optional[Failure] = None, extra: Optional[dict] = None) -> None:
+        """狀態廣播；失敗時另外帶錯誤碼與細節（``error_code``、``error_message``，和任務紀錄同名）。``extra`` 是另外
+        併進訊息的欄位（處理中的提示）。"""
         task = self._task
-        extra = {"batch_id": task.batch_id} if task.batch_id else {}
+        fields = {"batch_id": task.batch_id} if task.batch_id else {}
         if failure is not None:
-            extra.update(failure.fields())
+            fields.update(failure.fields())
+        if extra:
+            fields.update(extra)
         publish_status(
             task.client_id,
             self._task_uuid,
@@ -567,7 +577,7 @@ class TaskLifecycle:
             status_code=status,
             file_uid=task.file_uid,
             result_data=result,
-            extra=extra or None,
+            extra=fields or None,
         )
 
     # ── 小工具 ────────────────────────────────────────────────────
