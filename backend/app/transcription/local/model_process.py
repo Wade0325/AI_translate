@@ -18,7 +18,7 @@ import signal
 import sys
 import threading
 import time
-from typing import Any, Callable, Iterator, TypeVar
+from typing import Any, Callable, Iterator, NoReturn, TypeVar
 
 from app.core.error_codes import ErrorCode, TaskFailedError
 from app.exceptions import TranscriptionCancelledError
@@ -256,7 +256,13 @@ def _shown(gb: float | None) -> str:
     return "量不到" if gb is None else f"{gb} GB"
 
 
+def _windows_only() -> NoReturn:
+    raise OSError("只有 Windows 有這個系統呼叫")
+
+
 def _kernel32() -> Any:
+    if sys.platform != "win32":
+        _windows_only()
     import ctypes
     from ctypes import wintypes
 
@@ -301,6 +307,8 @@ def _memory_counters_type() -> Any:
 
 def _counters(handle: int, size: int) -> Any:
     """讀 ``size`` bytes 的記憶體計數；讀不到時拋 OSError。"""
+    if sys.platform != "win32":
+        _windows_only()
     import ctypes
 
     counters = _memory_counters_type()()
@@ -367,6 +375,8 @@ def _kill_on_close_job(kernel32: Any) -> int:
     """這個行程的 Kill-on-close Job Object，第一次用時建立。handle 不關：伺服器的行程結束時 Windows 關掉它，裡面的
     子行程跟著結束。另外開 ``DIE_ON_UNHANDLED_EXCEPTION``：子行程當掉時直接結束，不跳出 Windows 的錯誤對話框、等人
     按掉才結束（那樣伺服器會一直等）。"""
+    if sys.platform != "win32":
+        _windows_only()
     import ctypes
     from ctypes import wintypes
 
