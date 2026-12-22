@@ -60,6 +60,15 @@ class TestUsableGpu:
         assert calls == []  # 看得到顯卡時不再初始化一次
 
 
+class TestHiddenGpus:
+    def test_cuda_visible_devices_set_to_empty_reads_as_no_gpu(self, monkeypatch, machine):
+        # #406 的驗收用 CUDA_VISIBLE_DEVICES= 讓 PyTorch 看不到顯卡：torch 2.8 回報 CUDA 能用、卻一張卡也沒有。
+        # 照沒有可用的顯卡說，不說 CUDA 初始化失敗（那要使用者重新開機、重裝驅動）
+        fake_torch(monkeypatch, hidden=True)
+
+        assert weights.detect_gpu() == weights.NO_GPU
+
+
 class TestNoNvidiaGpu:
     def test_no_driver(self, monkeypatch, machine):
         # 沒有 NVIDIA 顯卡的電腦多半是這種：沒有裝 NVIDIA 驅動

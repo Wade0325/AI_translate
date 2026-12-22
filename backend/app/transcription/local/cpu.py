@@ -95,6 +95,8 @@ def _memory_gb() -> float | None:
 def _windows_memory_gb() -> float | None:
     """先讀實際裝了多少（``GetPhysicallyInstalledSystemMemory``，讀主機板的 SMBIOS：16 GB 的電腦就是 16.0）；讀不到時
     （例如某些虛擬機）用 Windows 看得到的總量（``GlobalMemoryStatusEx``，扣掉硬體保留的部分，16 GB 的筆電約 15.7）。"""
+    if sys.platform != "win32":
+        return None
     import ctypes
     from ctypes import wintypes
 

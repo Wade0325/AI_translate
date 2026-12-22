@@ -325,6 +325,10 @@ def detect_gpu() -> Gpu | GpuUnavailable:
     cuda = getattr(torch.version, "cuda", None)
     try:
         if torch.cuda.is_available():
+            if torch.cuda.device_count() == 0:
+                # CUDA_VISIBLE_DEVICES 設成空字串（藏起所有顯卡）時，torch 2.8 的 is_available() 照樣是 True，卻一張卡
+                # 也看不到，問第 0 張卡會丟 AssertionError（#406 實測）：照沒有可用的顯卡說
+                return _noted(NO_GPU)
             card = torch.cuda.get_device_properties(0)
             return Gpu(name=str(card.name), vram_gb=round(card.total_memory / 2**30, 1),
                        supported=arch_supported(torch.cuda.get_device_capability(0),
