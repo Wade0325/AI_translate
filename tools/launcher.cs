@@ -15,8 +15,8 @@
 //   4. 探活 /api/v1/health 後開啟預設瀏覽器
 //   5. 以 Job Object 綁定子行程：關閉視窗（或啟動器被殺）時 uvicorn 一併結束
 //   6. 出錯時不讓視窗直接消失：說明原因、下一步與日誌位置，按任意鍵才關（#268）
-//   7. 有 NVIDIA 驅動、卻沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）時，佈建之前先提示安裝，
-//      不擋啟動（#304）
+//   7. 沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）時，佈建之前先提示安裝，不擋啟動（#304）；
+//      本機轉錄用顯卡或 CPU 都要它，有沒有 NVIDIA 驅動都提示（#412）
 //
 // 日誌：啟動器自己的輸出寫進 data\logs\launcher-YYYY-MM-DD.log，留最近 7 天，和後端的
 // app-YYYY-MM-DD.log（backend/app/utils/logger.py）放在一起；寫之前去識別：使用者家目錄寫成 ~，
@@ -26,7 +26,7 @@
 // 測試用的環境變數（tests/integration/test_launcher.py，使用者不必設）：
 //   AIT_LAUNCHER_HEALTH_TIMEOUT  等伺服器就緒的秒數，預設 180
 //   AIT_LAUNCHER_NO_BROWSER=1    不開瀏覽器，網址照樣印在視窗裡
-//   AIT_LAUNCHER_SYSTEM_DIR      查 VC++ 可轉散發套件與 NVIDIA 驅動時，用這個資料夾代替 System32
+//   AIT_LAUNCHER_SYSTEM_DIR      查 VC++ 可轉散發套件時，用這個資料夾代替 System32
 
 using System;
 using System.Collections.Generic;
@@ -471,8 +471,8 @@ static class Launcher
     // ─── Microsoft Visual C++ 可轉散發套件（#304） ───────────────────────
     // torch 從 System32 載入 msvcp140.dll 等 DLL，免安裝版只附 vcruntime140*.dll。缺了伺服器照樣
     // 起得來、Gemini 照樣能用，只有本機轉錄不能用，所以只提示、不擋。伺服器啟動時才第一次載入
-    // torch：首次佈建之前就說，使用者趁下載時裝好，就不必重新開啟。沒有 NVIDIA 驅動時不說：本機轉錄
-    // 本來就不能用，轉錄頁會說明（weights.py 的 _torch_load_failed 也先說顯卡）。
+    // torch：首次佈建之前就說，使用者趁下載時裝好，就不必重新開啟。每台電腦都查：本機轉錄用顯卡或
+    // CPU 都要載入 torch（#412；以前沒有 NVIDIA 驅動時不說，那時本機只能用顯卡）。
 
     // 有問題時提示安裝，回傳有沒有提示
     static bool WarnVcRuntime()
@@ -481,10 +481,11 @@ static class Launcher
         if (problem == null)
             return false;
         Log.Info("───────────────────────────────────────────────────────");
-        Log.Info(" " + problem + "，本機轉錄不能用。");
+        Log.Info(" " + problem + "。");
+        Log.Info(" 本機轉錄要用它，用顯卡或 CPU 都一樣；只用 Gemini 的話可以不裝。");
         Log.Info(" 請下載安裝（需要系統管理員權限）：" + VcRedistUrl);
         Log.Info(" 在伺服器啟動之前裝好就不必重新開啟；之後才裝的話，裝好後關閉這個視窗，");
-        Log.Info(" 再執行一次 " + ExeName + "。只用 Gemini 的話可以不裝。");
+        Log.Info(" 再執行一次 " + ExeName + "。");
         Log.Info("───────────────────────────────────────────────────────");
         return true;
     }
@@ -498,11 +499,9 @@ static class Launcher
             WarnVcRuntime();
     }
 
-    // 給使用者看的原因；沒有 NVIDIA 驅動，或都沒問題時是 null。讀不到版本時不當成太舊
+    // 給使用者看的原因；都沒問題時是 null。讀不到版本時不當成太舊
     static string VcRuntimeProblem(string system)
     {
-        if (!File.Exists(Path.Combine(system, "nvcuda.dll")))
-            return null;
         foreach (string dll in VcRuntimeDlls)
         {
             if (!File.Exists(Path.Combine(system, dll)))
