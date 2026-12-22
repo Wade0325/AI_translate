@@ -23,6 +23,7 @@ from app.provider.base import (
     TranscribeRequest,
 )
 from app.transcription.local import weights
+from app.transcription.local.device import FIRST_GPU, Device
 from app.services.transcription.models import TranscriptionTaskResult
 
 
@@ -49,11 +50,11 @@ def _single_pass_limit_seconds(model: str) -> float:
     return get_settings().long_audio_split_threshold_seconds
 
 
-def _single_pass_seconds_on_this_gpu(model: str) -> float:
-    """這張顯卡上的單次長度：MOSS 再依顯存收斂（會 import torch）。"""
+def _single_pass_seconds_on(model: str, device: Device) -> float:
+    """在 ``device`` 上的單次長度：MOSS 再依那張顯卡的顯存收斂（會 import torch）。"""
     if weights.is_moss_model(model):
         from app.transcription.local import moss
-        return moss.max_single_pass_seconds()
+        return moss.max_single_pass_seconds(device)
     return _single_pass_limit_seconds(model)
 
 
@@ -113,11 +114,13 @@ class LocalProvider:
         # 先確認 GPU 與所選模型的權重齊備，缺什麼直接以明確訊息失敗（ValueError），
         # 不在任務裡默默下載好幾 GB
         weights.ensure_local_ready(model)
+        # 本機的模型用哪個裝置、什麼精度跑，由轉接器決定、傳給 MOSS 與強制對齊；現在一律是第一張顯卡、bf16
+        self._device = FIRST_GPU
 
     def capabilities(self) -> Dict[str, ModelCapabilities]:
-        """這台機器上的模型能力：分段轉錄照這裡的單次長度切，MOSS 依顯存收斂過。"""
+        """這台機器上的模型能力：分段轉錄照這裡的單次長度切，MOSS 依要用的那張顯卡的顯存收斂過。"""
         return {model: replace(capabilities,
-                               single_pass_seconds=_single_pass_seconds_on_this_gpu(model))
+                               single_pass_seconds=_single_pass_seconds_on(model, self._device))
                 for model, capabilities in _declared_capabilities().items()}
 
     def transcribe(
@@ -127,7 +130,7 @@ class LocalProvider:
         from app.transcription.local.asr import transcribe_with_local_models
 
         return TranscriptionTaskResult.model_validate(transcribe_with_local_models(
-            audio_path, request.source_lang, progress, model=request.model))
+            audio_path, request.source_lang, progress, model=request.model, device=self._device))
 
     def release(self) -> None:
         # 模型與暫存 wav 在每次轉錄結束時就已釋放

@@ -28,7 +28,6 @@ transformers 5.x 在無遮罩時送 GQA → 退回 math kernel，prefill 顯存 
 from __future__ import annotations
 
 import copy
-import gc
 import re
 from collections import deque
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from app.core.config import get_settings
 from app.transcription.local import packages
+from app.transcription.local.device import Device
 from app.transcription.local.weights import (
     MOSS_MODEL_ID,
     load_pretrained,
@@ -187,11 +187,11 @@ def generation_budget(prompt_len: int, duration_seconds: float) -> int:
     return min(max_new_tokens_for(duration_seconds), room)
 
 
-def _total_vram_gib() -> Optional[float]:
+def _total_vram_gib(device: Device) -> Optional[float]:
     try:
         import torch
         if torch.cuda.is_available():
-            return float(torch.cuda.get_device_properties(0).total_memory) / 2**30
+            return float(torch.cuda.get_device_properties(device.name).total_memory) / 2**30
     except Exception:
         pass
     return None
@@ -209,13 +209,17 @@ def single_pass_limit_seconds() -> float:
     return min(cap, (MAX_LENGTH - 1024) / _PASS_TOKENS_PER_SECOND)
 
 
-def max_single_pass_seconds() -> float:
-    """這台機器上 MOSS 單次推論能處理的最長音檔（秒）；更長的檔分段轉錄。
+def max_single_pass_seconds(device: Device) -> float:
+    """MOSS 在 ``device`` 這張顯卡上單次推論能處理的最長音檔（秒）；更長的檔分段轉錄。
 
     依這張顯卡的容量算（:func:`single_pass_seconds_for_vram`）。會 import torch，只在真的要
     轉錄的行程呼叫。
+
+    不是顯卡時報錯：查不到顯卡記憶體時不收斂、拿到設定的上限（約 70 分鐘），CPU 一次放不下，單次長度要另外定。
     """
-    return single_pass_seconds_for_vram(_total_vram_gib())
+    if not device.is_gpu:
+        raise ValueError(f"{device.name} 不是顯卡，單次長度不能照顯卡記憶體算")
+    return single_pass_seconds_for_vram(_total_vram_gib(device))
 
 
 def single_pass_seconds_for_vram(total_gib: Optional[float]) -> float:
@@ -631,16 +635,16 @@ class MossOutput:
 def transcribe(
     wav_path: Path,
     *,
+    device: Device,
     stopping_criteria=None,
     status_callback: Optional[Callable[[str], None]] = None,
 ) -> MossOutput:
-    """對 16 kHz mono wav 跑 MOSS，回傳片段、未解析的輸出文字與擔保轉錄到哪一秒。
+    """在 ``device`` 上對 16 kHz mono wav 跑 MOSS，回傳片段、未解析的輸出文字與擔保轉錄到哪一秒。
 
-    stopping_criteria 由呼叫端傳入（取消旗標）；被中途停下時輸出不完整，
-    呼叫端必須先檢查取消再使用結果。
+    ``device`` 是用的裝置與精度，由呼叫端決定。stopping_criteria 由呼叫端傳入（取消旗標）；被中途停下時
+    輸出不完整，呼叫端必須先檢查取消再使用結果。
     """
     import soundfile as sf
-    import torch
 
     # 匯入不了時寫明是沒裝還是載入失敗（#311）
     require_package(packages.MOSS)
@@ -655,20 +659,19 @@ def transcribe(
     processor = load_pretrained(MOSS_MODEL_ID, MossTranscribeDiarizeProcessor.from_pretrained)
     model = None
     try:
-        # 照官方 README：dtype="auto" 載入後再轉 bf16（直接指定 dtype 反而 OOM，上游 issue #20）
+        # 照官方 README：dtype="auto" 載入後再轉精度（直接指定 dtype 反而 OOM，上游 issue #20）
         model = load_pretrained(
             MOSS_MODEL_ID,
             lambda path: MossTranscribeDiarizeForConditionalGeneration.from_pretrained(
                 path, dtype="auto", attn_implementation=ATTN_IMPLEMENTATION),
-        ).to(dtype=torch.bfloat16).to("cuda").eval()
-        # 推論放在獨立函式裡：返回時輸入特徵、輸出等 GPU 張量都已離開作用域，
-        # 下面的 empty_cache 才真的釋放得掉
+        ).to(dtype=device.torch_dtype()).to(device.name).eval()
+        # 推論放在獨立函式裡：返回時輸入特徵、輸出等張量都已離開作用域，
+        # 下面才真的釋放得掉（顯卡上把閒置的顯存還給驅動）
         text, generated_tokens, max_new_tokens, tags = _generate(
-            model, processor, wav_path, duration, stopping_criteria, status_callback)
+            model, processor, wav_path, duration, stopping_criteria, status_callback, device)
     finally:
         del model
-        gc.collect()
-        torch.cuda.empty_cache()
+        device.free_memory()
 
     parsed = _parse(text, tags)
     incomplete = bool(text[parsed.consumed:].strip())
@@ -687,7 +690,7 @@ RELEASE_IDLE_GIB = 1.0
 
 class _IdleVramRelease:
     """generate 的停止生成條件，但從不停止：每生成 :data:`RELEASE_EVERY_TOKENS` 個 token 看一次，PyTorch
-    保留的顯存比張量用到的多出 :data:`RELEASE_IDLE_GIB` 以上時，把閒置的區段還給驅動
+    在 ``device`` 這張顯卡上保留的顯存比張量用到的多出 :data:`RELEASE_IDLE_GIB` 以上時，把閒置的區段還給驅動
     （``torch.cuda.empty_cache``）。
 
     #326 在 16 GB 的卡上轉立法院質詢（30:42，多人快速對答）：不釋放時生成到 19,712 個 token，張量只用
@@ -697,10 +700,11 @@ class _IdleVramRelease:
     輸出，和釋放時的開頭逐字相同。
     """
 
-    def __init__(self):
+    def __init__(self, device: Device):
         import torch
 
         self._cuda = torch.cuda
+        self._card = device.name
         self._tokens = 0
         self.releases = 0
         """釋放了幾次，寫進 log。"""
@@ -708,15 +712,15 @@ class _IdleVramRelease:
     def __call__(self, input_ids, scores, **kwargs) -> bool:
         self._tokens += 1
         if self._tokens % RELEASE_EVERY_TOKENS == 0:
-            idle = self._cuda.memory_reserved() - self._cuda.memory_allocated()
+            idle = self._cuda.memory_reserved(self._card) - self._cuda.memory_allocated(self._card)
             if idle > RELEASE_IDLE_GIB * 2 ** 30:
                 self._cuda.empty_cache()
                 self.releases += 1
         return False
 
 
-def _vram_peaks() -> str:
-    """這個行程到目前為止 PyTorch 配置過與保留過的最大顯存，寫進 log。
+def _vram_peaks(device: Device) -> str:
+    """這個行程到目前為止 PyTorch 在 ``device`` 這張顯卡上配置過與保留過的最大顯存，寫進 log。
 
     保留（``max_memory_reserved``，評測的峰值顯存也是看它）遠大於配置（``max_memory_allocated``）時，
     多出來的是配置器留著、沒有在用的顯存，例如 KV cache 一路變長留下的碎片；兩者差不多時是真的要用
@@ -725,14 +729,14 @@ def _vram_peaks() -> str:
     import torch
 
     gib = 2 ** 30
-    return (f"顯存峰值：配置 {torch.cuda.max_memory_allocated() / gib:.2f} GiB、"
-            f"保留 {torch.cuda.max_memory_reserved() / gib:.2f} GiB")
+    return (f"顯存峰值：配置 {torch.cuda.max_memory_allocated(device.name) / gib:.2f} GiB、"
+            f"保留 {torch.cuda.max_memory_reserved(device.name) / gib:.2f} GiB")
 
 
-def _generate(model, processor, wav_path: Path, duration: float,
-              stopping_criteria, status_callback) -> Tuple[str, int, int, Optional[List[SpeakerTag]]]:
-    """跑一次 generate，回傳（輸出文字, 生成了幾個 token, max_new_tokens, 讀到的說話者標籤）；記說話者機率時出錯過，
-    讀到的說話者標籤是 None。"""
+def _generate(model, processor, wav_path: Path, duration: float, stopping_criteria, status_callback,
+              device: Device) -> Tuple[str, int, int, Optional[List[SpeakerTag]]]:
+    """在 ``device`` 上跑一次 generate，回傳（輸出文字, 生成了幾個 token, max_new_tokens, 讀到的說話者標籤）；記說話者
+    機率時出錯過，讀到的說話者標籤是 None。"""
     import torch
     from moss_transcribe_diarize.inference_utils import (
         DEFAULT_PROMPT,
@@ -741,11 +745,11 @@ def _generate(model, processor, wav_path: Path, duration: float,
     )
     from transformers import LogitsProcessorList, StoppingCriteriaList
 
-    device = torch.device("cuda")
+    torch_device = device.torch_device()
     messages = build_transcription_messages(str(wav_path), DEFAULT_PROMPT)
-    with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+    with device.autocast():
         inputs = prepare_inputs(processor, messages, max_length=MAX_LENGTH,
-                                device=device).to(device)
+                                device=torch_device).to(torch_device)
     # generate 的輸出含完整輸入序列（包括任何 padding），以輸入長度切出生成部分
     prompt_len = int(inputs["input_ids"].shape[1])
     max_new_tokens = generation_budget(prompt_len, duration)
@@ -757,9 +761,13 @@ def _generate(model, processor, wav_path: Path, duration: float,
     generation_config.do_sample = False
     streamer = (_make_progress_streamer(processor.tokenizer, duration, status_callback)
                 if status_callback else None)
-    release = _IdleVramRelease()
+    criteria = [*(stopping_criteria or ())]
+    # 生成中把閒置的顯存還給驅動（#326）只在顯卡上做
+    release = _IdleVramRelease(device) if device.is_gpu else None
+    if release is not None:
+        criteria.append(release)
     speaker_probabilities = _make_speaker_probabilities(processor.tokenizer)
-    with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
+    with torch.inference_mode(), device.autocast():
         output_ids = model.generate(
             input_ids=inputs["input_ids"],
             attention_mask=inputs["attention_mask"],
@@ -768,14 +776,15 @@ def _generate(model, processor, wav_path: Path, duration: float,
             audio_chunk_mapping=inputs["audio_chunk_mapping"],
             generation_config=generation_config,
             logits_processor=LogitsProcessorList([speaker_probabilities]),
-            stopping_criteria=StoppingCriteriaList([*(stopping_criteria or ()), release]),
+            stopping_criteria=StoppingCriteriaList(criteria),
             streamer=streamer,
         )
     generated = output_ids[0][prompt_len:]
     generated_tokens = int(generated.numel())
     tags = speaker_probabilities.finish(output_ids[0])
-    logger.info(f"MOSS 生成 {generated_tokens} tokens；{_vram_peaks()}；"
-                f"生成中釋放閒置顯存 {release.releases} 次；"
+    vram = ("" if release is None
+            else f"{_vram_peaks(device)}；生成中釋放閒置顯存 {release.releases} 次；")
+    logger.info(f"MOSS 生成 {generated_tokens} tokens；{vram}"
                 f"說話者標籤 {'沒有記到' if tags is None else f'{len(tags)} 個'}")
     text = processor.tokenizer.decode(generated, skip_special_tokens=True).strip()
     return text, generated_tokens, max_new_tokens, tags
