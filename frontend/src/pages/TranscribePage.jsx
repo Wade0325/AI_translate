@@ -4,6 +4,7 @@ import { Card, Typography, Button, Input, Modal, Pagination, Space, Dropdown, Po
 import { ReasonText, ReasonTooltip } from "@/components/disabled-reason"
 import { UploadNotice } from "@/components/UploadNotice"
 import { LocalReadinessNotice } from "@/components/transcribe/local-readiness-notice"
+import { CpuNotice } from "@/components/transcribe/cpu-notice"
 import { UploadZone } from "@/components/transcribe/upload-zone"
 import { GlobalDefaults } from "@/components/transcribe/global-defaults"
 import { FileConfigCard } from "@/components/transcribe/file-config-card"
@@ -377,6 +378,8 @@ export default function TranscribePage() {
                         />
                     </div>
                 )}
+                {/* 選 CPU 時說明比顯卡慢很多，正在用電池時建議接上電源（#410） */}
+                <CpuNotice readiness={localReadiness} device={device} />
                 {/* 選了會把音檔送出本機的供應商（Gemini）時，送出前就看得到（#231 Q6） */}
                 {uploadNotice(providerList, provider) && (
                     <div style={{ marginTop: 8 }}>

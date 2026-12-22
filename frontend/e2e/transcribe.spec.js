@@ -903,6 +903,121 @@ test('Docker 模式不列裝置選單，送出的請求不帶裝置（#402 Q14�
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: null })])
 })
 
+// 選 CPU 時的說明（#410、#402 Q11）：完整的句子在 src/utils/localDevices.test.js；速度的參考值之後可能會改，這裡只比開頭
+const CPU_IS_SLOWER = /^CPU 比顯卡慢很多：/
+const NO_GPU_USES_CPU = /^這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：/
+
+test('有顯卡的電腦改選 CPU：寫出 CPU 比顯卡慢很多，不放「改用 Gemini」；選回顯卡就不顯示（#410、#402 Q11）', async ({ page, mockBackend }) => {
+    await mockBackend({ routes: { 'GET /setting/local-models/readiness': readiness({}) } })
+    await page.goto('/transcribe')
+
+    await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
+    await expect(page.getByText(CPU_IS_SLOWER)).toHaveCount(0)
+
+    await page.getByLabel('裝置').selectOption('cpu')
+    await expect(page.getByText(CPU_IS_SLOWER)).toBeVisible()
+    // 本機能用時不引導使用者上傳（隱私優先，#11 Q1）：供應商選單照樣可以換
+    await expect(page.getByRole('button', { name: '改用 Gemini' })).toHaveCount(0)
+
+    await page.getByLabel('裝置').selectOption(GPU_DEVICE.id)
+    await expect(page.getByText(CPU_IS_SLOWER)).toHaveCount(0)
+})
+
+test('沒有可用顯卡的電腦：預選 CPU，寫出這台電腦沒有可用的 NVIDIA 顯卡、本機用 CPU 轉錄（#410、#402 Q11）', async ({ page, mockBackend }) => {
+    await mockBackend({
+        routes: { 'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }) },
+    })
+    await page.goto('/transcribe')
+
+    await expect(page.getByLabel('裝置')).toHaveValue('cpu')
+    await expect(page.getByText(NO_GPU_USES_CPU)).toBeVisible()
+    await expect(page.getByRole('button', { name: '改用 Gemini' })).toHaveCount(0)
+})
+
+const ON_BATTERY = '正在用電池：CPU 轉錄很耗電，也會變慢，建議接上電源。'
+
+test('正在用電池時建議接上電源；接上電源之後不必重新整理，提示自己消失（#410、#402 Q11）', async ({ page, mockBackend }) => {
+    // 假的時鐘：不真的等輪詢的 10 秒
+    await page.clock.install()
+    const power = { current: { on_battery: true } }
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }),
+            'GET /setting/local-models/power': () => power.current,
+        },
+    })
+    await page.goto('/transcribe')
+
+    await expect(page.getByText(NO_GPU_USES_CPU)).toBeVisible()
+    await expect(page.getByText(ON_BATTERY)).toBeVisible()
+
+    power.current = { on_battery: false }  // 接上電源
+    await page.clock.runFor(10_000)
+
+    await expect(page.getByText(ON_BATTERY)).toHaveCount(0)
+    await expect(page.getByText(NO_GPU_USES_CPU)).toBeVisible()
+})
+
+/** 切到別的分頁（shown 是 false）或切回來：照瀏覽器的做法改 document 的可見狀態，送出 visibilitychange。 */
+async function showTab(page, shown) {
+    await page.evaluate((visible) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') })
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => !visible })
+        document.dispatchEvent(new Event('visibilitychange'))
+    }, shown)
+}
+
+test('分頁看不到時不問電源狀態，切回分頁時馬上問（#410）', async ({ page, mockBackend }) => {
+    // 每個請求都會在啟動器的黑色視窗印一行，CPU 轉錄常常跑好幾個小時：看不到的分頁不問
+    const start = new Date('2026-12-22T09:00:00+08:00')
+    await page.clock.install({ time: start })
+    const power = { current: { on_battery: true } }
+    const backend = await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }),
+            'GET /setting/local-models/power': () => power.current,
+        },
+    })
+    const asked = () => backend.requests.filter((request) => request.path === '/setting/local-models/power').length
+    await page.goto('/transcribe')
+    await expect(page.getByText(ON_BATTERY)).toBeVisible()
+
+    await showTab(page, false)
+    const asks = asked()
+    power.current = { on_battery: false }  // 分頁看不到的期間接上了電源
+    await page.clock.runFor(60_000)
+    expect(asked()).toBe(asks)
+
+    // 時間停住：切回來之後提示會消失，只可能是馬上問的那一次，不是下一次的定時
+    await page.clock.pauseAt(new Date(start.getTime() + 24 * 3600_000))
+    await showTab(page, true)
+
+    await expect(page.getByText(ON_BATTERY)).toHaveCount(0)
+    expect(asked()).toBe(asks + 1)
+})
+
+test('用顯卡轉到一半，顯卡記憶體被別的程式佔走：下一步建議關掉那些程式，或改用 CPU（比較慢）、Gemini（#402 Q13、Q18）', async ({ page, mockBackend }) => {
+    const detail = 'CUDA out of memory. Tried to allocate 2.00 GiB. GPU 0 has a total capacity of 15.99 GiB of which 1.12 GiB is free.'
+    await mockBackend({
+        routes: { 'GET /setting/local-models/readiness': readiness({}), 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send({
+                task_uuid: 'task-1', status_code: 'FAILED', status_text: `任務失敗: ${detail}`,
+                file_uid: request.file_uid, error_code: 'LOCAL_OUT_OF_MEMORY', error_message: detail,
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    const notice = page.getByTestId('failure-notice')
+    await expect(notice.getByText('顯卡的記憶體不夠')).toBeVisible()
+    await expect(notice.getByText('關掉其他正在用顯卡的程式再重新轉錄，或改用 CPU（比較慢）、Gemini。')).toBeVisible()
+    await expect(page.getByText('1 個任務失敗')).toBeVisible()
+})
+
 test('選本機時，檔案卡不提供附加使用者文稿的按鈕；選 Gemini 時有（#66）', async ({ page, mockBackend }) => {
     // 按鈕只在所選的模型吃使用者文稿時才有（#13 Q4）
     await mockBackend()

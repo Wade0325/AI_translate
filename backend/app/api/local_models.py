@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.core.config import get_settings
 from app.transcription.local import weights
 from app.transcription.local.provider import vram_notice
+from app.utils import power_status
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -244,6 +245,14 @@ def local_readiness(
         reason = message = None
     return {"checked": True, "ready": reason is None, "reason": reason, "message": message,
             **_devices(model, menu)}
+
+
+@router.get("/local-models/power")
+def local_power():
+    """這台電腦現在是不是在用電池（#410）：轉錄頁選 CPU 時，分頁看得到就每隔 10 秒問一次，正在用電池就建議接上電源
+    （#402 Q11）。只讀 Windows 的電源狀態（:func:`app.utils.power_status.on_battery`），不跑就緒檢查；沒有電池的電腦、
+    讀不到、不是 Windows（Docker 模式的 API 容器）時是 false。"""
+    return {"on_battery": power_status.on_battery()}
 
 
 @router.post("/local-models/download")
