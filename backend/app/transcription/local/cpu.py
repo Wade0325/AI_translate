@@ -10,6 +10,7 @@ import os
 import platform
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 # ─── 用 CPU 轉錄的暫定值（#402 Q26：#409 照 #404 的實測改成定案的數字）─────────────────────────────
@@ -47,6 +48,108 @@ class Cpu:
 def detect() -> Cpu:
     """這台電腦的 CPU 型號與記憶體總量。每次都重新讀：很快（登錄檔與一次系統呼叫），不必快取。"""
     return Cpu(clean_name(_reported_name()), _memory_gb())
+
+
+# ─── 用 CPU 轉錄時怎麼用 CPU（#408、#402 Q8）──────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Core:
+    """一顆實體核心（Windows ``GetLogicalProcessorInformationEx`` 的 ``RelationProcessorCore``）。"""
+
+    efficiency_class: int
+    """效率等級：數字大的是效能核心（i7-12700K 的效能核心是 1、節能核心是 0）；只有一種核心的 CPU 都是 0。"""
+    logical_processors: tuple[int, ...]
+    """這顆核心的邏輯處理器編號：有超執行緒時兩個，沒有時一個。"""
+
+
+@dataclass(frozen=True)
+class ThreadPlan:
+    """用 CPU 轉錄時，跑模型的行程怎麼用 CPU。"""
+
+    threads: int
+    """PyTorch 開幾條執行緒。"""
+    processors: tuple[int, ...] | None = None
+    """行程綁在這些邏輯處理器上；None 是不綁。"""
+
+
+def plan_for(cores: Sequence[Core]) -> ThreadPlan:
+    """照 CPU 的結構決定怎麼用 CPU（Q8，規則照 #404 的實測）。純函式。
+
+    - 執行緒數：用滿所有效能核心，開效能核心（效率等級最大的那種核心）的顆數；只有一種核心時就是實體核心數。不看
+      當下忙不忙：執行緒數固定，同一台電腦每次的輸出才一樣。
+    - 綁核心：有效能核心和節能核心兩種時，綁在每顆效能核心編號最小的邏輯處理器（同一顆核心的第二個與節能核心都不放）：
+      跑模型的行程載入完會調低優先順序，不綁的話 Windows 把它的執行緒擠到節能核心上，慢一倍。只有一種核心時不綁，
+      讓 Windows 避開使用者正在用的核心。好幾個處理器群組（超過 64 個邏輯處理器）時不綁：只能在一個群組裡綁。
+    """
+    fastest = max(core.efficiency_class for core in cores)
+    performance = [core for core in cores if core.efficiency_class == fastest]
+    processors = None
+    if len(performance) < len(cores):
+        firsts = tuple(min(core.logical_processors) for core in performance)
+        processors = firsts if max(firsts) < 64 and max(_all_processors(cores)) < 64 else None
+    return ThreadPlan(threads=len(performance), processors=processors)
+
+
+def _all_processors(cores: Sequence[Core]) -> list[int]:
+    return [number for core in cores for number in core.logical_processors]
+
+
+def transcription_plan() -> ThreadPlan:
+    """這台電腦用 CPU 轉錄時怎麼用 CPU（:func:`plan_for`）。跑模型的行程照它設定，轉錄環境記它的執行緒數，兩邊
+    走同一段程式。讀不到 CPU 的結構時（Windows 以外，或系統呼叫失敗）每個邏輯處理器一條，數字照樣固定。"""
+    found = cores()
+    if found:
+        return plan_for(found)
+    return ThreadPlan(threads=os.cpu_count() or 1)
+
+
+def cores() -> tuple[Core, ...]:
+    """這台電腦的每顆實體核心（Windows ``GetLogicalProcessorInformationEx``）；Windows 以外或讀不到時是空的。
+
+    邏輯處理器的編號是 處理器群組 × 64 ＋ 群組裡的位置：64 個邏輯處理器以下的電腦只有一個群組，編號就是工作管理員
+    看到的那個。
+    """
+    if sys.platform != "win32":
+        return ()
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetLogicalProcessorInformationEx.argtypes = [ctypes.c_int, ctypes.c_void_p,
+                                                          ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetLogicalProcessorInformationEx.restype = wintypes.BOOL
+    relation_processor_core = 0
+    size = wintypes.DWORD(0)
+    kernel32.GetLogicalProcessorInformationEx(relation_processor_core, None, ctypes.byref(size))
+    if not size.value:
+        return ()
+    buffer = ctypes.create_string_buffer(size.value)
+    if not kernel32.GetLogicalProcessorInformationEx(relation_processor_core, buffer, ctypes.byref(size)):
+        return ()
+    return _parse_cores(buffer.raw[:size.value], ctypes.sizeof(ctypes.c_void_p))
+
+
+def _parse_cores(raw: bytes, pointer_size: int) -> tuple[Core, ...]:
+    """``SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX`` 一筆接一筆：Relationship（4 bytes）、Size（4）、
+    ``PROCESSOR_RELATIONSHIP``（Flags 1、EfficiencyClass 1、Reserved 20、GroupCount 2、``GROUP_AFFINITY`` 陣列：
+    Mask 是 KAFFINITY，64 位元的 Windows 是 8 bytes，接著 Group 2、Reserved 6）。"""
+    found = []
+    offset = 0
+    while offset + 8 <= len(raw):
+        size = int.from_bytes(raw[offset + 4:offset + 8], "little")
+        if size <= 0:
+            break
+        efficiency_class = raw[offset + 9]
+        group_count = int.from_bytes(raw[offset + 30:offset + 32], "little")
+        processors = []
+        for index in range(group_count):
+            start = offset + 32 + index * (pointer_size + 8)
+            mask = int.from_bytes(raw[start:start + pointer_size], "little")
+            group = int.from_bytes(raw[start + pointer_size:start + pointer_size + 2], "little")
+            processors += [group * 64 + bit for bit in range(pointer_size * 8) if mask >> bit & 1]
+        found.append(Core(efficiency_class, tuple(processors)))
+        offset += size
+    return tuple(found)
 
 
 _CLOCK = re.compile(r"\s*@\s*[\d.]+\s*[GM]Hz\b", re.IGNORECASE)
