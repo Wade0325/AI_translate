@@ -470,6 +470,8 @@ export default function TranscribePage() {
                             tailLossFrom: file.tailLossFrom ?? null,
                             // 送出之後連線斷了時的狀況（utils/connectionLoss.js），接回之後清掉
                             connection: file.connection ?? null,
+                            // 處理中的提示（utils/fileResult.js，例如可用的記憶體不夠時，#409）；沒有時是 null
+                            progressNotice: file.progressNotice ?? null,
                             userSuppliedText: file.userSuppliedText,
                         }}
                         globalConfig={globalConfig}

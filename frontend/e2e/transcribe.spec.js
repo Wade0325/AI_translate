@@ -1064,6 +1064,117 @@ test('用顯卡轉到一半，顯卡記憶體被別的程式佔走：下一步�
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
 })
 
+const LOW_MEMORY = '其他程式佔用了很多記憶體，轉錄可能很慢，關掉一些程式會快一點'
+const CPU_ONLY = { 'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }) }
+
+/** 用 CPU 轉錄時的處理中訊息；notice 是每段開始前可用的記憶體不夠時伺服器帶的提示（#409）。 */
+function cpuProgress(request, status_text, notice) {
+    const { processing } = transcriptionMessages(request)
+    return { ...processing, status_text, ...(notice ? { progress_notice: notice } : {}) }
+}
+
+test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示，不被下一則進度蓋掉；下一段夠了就不再顯示（#409、#402 Q20）', async ({ page, mockBackend }) => {
+    const step = [gate(), gate()]
+    await mockBackend({
+        routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send(cpuProgress(request, '本機模型：MOSS 轉錄與說話者分離中...', LOW_MEMORY))
+            await step[0].opened
+            send(cpuProgress(request, '本機模型：MOSS 轉錄中 2/5 分鐘...', LOW_MEMORY))
+            await step[1].opened
+            // 下一段開始前可用的記憶體夠了
+            send(cpuProgress(request, '本機模型：MOSS 轉錄與說話者分離中...'))
+            send(transcriptionMessages(request).completed)
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    const notice = page.getByTestId('progress-notice')
+    await expect(notice).toHaveText(LOW_MEMORY)
+    step[0].open()
+    // 狀態照樣顯示最新一則進度，提示還在
+    await expect(page.getByText('本機模型：MOSS 轉錄中 2/5 分鐘...')).toBeVisible()
+    await expect(notice).toHaveText(LOW_MEMORY)
+    step[1].open()
+    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await expect(notice).toHaveCount(0)
+})
+
+test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409）', async ({ page, mockBackend }) => {
+    await page.setViewportSize({ width: 640, height: 900 })
+    await mockBackend({
+        routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: (request, send) => send(cpuProgress(request, '本機模型：MOSS 轉錄中 2/5 分鐘...', LOW_MEMORY)),
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    const notice = page.getByTestId('progress-notice')
+    await expect(notice).toHaveText(LOW_MEMORY)
+    expect(await notice.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+})
+
+test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的原因（#409）', async ({ page, mockBackend }) => {
+    const detail = 'DefaultCPUAllocator: not enough memory: you tried to allocate 1073741824 bytes.'
+    const failing = gate()
+    await mockBackend({
+        routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send(cpuProgress(request, '本機模型：MOSS 轉錄中 1/5 分鐘...', LOW_MEMORY))
+            await failing.opened
+            send({
+                task_uuid: `task-${request.file_uid}`, status_code: 'FAILED', status_text: `任務失敗: ${detail}`,
+                file_uid: request.file_uid, error_code: 'LOCAL_NOT_ENOUGH_MEMORY', error_message: detail,
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await page.getByRole('button', { name: 'Start' }).click()
+    await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
+
+    failing.open()
+    await expect(page.getByTestId('failure-notice').getByText('記憶體不夠用 CPU 轉錄')).toBeVisible()
+    await expect(page.getByTestId('progress-notice')).toHaveCount(0)
+})
+
+test('帶著記憶體的提示時按取消：提示消失，不留在已取消的檔案卡上（#409）', async ({ page, mockBackend }) => {
+    const cancelled = gate()
+    await mockBackend({
+        routes: {
+            ...CPU_ONLY,
+            'POST /upload': { filename: 'meeting_1.wav' },
+            'POST /transcription/:file_uid/cancel': ({ params }) => {
+                cancelled.open()
+                return { file_uid: params.file_uid, cancelled: true }
+            },
+        },
+        transcribe: async (request, send) => {
+            send(cpuProgress(request, '本機模型：MOSS 轉錄中 1/5 分鐘...', LOW_MEMORY))
+            await cancelled.opened
+            send({ task_uuid: `task-${request.file_uid}`, status_code: 'CANCELLED', status_text: '任務已取消', file_uid: request.file_uid })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await page.getByRole('button', { name: 'Start' }).click()
+    await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
+
+    await page.getByRole('button', { name: '取消任務' }).click()
+    const confirm = page.locator('.ant-popconfirm').filter({ visible: true })
+    await expect(confirm).toContainText('確定取消此任務？')
+    // 滑鼠移開，取消鈕的 Tooltip 收起來：不然它疊在確認框的按鈕上
+    await page.mouse.move(0, 0)
+    await expect(page.getByRole('tooltip', { name: '取消任務' })).toHaveCount(0)
+    // antd 在兩個中文字的按鈕中間補空格
+    await confirm.getByRole('button', { name: /^確\s?定$/ }).click()
+    await expect(page.getByText('任務已取消', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('progress-notice')).toHaveCount(0)
+})
+
 test('選本機時，檔案卡不提供附加使用者文稿的按鈕；選 Gemini 時有（#66）', async ({ page, mockBackend }) => {
     // 按鈕只在所選的模型吃使用者文稿時才有（#13 Q4）
     await mockBackend()
