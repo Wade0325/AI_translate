@@ -93,14 +93,20 @@ backend\.venv\Scripts\python.exe -m tools.eval eval --reference rec17_A.draft --
 | `code` | commit，以及工作區有沒有沒 commit 的改動（`dirty`） |
 | `environment.packages` | torch、transformers、moss-transcribe-diarize 的版本；從網址安裝的另記網址 |
 | `environment.gpu` | 顯卡名稱、顯存（GB）、NVIDIA 驅動的版本（`driver`，nvidia-smi 回報的；問不到時是 `null`）與 `CUDA_VISIBLE_DEVICES`；沒有顯卡時是 `null` |
+| `environment.cpu` | 用 CPU 時才有（`--device cpu`）：CPU 型號、執行緒數（跑模型的行程開的，效能核心數，#408）、精度與單次長度 |
 | `environment.model_revisions` | 本機模型權重釘住的 revision |
 | `environment.settings` | 去靜音與切段的設定 |
 | `run` | 成功與否、片段數、耗時（秒）、RTF、峰值顯存（GB）與其中張量實際用到的（GB）、各階段耗時 |
+| `run.processes` | 用 CPU 時才有：MOSS 與強制對齊各在獨立的行程裡跑（#408），照結束的順序每個行程一筆，見下面 |
 
 - 峰值顯存是 PyTorch 向顯卡要過的最大量（`torch.cuda.max_memory_reserved`），不含 CUDA 本身佔用的部分，所以比工作管理員看到的少。
 - `run.peak_vram_allocated_gb` 是張量實際用到的最大量（`torch.cuda.max_memory_allocated`）。比峰值顯存少很多時，差的是 PyTorch 的配置器留著、沒有在用的顯存（#326）。
 - 耗時與 RTF（耗時 ÷ 音檔長度）是從建立供應商轉接器到轉錄結束的整段，含載入模型與去靜音，和使用者在應用程式裡等的時間相當。
 - 各階段照轉錄時的進度訊息切開：階段的名稱就是畫面上的進度訊息，涵蓋從這則訊息到下一則之間做的事，不一定和名稱相符，例如載入 MOSS 模型算在「本機模型：MOSS 轉錄與說話者分離中...」，之後的「本機模型：MOSS 轉錄中 #/# 分鐘...」才是生成。第一則訊息之前算「建立供應商轉接器」；訊息裡的數字換成 `#`，同一個階段併成一筆。改了進度訊息的文字，階段的名稱也跟著變。
+- `run.processes` 的每一筆：`name`（MOSS 或強制對齊）、`succeeded`、`seconds`（從起行程到它結束，含 import 與載入模型）、`threads`（子行程裡 torch 實際開的執行緒數，和 `environment.cpu.threads` 不同時才看得出設錯），以及三種記憶體峰值（GB 是 2^30 位元組）：
+  - `peak_private_working_set_gb`：私人工作集，工作管理員「記憶體（私人工作集）」那一欄，只有這個行程用的實體記憶體；大約每 0.2 秒取樣一次的最大值。記憶體門檻照它算（#404）。較舊的 Windows 讀不到時是 `null`。
+  - `peak_working_set_gb`：工作集，作業系統記的確切峰值，含映射進來的模型檔，比私人工作集多。
+  - `peak_commit_gb`：認可大小，作業系統記的確切峰值，行程要過的記憶體（實體記憶體加分頁檔）。
 - `settings.single_pass_seconds` 是模型能力列出的上限，本機轉接器實際轉錄時可能依顯卡容量切得更短。
 - 產生 manifest 的函式在 `backend/app/services/environment_manifest.py`，之後要記錄轉錄環境的地方共用它。
 

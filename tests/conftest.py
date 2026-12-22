@@ -305,10 +305,11 @@ def fake():
 @pytest.fixture(autouse=True)
 def test_cpu(monkeypatch):
     """測試不看跑測試那台電腦的 CPU 與記憶體（#406）：裝置選單的 CPU 一律是一顆記憶體 32 GB 的「Test CPU」，CI 的
-    runner 與開發的電腦結果相同。要別的 CPU（例如記憶體不夠）的測試自己再換 ``cpu.detect``。"""
-    from app.transcription.local import cpu
+    runner 與開發的電腦結果相同。要別的 CPU（例如記憶體不夠）的測試自己再換 ``cpu.detect``。CPU 的結構也一樣
+    （#408）：6 顆效能核心加 4 顆節能核心，見 tests/support/fake_cpu.py。"""
+    from tests.support import fake_cpu
 
-    monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Test CPU", memory_gb=32.0))
+    fake_cpu.install(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

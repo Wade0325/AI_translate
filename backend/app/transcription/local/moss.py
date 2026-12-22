@@ -638,11 +638,13 @@ def transcribe(
     device: Device,
     stopping_criteria=None,
     status_callback: Optional[Callable[[str], None]] = None,
+    loaded: Optional[Callable[[], None]] = None,
 ) -> MossOutput:
     """在 ``device`` 上對 16 kHz mono wav 跑 MOSS，回傳片段、未解析的輸出文字與擔保轉錄到哪一秒。
 
     ``device`` 是用的裝置與精度，由呼叫端決定。stopping_criteria 由呼叫端傳入（取消旗標）；被中途停下時
-    輸出不完整，呼叫端必須先檢查取消再使用結果。
+    輸出不完整，呼叫端必須先檢查取消再使用結果。``loaded`` 在模型載入完、讀錄音（``prepare_inputs``）之前呼叫：
+    用 CPU 時跑 MOSS 的行程在這時才調低優先順序（#408）。
     """
     import soundfile as sf
 
@@ -665,6 +667,8 @@ def transcribe(
             lambda path: MossTranscribeDiarizeForConditionalGeneration.from_pretrained(
                 path, dtype="auto", attn_implementation=ATTN_IMPLEMENTATION),
         ).to(dtype=device.torch_dtype()).to(device.name).eval()
+        if loaded is not None:
+            loaded()
         # 推論放在獨立函式裡：返回時輸入特徵、輸出等張量都已離開作用域，
         # 下面才真的釋放得掉（顯卡上把閒置的顯存還給驅動）
         text, generated_tokens, max_new_tokens, tags = _generate(

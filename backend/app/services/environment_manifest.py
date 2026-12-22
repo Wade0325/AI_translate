@@ -151,13 +151,12 @@ def _device(model: str, device: Optional[str]) -> Dict[str, Any]:
 
 
 def _cpu(option: Any) -> Dict[str, Any]:
-    import torch
-
-    from app.transcription.local.cpu import CPU_SINGLE_PASS_SECONDS
+    from app.transcription.local.cpu import CPU_SINGLE_PASS_SECONDS, transcription_plan
 
     return {"name": option.cpu.name if option.cpu is not None else option.label,
-            # 這張先在伺服器的行程裡跑，用 PyTorch 預設的執行緒數（#406；獨立行程與執行緒數在 #408）
-            "threads": int(torch.get_num_threads()),
+            # 跑模型的行程開的執行緒數（#408）：它照同一個函式設定。不讀這個行程的 torch：伺服器的行程裡 Silero 把
+            # 它設成 1 條，評測工具是 torch 的預設
+            "threads": transcription_plan().threads,
             "dtype": option.runs_on.dtype,
             "single_pass_seconds": CPU_SINGLE_PASS_SECONDS}
 

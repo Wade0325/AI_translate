@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.provider.base import DEFAULT_QUEUE
+from app.transcription.local import cpu, model_process
+from tests.support import fake_model_work
 from tests.support.fake_provider import FAKE_MODEL, Fail
 from tests.support.synthetic_audio import synthetic_audio
 from tools.eval import cli, lrc
@@ -153,6 +155,8 @@ def test_manifest_records_the_run_without_any_transcript_text(fake, uploads, aud
     assert run["segments"] == 2
     assert run["peak_vram_gb"] is None
     assert run["peak_vram_allocated_gb"] is None
+    # 沒有起跑模型的行程（用顯卡、雲端的模型）：manifest 和改動前一樣，沒有 processes
+    assert "processes" not in run
     # rtf 取到小數 4 位、seconds 取到 3 位：假供應商只跑幾十毫秒，兩邊各自捨入的差距用相對誤差框不住
     assert run["rtf"] == pytest.approx(run["seconds"] / manifest["audio"]["duration_seconds"],
                                        abs=1e-4)
@@ -299,6 +303,29 @@ def test_on_the_cpu_no_gpu_memory_is_recorded(fake, uploads, audio, tmp_path, no
 
     run = json.loads((out / "meeting.manifest.json").read_text(encoding="utf-8"))["run"]
     assert (run["peak_vram_gb"], run["peak_vram_allocated_gb"]) == (None, None)
+
+
+def test_on_the_cpu_each_model_process_is_recorded(fake, uploads, audio, tmp_path, no_prompt, monkeypatch):
+    # 用 CPU 時 MOSS 與強制對齊各在獨立的行程裡跑（#408）：每個行程記名稱、花的時間、子行程裡 torch 實際開的
+    # 執行緒數，以及三種記憶體峰值（欄位名稱寫明量的是哪一種；#404 的門檻照私人工作集算）
+    fake_model_work.give_children_a_fake_torch(tmp_path / "child_modules", monkeypatch)
+    monkeypatch.setattr(cpu, "transcription_plan", lambda: cpu.ThreadPlan(threads=3))
+    transcribe = fake.transcribe
+
+    def with_a_model_process(audio_path, request, progress):
+        model_process.run(fake_model_work.allocate, {"mb": 1, "seconds": 0.2}, progress, name="MOSS")
+        return transcribe(audio_path, request, progress)
+
+    monkeypatch.setattr(fake, "transcribe", with_a_model_process)
+    fake.script = [LINES]
+    out = tmp_path / "out"
+
+    assert _run(audio, out, "--yes", "--device", "cpu") == 0
+
+    [moss] = json.loads((out / "meeting.manifest.json").read_text(encoding="utf-8"))["run"]["processes"]
+    assert (moss["name"], moss["succeeded"], moss["threads"]) == ("MOSS", True, 3)
+    assert set(moss) == {"name", "succeeded", "seconds", "threads", "peak_private_working_set_gb",
+                         "peak_working_set_gb", "peak_commit_gb"}
 
 
 def test_refuses_more_than_one_gpu(fake, uploads, audio, tmp_path, monkeypatch, capsys, no_prompt):
