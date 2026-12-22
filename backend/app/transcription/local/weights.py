@@ -428,8 +428,7 @@ def _vc_runtime_problem() -> str | None:
 
 
 def _has_nvidia_driver() -> bool:
-    """NVIDIA 顯卡驅動會把 CUDA 的驅動程式介面 nvcuda.dll 裝進 System32，torch 用顯卡時載入它。
-    ``tools/launcher.cs`` 也用它判斷要不要提示安裝 VC++ 可轉散發套件。"""
+    """NVIDIA 顯卡驅動會把 CUDA 的驅動程式介面 nvcuda.dll 裝進 System32，torch 用顯卡時載入它。"""
     return (_system32() / "nvcuda.dll").is_file()
 
 

@@ -127,9 +127,12 @@ class _Run:
 
 
 @pytest.fixture(autouse=True)
-def _empty_system32(monkeypatch, tmp_path_factory):
-    """System32 預設是空的資料夾（沒有 NVIDIA 驅動，不提示 VC++）：不看執行測試那台電腦的 System32。"""
+def _system32_with_vc_runtime(monkeypatch, tmp_path_factory):
+    """System32 預設是裝好 VC++ 可轉散發套件的資料夾（讀不到版本，不算太舊；不提示）：不看執行測試
+    那台電腦的 System32。"""
     folder = tmp_path_factory.mktemp("System32")
+    for dll in start.VC_RUNTIME_DLLS:
+        (folder / dll).write_bytes(b"")
     monkeypatch.setattr(start, "system_folder", lambda: folder)
 
 
@@ -368,10 +371,12 @@ class TestMain:
 
 
 MISSING_VC = "這台電腦沒有 Microsoft Visual C++ 可轉散發套件"
+# 提示的第二行：本機轉錄用顯卡或 CPU 都要它（#412），只用 Gemini 的可以不裝
+VC_NEEDED = "本機轉錄要用它，用顯卡或 CPU 都一樣；只用 Gemini 的話可以不裝。"
 
 
 def _system32(tmp_path: Path, *dlls: str, nvidia: bool = True) -> Path:
-    """假的 System32：有 NVIDIA 驅動（nvcuda.dll）與 dlls 裡的檔案。"""
+    """假的 System32：dlls 裡的檔案，預設也有 NVIDIA 驅動（nvcuda.dll）。"""
     folder = tmp_path / "System32"
     folder.mkdir(exist_ok=True)
     for name in (("nvcuda.dll",) if nvidia else ()) + dlls:
@@ -380,8 +385,9 @@ def _system32(tmp_path: Path, *dlls: str, nvidia: bool = True) -> Path:
 
 
 class TestVcRuntime:
-    """有 NVIDIA 驅動、卻沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）時，佈建之前先提示，不擋啟動，
-    和啟動器相同（#304）。清單、版本、網址與原因和啟動器、weights.py 相同，在 test_vc_runtime.py 比對。"""
+    """沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）時，佈建之前先提示，不擋啟動，和啟動器相同（#304）；
+    有沒有 NVIDIA 驅動都一樣（#412）。清單、版本、網址與原因和啟動器、weights.py 相同，在
+    test_vc_runtime.py 比對。"""
 
     def test_missing_runtime(self, tmp_path):
         assert start.vc_runtime_problem(_system32(tmp_path), lambda path: None) == MISSING_VC
@@ -407,9 +413,15 @@ class TestVcRuntime:
 
         assert start.vc_runtime_problem(system, lambda path: version) is None
 
-    def test_without_nvidia_driver_nothing_is_said(self, tmp_path):
-        # 本機轉錄本來就不能用，轉錄頁會先說顯卡
-        assert start.vc_runtime_problem(_system32(tmp_path, nvidia=False)) is None
+    @pytest.mark.parametrize(("dlls", "version", "problem"), [
+        ((), None, MISSING_VC),
+        (start.VC_RUNTIME_DLLS, (14, 29), "這台電腦的 Microsoft Visual C++ 可轉散發套件太舊（目前 14.29，需要 14.38 以上）"),
+    ], ids=["missing", "old"])
+    def test_without_nvidia_driver_it_is_said_too(self, tmp_path, dlls, version, problem):
+        # 沒有 NVIDIA 顯卡的電腦用 CPU 轉錄，一樣要從 System32 載入這些 DLL（#412；以前沒有驅動時不說）
+        system = _system32(tmp_path, *dlls, nvidia=False)
+
+        assert start.vc_runtime_problem(system, lambda path: version) == problem
 
     def test_windows_checks_system32(self, tmp_path, monkeypatch):
         monkeypatch.setattr(sys, "platform", "win32")
@@ -440,7 +452,7 @@ class TestVcRuntime:
         assert start.main([], root, run=_Calls(), serve=serve, vc_problem=lambda: MISSING_VC) == 0
 
         out = capsys.readouterr().out
-        warning = f"{MISSING_VC}，本機轉錄不能用。"
+        warning = f" {MISSING_VC}。\n {VC_NEEDED}\n"
         # 佈建前說一次；佈建完還沒裝，再說一次（uv 的輸出把前一次推上去了）
         assert out.count(warning) == 2
         assert (out.index(warning) < out.index("首次啟動：正在下載執行環境")
@@ -457,7 +469,7 @@ class TestVcRuntime:
                           vc_problem=lambda: next(answers)) == 0
 
         out = capsys.readouterr().out
-        assert out.count("本機轉錄不能用") == 1
+        assert out.count(VC_NEEDED) == 1
         assert (out.index("執行環境佈建完成")
                 < out.index("已經裝好 Microsoft Visual C++ 可轉散發套件")
                 < out.index("正在啟動 Mimiji 伺服器"))
@@ -470,7 +482,7 @@ class TestVcRuntime:
                           vc_problem=lambda: checked.append(1) or MISSING_VC) == 0
 
         out = capsys.readouterr().out
-        assert out.count("本機轉錄不能用") == 1
+        assert out.count(VC_NEEDED) == 1
         assert "已經裝好" not in out
         assert checked == [1]
 
@@ -482,7 +494,7 @@ class TestVcRuntime:
                           vc_problem=lambda: checked.append(1) or MISSING_VC) == 1
 
         assert checked == [1]
-        assert capsys.readouterr().out.count("本機轉錄不能用") == 1
+        assert capsys.readouterr().out.count(VC_NEEDED) == 1
 
     def test_nothing_is_said_when_installed(self, tmp_path, capsys):
         root = _package(tmp_path)
