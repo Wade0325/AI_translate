@@ -81,7 +81,7 @@ def system_power():
     from tests.support.fake_system_power import FakeSystemPower
 
     fake = FakeSystemPower()
-    previous = keep_awake.use(keep_awake.KeepAwake(fake.stay_awake, later=fake.later))
+    previous = keep_awake.use(keep_awake.KeepAwake(fake, later=fake.later, every=fake.every))
     yield fake
     keep_awake.use(previous)
 

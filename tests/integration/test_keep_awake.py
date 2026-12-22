@@ -6,8 +6,13 @@
 
 最後一個本機任務結束之後，過了寬限時間才撤銷。寬限時間的計時器也換成假的：測試用
 ``system_power.end_grace()`` 讓寬限時間結束，不真的等。
+
+新式待命的筆電用電池時，連螢幕也要求亮著（#402 Q29）。假的系統電源也假裝這台電腦是不是新式待命、
+是不是在用電池；定期看一次電源狀態的檢查由測試用 ``system_power.check_power()`` 讓它跑。
 """
 import threading
+
+import pytest
 
 import app.runtime.keep_awake  # noqa: F401  app_log 只接得到 fixture 啟動前已經建立的 logger
 from app.core.task_status import TaskStatus
@@ -175,3 +180,114 @@ def test_a_failed_withdrawal_is_logged_and_the_next_local_task_asks_again(
 
     assert len(system_power.reasons) == 2
     assert any("睡眠" in entry and "控制代碼無效" in entry for entry in app_log)
+
+
+# ─── 新式待命的筆電用電池時，連螢幕也要求亮著（#402 Q29） ─────────────────────
+
+def test_a_local_task_on_a_modern_standby_laptop_on_battery_keeps_the_display_on_too(
+        api, fake, system_power):
+    # 這類筆電用電池時，Windows 在自動睡眠的時間到了 5 分鐘後收回不要睡眠的要求；螢幕亮著就不進入待命
+    system_power.uses_modern_standby = True
+    system_power.uses_battery = True
+    fake.script = list(SCRIPT)
+    fake.hold = threading.Event()
+    filename = upload(api)
+    with api.websocket_connect("/api/v1/ws/uid-display-battery") as ws:
+        submit(ws, filename)
+        assert fake.started.wait(TIMEOUT)
+        while_transcribing = (system_power.awake, system_power.display_on)
+        fake.hold.set()
+        end = receive_until(ws, *ENDED)[-1]
+
+    assert while_transcribing == (True, True)
+    assert end["status_code"] == TaskStatus.COMPLETED
+    assert (system_power.awake, system_power.display_on) == (True, True)  # 寬限時間還沒過
+    system_power.end_grace()
+    assert (system_power.awake, system_power.display_on, system_power.checking) == (False, False, False)
+    # 兩種要求寫同一行原因，使用者在 powercfg /requests 的 DISPLAY 與 SYSTEM 底下都認得出來
+    assert system_power.display_reasons == system_power.reasons
+
+
+@pytest.mark.parametrize("on_battery", [False, True], ids=["桌機", "不是新式待命的筆電用電池"])
+def test_a_computer_without_modern_standby_never_keeps_the_display_on(
+        api, fake, system_power, on_battery):
+    # 螢幕照樣會關：只有新式待命的筆電用電池時，Windows 會收回不要睡眠的要求（#402 Q10、Q29）
+    system_power.uses_battery = on_battery
+    fake.script = list(SCRIPT)
+    fake.hold = threading.Event()
+    filename = upload(api)
+    with api.websocket_connect("/api/v1/ws/uid-display-never") as ws:
+        submit(ws, filename)
+        assert fake.started.wait(TIMEOUT)
+        while_transcribing = (system_power.awake, system_power.display_on, system_power.checking)
+        fake.hold.set()
+        end = receive_until(ws, *ENDED)[-1]
+
+    assert while_transcribing == (True, False, False)  # 也不定期看電源狀態
+    assert end["status_code"] == TaskStatus.COMPLETED
+    system_power.end_grace()
+    assert system_power.display_reasons == []
+
+
+def test_unplugging_a_modern_standby_laptop_mid_task_keeps_the_display_on_until_it_is_plugged_in_again(
+        api, fake, system_power):
+    # 筆電最常見的情況：接著電源開始轉錄，途中拔掉、再接上
+    system_power.uses_modern_standby = True
+    fake.script = list(SCRIPT)
+    fake.hold = threading.Event()
+    filename = upload(api)
+    seen = []
+    with api.websocket_connect("/api/v1/ws/uid-display-unplugged") as ws:
+        submit(ws, filename)
+        assert fake.started.wait(TIMEOUT)
+        seen.append((system_power.awake, system_power.display_on))
+        system_power.uses_battery = True  # 拔掉電源
+        system_power.check_power()
+        seen.append((system_power.awake, system_power.display_on))
+        system_power.uses_battery = False  # 接上電源
+        system_power.check_power()
+        seen.append((system_power.awake, system_power.display_on))
+        fake.hold.set()
+        end = receive_until(ws, *ENDED)[-1]
+
+    assert seen == [(True, False), (True, True), (True, False)]
+    assert end["status_code"] == TaskStatus.COMPLETED
+    # 系統的要求從頭到尾都在：只要求過一次，寬限時間過了才撤銷
+    assert (len(system_power.reasons), system_power.withdrawn) == (1, 0)
+    system_power.end_grace()
+    assert (system_power.awake, system_power.display_on, system_power.checking) == (False, False, False)
+
+
+def test_a_local_task_still_completes_when_the_display_request_is_refused(
+        api, fake, system_power, app_log):
+    system_power.uses_modern_standby = True
+    system_power.uses_battery = True
+    system_power.display_failure = OSError(87, "參數不正確")
+    fake.script = list(SCRIPT)
+    filename = upload(api)
+    with api.websocket_connect("/api/v1/ws/uid-display-refused") as ws:
+        submit(ws, filename)
+        end = receive_until(ws, *ENDED)[-1]
+
+    assert end["status_code"] == TaskStatus.COMPLETED
+    assert system_power.awake  # 系統的要求照樣留著，寬限時間還沒過
+    system_power.check_power()  # 寬限時間內照樣定期看電源狀態
+    # 寫進 log 一次，這段持有期間不再要求：每 15 秒重試會洗版
+    assert len([entry for entry in app_log if "螢幕" in entry and "參數不正確" in entry]) == 1
+
+
+def test_a_failed_display_withdrawal_is_logged_and_the_system_request_is_still_withdrawn(
+        api, fake, system_power, app_log):
+    system_power.uses_modern_standby = True
+    system_power.uses_battery = True
+    system_power.display_withdraw_failure = OSError(6, "控制代碼無效")
+    fake.script = list(SCRIPT)
+    filename = upload(api)
+    with api.websocket_connect("/api/v1/ws/uid-display-withdraw") as ws:
+        submit(ws, filename)
+        assert receive_until(ws, *ENDED)[-1]["status_code"] == TaskStatus.COMPLETED
+
+    system_power.end_grace()
+    # 螢幕的撤銷失敗不能讓系統的要求留下來：電腦會一直到關閉 app 才自動睡眠
+    assert (system_power.awake, system_power.withdrawn, system_power.checking) == (False, 1, False)
+    assert any("螢幕" in entry and "控制代碼無效" in entry for entry in app_log)
