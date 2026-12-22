@@ -132,6 +132,8 @@ const DEFAULT_ROUTES = {
     'GET /setting/local-models/readiness': {
         checked: false, ready: null, reason: null, message: null, devices: [], default_device: null,
     },
+    // 轉錄頁選 CPU 時問的電源狀態（#410）：接著電源
+    'GET /setting/local-models/power': { on_battery: false },
     'GET /local-data': LOCAL_DATA,
     'GET /history/usage': { daily: [], by_model: [], pricing: [] },
     'GET /history/stats': EMPTY_STATS,

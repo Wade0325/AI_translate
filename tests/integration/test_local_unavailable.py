@@ -7,7 +7,7 @@ CPU（#406）。
   POST /api/v1/setting/test                   設定頁的「測試」
   GET /api/v1/diagnostics                     複製診斷資訊
 
-torch 換成 tests/support/fake_torch.py 的假 torch，走真的 :func:`weights.detect_gpu`。
+torch 換成 tests/support/fake_torch.py 的假 torch，走真的 :func:`weights.detect_gpus`。
 """
 import platform
 
@@ -61,7 +61,8 @@ def what_each_page_says(client) -> dict:
         "settings": status["local_problem"],
         "settings_device": status["default_device"],
         "test": test["message"],
-        "diagnostics": next(line for line in lines if line.startswith("- 顯卡：")),
+        # PyTorch 用不了顯卡的原因（「顯卡：」）在裝置的每一列（「裝置：」）前面
+        "diagnostics": next(line for line in lines if line.startswith(("- 顯卡：", "- 裝置："))),
         "diagnostics_device": next(line for line in lines if line.startswith("- 預設裝置：")),
         "torch_error": next((line for line in lines if line.startswith("- PyTorch 的錯誤：")), None),
     }
@@ -157,7 +158,7 @@ def test_a_usable_gpu_is_ready_everywhere(client, monkeypatch):
     assert (said["reason"], said["readiness"], said["settings"]) == (None, None, None)
     assert said["transcription_page_device"] == said["settings_device"] == f"GPU-{CARD_UUID}"
     assert said["test"].startswith("本機已就緒：顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB），")
-    assert said["diagnostics"] == "- 顯卡：NVIDIA GeForce RTX 4080 SUPER（16 GB）"
+    assert said["diagnostics"] == "- 裝置：顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）"
     assert said["diagnostics_device"] == "- 預設裝置：顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）"
     assert said["torch_error"] is None
 

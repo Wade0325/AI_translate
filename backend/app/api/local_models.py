@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.core.config import get_settings
 from app.transcription.local import weights
 from app.transcription.local.provider import vram_notice
+from app.utils import power_status
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -165,9 +166,10 @@ def _target_repos(model: Optional[str]) -> tuple[str, ...]:
 
 
 def _devices(model: Optional[str], menu: weights.DeviceMenu) -> dict:
-    """裝置選單（#406）：每一列與偵測的預設。畫面照 ``id`` 記住使用者選的，選的用不了時改回 ``default_device``
-    （#402 Q17，前端的 utils/localDevices.js）。停用的列寫原因（``unavailable_reason``）；顯卡記憶體低於最低需求時，
-    那張顯卡附上提示（``vram_notice``，只提示、不擋，#11 Q2），都可以直接顯示給使用者。"""
+    """裝置選單（#406、#407）：每一列與偵測的預設，照畫面的順序（能用的顯卡 → CPU → 停用的）。畫面照 ``id`` 記住使用者
+    選的，選的用不了時改回 ``default_device``（#402 Q17，前端的 utils/localDevices.js）。停用的列寫原因
+    （``unavailable_reason``）；能用的顯卡的記憶體低於最低需求時，那張顯卡附上提示（``vram_notice``，只提示、不擋，
+    #11 Q2），都可以直接顯示給使用者。"""
     return {
         "devices": [{
             "id": option.id,
@@ -175,7 +177,8 @@ def _devices(model: Optional[str], menu: weights.DeviceMenu) -> dict:
             "label": option.label,
             "available": option.available,
             "unavailable_reason": option.problem,
-            "vram_notice": vram_notice(model, option.gpu) if option.gpu is not None else None,
+            "vram_notice": (vram_notice(model, option.gpu) if option.gpu is not None and option.available
+                            else None),
         } for option in menu.options],
         "default_device": menu.default.id if menu.default is not None else None,
     }
@@ -244,6 +247,14 @@ def local_readiness(
         reason = message = None
     return {"checked": True, "ready": reason is None, "reason": reason, "message": message,
             **_devices(model, menu)}
+
+
+@router.get("/local-models/power")
+def local_power():
+    """這台電腦現在是不是在用電池（#410）：轉錄頁選 CPU 時，分頁看得到就每隔 10 秒問一次，正在用電池就建議接上電源
+    （#402 Q11）。只讀 Windows 的電源狀態（:func:`app.utils.power_status.on_battery`），不跑就緒檢查；沒有電池的電腦、
+    讀不到、不是 Windows（Docker 模式的 API 容器）時是 false。"""
+    return {"on_battery": power_status.on_battery()}
 
 
 @router.post("/local-models/download")

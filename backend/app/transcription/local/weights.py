@@ -14,12 +14,15 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Callable, TypeVar
+from typing import TYPE_CHECKING, Callable, Sequence, TypeVar
 
 from app.core.config import get_settings
 from app.transcription.local import cpu as cpu_detection
+from app.transcription.local import displays as display_detection
 from app.transcription.local.cpu import CPU_MIN_MEMORY_GB, Cpu
-from app.transcription.local.device import CPU, FIRST_GPU, Device
+from app.transcription.local.device import CPU, Device
+from app.transcription.local.device import gpu as gpu_device
+from app.transcription.local.displays import DisplayAdapter
 from app.utils.commands import command_output
 from app.utils.logger import setup_logger
 
@@ -212,7 +215,7 @@ VRAM_UNVERIFIED_GB = 8
 
 @dataclass(frozen=True)
 class Gpu:
-    """這個行程看得到的第一張顯卡（裝置選單只列它，其他顯卡在 #407）。"""
+    """這個行程的 PyTorch 看得到的一張 NVIDIA 顯卡；裝置選單每張卡一列（#407）。"""
     name: str
     vram_gb: float
     """顯卡記憶體（GiB，取到小數一位）：標示 16 GB 的卡約 16.0，12 GB 的卡約 12.0。"""
@@ -221,6 +224,12 @@ class Gpu:
     uuid: str = ""
     """torch 回報的 UUID（``get_device_properties(i).uuid``）：插拔別的顯卡、改 ``CUDA_VISIBLE_DEVICES`` 都不變，
     裝置的識別用它（:attr:`DeviceOption.id`），不用會變的編號。"""
+    index: int = 0
+    """torch 的編號：轉錄時用 ``cuda:<index>``。照 torch 的順序（預設是最快的在前），和 nvidia-smi 的順序不一定相同。"""
+    pci_bus: int | None = None
+    """PCI 匯流排的編號（``pci_bus_id``）：和 Windows 的顯示卡清單對出同一張卡；查不到時是 None。"""
+    pci_device: int | None = None
+    """PCI 裝置的編號（``pci_device_id``）。"""
 
 
 class LocalNotReady(ValueError):
@@ -230,11 +239,13 @@ class LocalNotReady(ValueError):
 
     - ``no_gpu``、``driver_too_old``、``cuda_init_failed``、``torch_load_failed``：PyTorch 用不了
       顯卡，見 :class:`GpuUnavailable`（#262）。顯卡和 CPU 都用不了時也用顯卡的原因（#406，見 :func:`menu_for`）
-    - ``unsupported_gpu``：目前的 PyTorch 不支援這張顯卡的架構（#11 Q4）
+    - ``unsupported_gpu``：目前的 PyTorch 不支援這張顯卡的架構（#11 Q4）；有好幾張卡時是選了這一張，或照舊只看的第一張
+      （Docker 模式、隱藏的模型）是它（#407）
     - ``missing_package``、``package_load_failed``：所選模型要用的套件沒裝，或裝了卻載入失敗，見
       :class:`app.transcription.local.packages.PackageUnavailable`（#311）
     - ``not_enough_memory``：選了 CPU，這台電腦的記憶體總量卻不夠（#406）
-    - ``unsupported_device``：選的裝置這個請求用不了：隱藏的模型只能用顯卡，或這台電腦沒有那個裝置（#406）
+    - ``unsupported_device``：選的裝置這個請求用不了：隱藏的模型只能用顯卡、這台電腦沒有那個裝置（#406），或選了 Windows
+      的顯示卡清單列出、不能拿來轉錄的顯卡（#407）
     """
 
     def __init__(self, reason: str, message: str):
@@ -242,9 +253,14 @@ class LocalNotReady(ValueError):
         self.reason = reason
 
 
+CARD_NOT_SEEN = "PyTorch 看不到這張顯卡"
+"""Windows 的顯示卡清單上有、PyTorch 卻看不到的 NVIDIA 顯卡，在裝置選單上停用時寫的原因（#407）：CUDA 正常，卻沒有這一張
+（例如 ``CUDA_VISIBLE_DEVICES`` 沒選它、在裝置管理員停用了），或驅動在、CUDA 卻一張卡也看不到。"""
+
+
 @dataclass(frozen=True)
 class GpuUnavailable:
-    """PyTorch 用不了顯卡（:func:`detect_gpu`）：為什麼，以及下一步（#262）。
+    """PyTorch 用不了顯卡（:func:`detect_gpus`）：為什麼，以及下一步（#262）。
 
     ``reason`` 是 :class:`LocalNotReady` 的 ``reason`` 之一：
 
@@ -262,6 +278,9 @@ class GpuUnavailable:
     """PyTorch 回報的原始錯誤（見 :func:`error_summary`），寫進診斷資訊與日誌，不上轉錄頁。"""
     torch_loaded: bool = True
     """PyTorch 本身載入得了，只是用不了顯卡；載入失敗時是 False，CPU 也跑不了（#406）。"""
+    card_problem: str = CARD_NOT_SEEN
+    """Windows 的顯示卡清單上的 NVIDIA 顯卡在裝置選單上停用時寫的原因與怎麼修（#402 Q1、#407），例如「NVIDIA 顯卡驅動太舊
+    （目前 472.12，需要 572.61 以上），更新驅動後重新開啟 Mimiji」。不寫「改用 Gemini」：選單上就有 CPU。"""
 
     @property
     def message(self) -> str:
@@ -313,10 +332,11 @@ DETAIL_MAX_CHARS = 500
 """原始錯誤最長幾個字，和任務失敗的細節（``error_codes.MAX_DETAIL_CHARS``）一樣。"""
 
 
-def detect_gpu() -> Gpu | GpuUnavailable:
-    """這個行程看得到的第一張顯卡；PyTorch 用不了顯卡時是原因與下一步。
+def detect_gpus() -> tuple[Gpu, ...] | GpuUnavailable:
+    """這個行程的 PyTorch 看得到的每張顯卡，照 torch 的順序（#407）；PyTorch 用不了顯卡時是原因與下一步。
 
-    看得到顯卡時和 #262 之前走同一段程式：只在用不了時才多問原因。
+    驅動、CUDA 初始化與 PyTorch 本身是整台電腦的事，用不了就一張也用不了；架構支不支援是每張卡各自的事
+    （:attr:`Gpu.supported`）。看得到顯卡時和 #262 之前走同一段程式：只在用不了時才多問原因。
     """
     try:
         import torch
@@ -325,25 +345,36 @@ def detect_gpu() -> Gpu | GpuUnavailable:
     cuda = getattr(torch.version, "cuda", None)
     try:
         if torch.cuda.is_available():
-            if torch.cuda.device_count() == 0:
+            count = torch.cuda.device_count()
+            if count == 0:
                 # CUDA_VISIBLE_DEVICES 設成空字串（藏起所有顯卡）時，torch 2.8 的 is_available() 照樣是 True，卻一張卡
                 # 也看不到，問第 0 張卡會丟 AssertionError（#406 實測）：照沒有可用的顯卡說
                 return _noted(NO_GPU)
-            card = torch.cuda.get_device_properties(0)
-            return Gpu(name=str(card.name), vram_gb=round(card.total_memory / 2**30, 1),
-                       supported=arch_supported(torch.cuda.get_device_capability(0),
-                                                torch.cuda.get_arch_list()),
-                       uuid=str(getattr(card, "uuid", "") or ""))
+            arch_list = torch.cuda.get_arch_list()
+            return tuple(_card(torch, index, arch_list) for index in range(count))
         if cuda is None:
-            return _noted(GpuUnavailable(
-                "torch_load_failed",
-                f"PyTorch 載入失敗：裝的版本（{torch.__version__}）不支援 CUDA",
-                "請回報問題並附上診斷資訊，或改用 Gemini"))
+            problem = f"PyTorch 載入失敗：裝的版本（{torch.__version__}）不支援 CUDA"
+            return _noted(GpuUnavailable("torch_load_failed", problem, "請回報問題並附上診斷資訊，或改用 Gemini",
+                                         card_problem=problem))
         # is_available() 把 CUDA 的錯誤吞掉、只回 False；再初始化一次，拿 PyTorch 的錯誤訊息來分
         torch.cuda.init()
     except Exception as e:
         return _noted(_cuda_failed(e, cuda))
     return _noted(NO_GPU)  # 初始化成功卻沒有顯卡
+
+
+def _card(torch: ModuleType, index: int, arch_list: list[str]) -> Gpu:
+    """torch 的第 ``index`` 張顯卡。"""
+    card = torch.cuda.get_device_properties(index)
+    return Gpu(name=str(card.name), vram_gb=round(card.total_memory / 2**30, 1),
+               supported=arch_supported(torch.cuda.get_device_capability(index), arch_list),
+               uuid=str(getattr(card, "uuid", "") or ""), index=index,
+               pci_bus=_number(getattr(card, "pci_bus_id", None)),
+               pci_device=_number(getattr(card, "pci_device_id", None)))
+
+
+def _number(value: object) -> int | None:
+    return value if isinstance(value, int) else None
 
 
 def _cuda_failed(error: BaseException, cuda: str | None) -> GpuUnavailable:
@@ -355,7 +386,8 @@ def _cuda_failed(error: BaseException, cuda: str | None) -> GpuUnavailable:
     if "Found no NVIDIA driver" in text:
         return GpuUnavailable(
             "no_gpu", "這台電腦沒有可用的 NVIDIA 顯卡（找不到 NVIDIA 驅動）",
-            "可以改用 Gemini；有 NVIDIA 顯卡的話，裝好驅動後重新開啟 Mimiji", detail)
+            "可以改用 Gemini；有 NVIDIA 顯卡的話，裝好驅動後重新開啟 Mimiji", detail,
+            card_problem="找不到 NVIDIA 驅動，裝好驅動後重新開啟 Mimiji")
     if "No CUDA GPUs are available" in text:
         return replace(NO_GPU, detail=detail)
     too_old = re.search(r"driver on your system is too old \(found version (\d+)\)", text)
@@ -363,10 +395,12 @@ def _cuda_failed(error: BaseException, cuda: str | None) -> GpuUnavailable:
         versions = "，".join(filter(None, (_current_driver(too_old.group(1)), _required_driver(cuda))))
         return GpuUnavailable(
             "driver_too_old", f"NVIDIA 顯卡驅動太舊（{versions}）",
-            "更新驅動後重新開啟 Mimiji，或改用 Gemini", detail)
+            "更新驅動後重新開啟 Mimiji，或改用 Gemini", detail,
+            card_problem=f"NVIDIA 顯卡驅動太舊（{versions}），更新驅動後重新開啟 Mimiji")
     return GpuUnavailable(
         "cuda_init_failed", "顯卡的 CUDA 初始化失敗",
-        "重新開機後再試；還是一樣的話，重新安裝最新的 NVIDIA 驅動，或改用 Gemini", detail)
+        "重新開機後再試；還是一樣的話，重新安裝最新的 NVIDIA 驅動，或改用 Gemini", detail,
+        card_problem="顯卡的 CUDA 初始化失敗，重新開機後再試；還是一樣的話，重新安裝最新的 NVIDIA 驅動")
 
 
 def _current_driver(cuda_driver_version: str) -> str:
@@ -389,22 +423,18 @@ def _required_driver(cuda: str | None) -> str:
 
 
 def _torch_load_failed(error: BaseException) -> GpuUnavailable:
+    """PyTorch 本身載入失敗：CPU 也跑不了。選單上的每一列（CPU 與 NVIDIA 顯卡）都只寫原因，怎麼修寫在就緒提示。"""
     detail = error_summary(error)
     vc_runtime = _vc_runtime_problem()
+    problem = f"PyTorch 載入失敗：{vc_runtime}" if vc_runtime else "PyTorch 載入失敗"
     if vc_runtime and not _has_nvidia_driver():
         # 沒有 NVIDIA 驅動的電腦，裝好 VC++ 可轉散發套件就能用 CPU 轉錄（#406；以前說本機不能用、先說顯卡，#304）
-        return GpuUnavailable(
-            "torch_load_failed", f"PyTorch 載入失敗：{vc_runtime}",
-            f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，就能用 CPU 轉錄；或改用 Gemini", detail,
-            torch_loaded=False)
-    if vc_runtime:
-        return GpuUnavailable(
-            "torch_load_failed", f"PyTorch 載入失敗：{vc_runtime}",
-            f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，或改用 Gemini", detail, torch_loaded=False)
-    return GpuUnavailable(
-        "torch_load_failed", "PyTorch 載入失敗",
-        "重新開機後再試；還是一樣的話，請回報問題並附上診斷資訊，或改用 Gemini", detail,
-        torch_loaded=False)
+        next_step = f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，就能用 CPU 轉錄；或改用 Gemini"
+    elif vc_runtime:
+        next_step = f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，或改用 Gemini"
+    else:
+        next_step = "重新開機後再試；還是一樣的話，請回報問題並附上診斷資訊，或改用 Gemini"
+    return GpuUnavailable("torch_load_failed", problem, next_step, detail, torch_loaded=False, card_problem=problem)
 
 
 def _vc_runtime_problem() -> str | None:
@@ -428,8 +458,7 @@ def _vc_runtime_problem() -> str | None:
 
 
 def _has_nvidia_driver() -> bool:
-    """NVIDIA 顯卡驅動會把 CUDA 的驅動程式介面 nvcuda.dll 裝進 System32，torch 用顯卡時載入它。
-    ``tools/launcher.cs`` 也用它判斷要不要提示安裝 VC++ 可轉散發套件。"""
+    """NVIDIA 顯卡驅動會把 CUDA 的驅動程式介面 nvcuda.dll 裝進 System32，torch 用顯卡時載入它。"""
     return (_system32() / "nvcuda.dll").is_file()
 
 
@@ -535,15 +564,10 @@ def arch_supported(capability: tuple[int, int], arch_list: list[str]) -> bool:
     return False
 
 
-def _gpu_unavailable(gpu: Gpu | GpuUnavailable) -> GpuUnavailable | None:
-    """顯卡（:func:`detect_gpu` 的結果）用不了的原因與下一步；跑得了時是 None。裝置選單（:func:`menu_for`）照它，
-    診斷資訊寫同一個 :class:`GpuUnavailable` 的 ``problem``。"""
-    if isinstance(gpu, GpuUnavailable):
-        return gpu
-    if gpu.supported:
-        return None
+def _unsupported(card: Gpu) -> GpuUnavailable:
+    """這版 torch 跑不動 ``card`` 時，本機轉錄不能用的原因與下一步（沒有別的裝置能用時，見 :func:`menu_for`）。"""
     # 不在清單裡的通常是太舊的卡，也可能是比這版 torch 新一代的卡，所以不說「太舊」
-    return GpuUnavailable("unsupported_gpu", f"目前的 PyTorch 不支援這張顯卡（{gpu.name}）", "可以改用 Gemini")
+    return GpuUnavailable("unsupported_gpu", f"目前的 PyTorch 不支援這張顯卡（{card.name}）", "可以改用 Gemini")
 
 
 def vram_notice(vram_gb: float, single_pass_seconds: float) -> str | None:
@@ -574,18 +598,19 @@ CPU_ID = "cpu"
 class DeviceOption:
     """裝置選單的一列（GLOSSARY「裝置」）：這台電腦的一張顯卡或 CPU，以及用它轉錄時模型用的裝置與精度。"""
     id: str
-    """識別：顯卡是 ``GPU-`` 加 torch 的 UUID（和 nvidia-smi 的寫法相同），CPU 是 :data:`CPU_ID`。轉錄頁記住的、
-    送出任務帶的都是它。"""
+    """識別：PyTorch 看得到的顯卡是 ``GPU-`` 加 torch 的 UUID（和 nvidia-smi 的寫法相同），CPU 是 :data:`CPU_ID`，
+    Windows 的顯示卡清單列出的顯卡是 ``display-<n>``（#407）。轉錄頁記住的、送出任務帶的都是它；畫面只當字串，不解析。"""
     label: str
     """選單上的一列，例如「顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）」「CPU｜Intel Core i7-12700K」。"""
-    runs_on: Device
-    """用它轉錄時，MOSS 與強制對齊用的裝置與精度。"""
+    runs_on: Device | None
+    """用它轉錄時，MOSS 與強制對齊用的裝置與精度；Windows 的顯示卡清單列出的顯卡（不能拿來轉錄，#407）是 None。"""
     problem: str | None = None
     """用不了的原因（選單上停用並寫出）；能用時是 None。"""
     refusal: LocalNotReady | None = field(default=None, compare=False)
     """用不了卻被選來轉錄時拋的錯（:meth:`DeviceMenu.pick`）；能用時是 None。"""
     gpu: Gpu | None = None
-    """是顯卡時，偵測到的那張卡（顯卡記憶體的提示照它的記憶體算）；CPU 是 None。"""
+    """PyTorch 看得到的顯卡時，偵測到的那張卡（顯卡記憶體的提示照它的記憶體算，轉錄環境記它的名稱）；CPU 與 Windows 的
+    顯示卡清單列出的顯卡是 None。"""
     cpu: Cpu | None = None
     """是 CPU 時，偵測到的 CPU（轉錄環境記它的型號）；顯卡是 None。"""
 
@@ -595,8 +620,8 @@ class DeviceOption:
 
     @property
     def kind(self) -> str:
-        """``gpu`` 或 ``cpu``。"""
-        return "gpu" if self.runs_on.is_gpu else "cpu"
+        """``cpu`` 或 ``gpu``：Intel、AMD 顯卡也是 ``gpu``。"""
+        return "cpu" if self.id == CPU_ID else "gpu"
 
 
 @dataclass(frozen=True)
@@ -604,7 +629,8 @@ class DeviceMenu:
     """這台電腦的裝置選單：``options`` 照畫面的順序（能用的顯卡 → CPU → 停用的）。"""
     options: tuple[DeviceOption, ...]
     default: DeviceOption | None
-    """偵測的結果，使用者沒改過時預選它：能用的顯卡，沒有就 CPU；都用不了時是 None。"""
+    """偵測的結果，使用者沒改過時預選它：能用的顯卡裡顯卡記憶體最大的那張，沒有就 CPU（Docker 模式與隱藏的模型照舊是
+    torch 的 0 號，見 :func:`menu_for`）；都用不了時是 None。"""
     problem: LocalNotReady | None = field(default=None, compare=False)
     """沒有預設時，本機不能轉錄的原因與下一步；有預設時是 None。"""
 
@@ -632,31 +658,99 @@ def _copy(error: LocalNotReady) -> LocalNotReady:
     return LocalNotReady(error.reason, str(error))
 
 
-def menu_for(gpu: Gpu | GpuUnavailable, cpu: Cpu, *, model: str | None, standalone: bool) -> DeviceMenu:
-    """照偵測的結果（:func:`detect_gpu`、:func:`app.transcription.local.cpu.detect`）列出 ``model`` 的裝置選單；
-    純函式，不碰 torch 與 Windows。
+def menu_for(gpus: Sequence[Gpu] | GpuUnavailable, cpu: Cpu, displays: Sequence[DisplayAdapter] = (), *,
+             model: str | None, standalone: bool) -> DeviceMenu:
+    """照偵測的結果（:func:`detect_gpus`、:func:`app.transcription.local.cpu.detect`、Windows 的顯示卡清單
+    :func:`app.transcription.local.displays.detect`）列出 ``model`` 的裝置選單；純函式，不碰 torch 與 Windows。
+
+    順序是能用的顯卡、CPU、停用的（Q23）。能用的顯卡照顯卡記憶體從大到小排（比四捨五入的 GB，和選單上寫的相同；一樣大時
+    照 torch 的順序），預設是第一張。Windows 的顯示卡清單上的 Intel、AMD 顯卡停用：本機只能用 NVIDIA 顯卡。
 
     ``standalone`` 是免安裝模式。Docker 模式照舊只用顯卡、不顯示裝置選單（#402 Q14）：CPU 從來不是預設，主機的
     GPU worker 沒有顯卡時照舊說明原因。但明確選了 CPU 時照用：評測指令（``python -m tools.eval transcribe``）用
     預設的設定跑，``app_mode`` 預設是 docker，不這樣的話評測選不了 CPU（#413 的 CPU 基準）。
     """
     model = normalize_model(model)
-    gpu_problem = _gpu_unavailable(gpu)
-    gpus = []
-    if isinstance(gpu, Gpu) and gpu_problem is None:
-        gpus.append(DeviceOption(f"GPU-{gpu.uuid}", f"顯卡｜{gpu.name}（{round(gpu.vram_gb)} GB）", FIRST_GPU,
-                                 gpu=gpu))
-    cpu_problem = _cpu_unusable(gpu_problem, cpu, model)
+    cards = () if isinstance(gpus, GpuUnavailable) else tuple(gpus)
+    first = cards[0] if cards else None  # torch 的 0 號：Docker 模式與隱藏的模型照舊只看它
+    # 整台電腦用不了顯卡的原因（驅動、CUDA、PyTorch 本身）；一張也沒有時照沒有可用的顯卡說
+    machine_problem = gpus if isinstance(gpus, GpuUnavailable) else (None if first is not None else NO_GPU)
+    usable = sorted((card for card in cards if card.supported), key=lambda card: (-round(card.vram_gb), card.index))
+    gpu_options = [_gpu_option(card) for card in usable]
+    cpu_problem = _cpu_unusable(machine_problem, cpu, model)
     cpu_option = (DeviceOption(CPU_ID, f"CPU｜{cpu.name}", CPU, cpu=cpu) if cpu_problem is None
                   else DeviceOption(CPU_ID, f"CPU｜{cpu.name}", CPU, *cpu_problem, cpu=cpu))
-    options = (*gpus, cpu_option)
+    unsupported = [_gpu_option(card, problem=UNSUPPORTED_CARD) for card in cards if not card.supported]
+    unseen_problem = machine_problem.card_problem if machine_problem is not None else CARD_NOT_SEEN
+    options = (*gpu_options, cpu_option, *unsupported, *_display_options(displays, cards, unseen_problem))
     cpu_is_a_default = standalone and model == MOSS_ALIGN
-    default = next((option for option in (*gpus, *([cpu_option] if cpu_is_a_default else []))
-                    if option.available), None)
+    if cpu_is_a_default:
+        default = next((option for option in (*gpu_options, cpu_option) if option.available), None)
+    else:
+        # Docker 模式（Q14）與兩個隱藏的模型照舊只看 torch 的 0 號：隱藏的模型的 VibeVoice 寫死 0 號、Qwen3-ASR 用
+        # device_map="auto"，換到別張會兩張卡混用
+        default = next((option for option in gpu_options if option.gpu == first), None)
     if default is not None:
         return DeviceMenu(options, default)
-    assert gpu_problem is not None  # 能用的顯卡一定是預設
-    return DeviceMenu(options, None, _nothing_usable(gpu_problem, cpu, cpu_is_a_default))
+    # 沒有能用的裝置，或照舊只看的那一張用不了：原因照舊是顯卡的
+    if machine_problem is not None:
+        problem = machine_problem
+    else:
+        assert first is not None  # 看得到顯卡才沒有整台電腦的原因
+        problem = _unsupported(first)
+    return DeviceMenu(options, None, _nothing_usable(problem, cpu, cpu_is_a_default))
+
+
+UNSUPPORTED_CARD = "目前的 PyTorch 不支援這張顯卡"
+"""架構不在這版 torch 支援的清單裡的顯卡（#11 Q4），在選單上停用時寫的原因。太舊或比這版 torch 新一代都有可能，所以不說
+「太舊」；使用者沒有辦法修，只寫原因。"""
+
+
+def _gpu_option(card: Gpu, problem: str | None = None) -> DeviceOption:
+    """PyTorch 看得到的一張顯卡那一列：轉錄用 torch 的編號（``cuda:N``）；``problem`` 是停用時寫的原因。"""
+    refusal = None if problem is None else LocalNotReady(
+        "unsupported_gpu", f"{problem}（{card.name}），請改選其他裝置或改用 Gemini")
+    return DeviceOption(f"GPU-{card.uuid}", f"顯卡｜{card.name}（{round(card.vram_gb)} GB）", gpu_device(card.index),
+                        problem, refusal, gpu=card)
+
+
+NOT_NVIDIA = "不支援：本機只能用 NVIDIA 顯卡"
+"""Intel、AMD 顯卡在選單上停用時寫的原因（Q23）。"""
+
+
+def _display_options(displays: Sequence[DisplayAdapter], cards: Sequence[Gpu],
+                     unseen_problem: str) -> list[DeviceOption]:
+    """Windows 的顯示卡清單列出的顯卡那幾列，一律停用：PyTorch 看不到的 NVIDIA 顯卡寫 ``unseen_problem``（PyTorch 看得到
+    的那幾張已經列過，不重複），Intel、AMD 顯卡寫 :data:`NOT_NVIDIA`；NVIDIA 的在前（修得好）。
+
+    識別是 ``display-<n>``（n 是在清單上的順序，從 0 數），不會和 ``GPU-…``、``cpu`` 撞；停用的不會被選，也就不會被記住。
+    """
+    unmatched = list(cards)
+    nvidia, others = [], []
+    for number, adapter in enumerate(displays):
+        if adapter.vendor == "nvidia":
+            same = next((card for card in unmatched if _same_card(adapter, card)), None)
+            if same is not None:
+                unmatched.remove(same)
+                continue
+            nvidia.append(_display_option(number, adapter, unseen_problem))
+        else:
+            others.append(_display_option(number, adapter, NOT_NVIDIA))
+    return [*nvidia, *others]
+
+
+def _same_card(adapter: DisplayAdapter, card: Gpu) -> bool:
+    """Windows 的清單上的這張顯卡就是 PyTorch 看得到的 ``card``：照 PCI 的匯流排與裝置編號對（兩邊的順序不一定相同）；
+    有一邊查不到 PCI 位置時照名稱對。"""
+    if None in (adapter.pci_bus, adapter.pci_device, card.pci_bus, card.pci_device):
+        return adapter.name == card.name
+    return (adapter.pci_bus, adapter.pci_device) == (card.pci_bus, card.pci_device)
+
+
+def _display_option(number: int, adapter: DisplayAdapter, problem: str) -> DeviceOption:
+    refusal = LocalNotReady("unsupported_device",
+                            f"所選的顯卡（{adapter.name}）不能用來轉錄（{problem}），請改選其他裝置或改用 Gemini")
+    return DeviceOption(f"display-{number}", f"顯卡｜{adapter.name}", None, problem, refusal)
 
 
 def _cpu_unusable(gpu_problem: GpuUnavailable | None, cpu: Cpu, model: str) -> tuple[str, LocalNotReady] | None:
@@ -686,8 +780,9 @@ def _nothing_usable(gpu: GpuUnavailable, cpu: Cpu, cpu_is_a_default: bool) -> Lo
 
 
 def device_menu(model: str | None = None) -> DeviceMenu:
-    """這台電腦這個模型的裝置選單：偵測顯卡（會 import torch）與 CPU，交給 :func:`menu_for`。"""
-    return menu_for(detect_gpu(), cpu_detection.detect(), model=model, standalone=get_settings().is_standalone)
+    """這台電腦這個模型的裝置選單：偵測顯卡（會 import torch）、CPU 與 Windows 的顯示卡清單，交給 :func:`menu_for`。"""
+    return menu_for(detect_gpus(), cpu_detection.detect(), display_detection.detect(), model=model,
+                    standalone=get_settings().is_standalone)
 
 
 def ensure_local_ready(model: str | None = None, device: str | None = None) -> DeviceOption:

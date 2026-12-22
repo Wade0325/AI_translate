@@ -1,6 +1,7 @@
-"""本機不能用時分清原因（#262）：沒有 NVIDIA 顯卡、驅動太舊、CUDA 初始化失敗、PyTorch 載入失敗。
+"""PyTorch 看得到哪些顯卡（#407：每張卡各自判斷），以及用不了顯卡時分清原因（#262）：沒有 NVIDIA 顯卡、驅動太舊、
+CUDA 初始化失敗、PyTorch 載入失敗。
 
-從 :func:`weights.detect_gpu` 與轉錄前的檢查（:func:`weights.ensure_local_ready`）觀察，torch 換成
+從 :func:`weights.detect_gpus` 與轉錄前的檢查（:func:`weights.ensure_local_ready`）觀察，torch 換成
 tests/support/fake_torch.py 的假 torch。
 """
 import platform
@@ -16,6 +17,7 @@ from app.transcription.local import weights
 from tests.support.fake_torch import (
     CARD_UUID,
     DLL_LOAD_FAILED,
+    FakeCard,
     INIT_FAILED,
     NO_DEVICE,
     NO_DRIVER,
@@ -52,12 +54,29 @@ class TestUsableGpu:
     def test_a_supported_card_is_ready_without_asking_why(self, monkeypatch, machine):
         calls = fake_torch(monkeypatch, card=RTX_4080)
 
-        assert weights.detect_gpu() == weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID)
+        assert weights.detect_gpus() == (weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID,
+                                                     index=0, pci_bus=1, pci_device=0),)
         device = weights.ensure_local_ready()
 
         # 識別用 torch 的 UUID：插拔別的顯卡、改 CUDA_VISIBLE_DEVICES 都不變（#406）
         assert (device.id, device.label) == (f"GPU-{CARD_UUID}", "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）")
         assert calls == []  # 看得到顯卡時不再初始化一次
+
+
+class TestSeveralCards:
+    """每張卡各自判斷（#407）：架構支不支援只看那張卡，一張不支援時另一張照樣列出來。"""
+
+    def test_every_card_pytorch_sees_in_its_order(self, monkeypatch, machine):
+        fake_torch(monkeypatch, cards=[
+            FakeCard("NVIDIA GeForce RTX 4080 SUPER", 16 * 2**30, (8, 9)),
+            FakeCard("NVIDIA GeForce GTX 980", 4 * 2**30, (5, 2), uuid="0f6e9a51-3c2d-4b7a-8e19-6d5c4b3a2f10",
+                     pci_bus_id=2)])
+
+        # GTX 980（Maxwell，運算能力 5.2）不在 torch 2.8.0+cu128 的清單裡
+        assert weights.detect_gpus() == (
+            weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID, index=0, pci_bus=1, pci_device=0),
+            weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False, uuid="0f6e9a51-3c2d-4b7a-8e19-6d5c4b3a2f10", index=1,
+                        pci_bus=2, pci_device=0))
 
 
 class TestHiddenGpus:
@@ -66,7 +85,7 @@ class TestHiddenGpus:
         # 照沒有可用的顯卡說，不說 CUDA 初始化失敗（那要使用者重新開機、重裝驅動）
         fake_torch(monkeypatch, hidden=True)
 
-        assert weights.detect_gpu() == weights.NO_GPU
+        assert weights.detect_gpus() == weights.NO_GPU
 
 
 class TestNoNvidiaGpu:
@@ -88,7 +107,7 @@ class TestNoNvidiaGpu:
 
         assert error.reason == "no_gpu"
         assert str(error) == "這台電腦沒有可用的 NVIDIA 顯卡，本機轉錄不能用，可以改用 Gemini"
-        assert weights.detect_gpu().detail == f"RuntimeError: {NO_DEVICE}"
+        assert weights.detect_gpus().detail == f"RuntimeError: {NO_DEVICE}"
 
 
 class TestDriverTooOld:
@@ -108,7 +127,7 @@ class TestDriverTooOld:
         # PyTorch 的訊息帶的是 cuDriverGetVersion：11040 是 CUDA 11.4
         fake_torch(monkeypatch, init_error=RuntimeError(TOO_OLD))
 
-        assert weights.detect_gpu().problem == (
+        assert weights.detect_gpus().problem == (
             "NVIDIA 顯卡驅動太舊（目前的驅動支援到 CUDA 11.4，需要 572.61 以上）")
 
     def test_outside_windows_names_the_cuda_version_to_support(self, monkeypatch, machine):
@@ -118,7 +137,7 @@ class TestDriverTooOld:
         fake_torch(monkeypatch, init_error=RuntimeError(TOO_OLD), cuda="12.6",
                    version="2.7.0+cu126")
 
-        assert weights.detect_gpu().problem == (
+        assert weights.detect_gpus().problem == (
             "NVIDIA 顯卡驅動太舊（目前 470.82.01，需要支援 CUDA 12.6 的驅動）")
 
     def test_the_required_version_was_checked_for_the_shipped_torch(self):
@@ -143,7 +162,7 @@ class TestCudaInitFailed:
         assert str(error) == ("顯卡的 CUDA 初始化失敗，本機轉錄不能用，重新開機後再試；還是一樣的話，"
                               "重新安裝最新的 NVIDIA 驅動，或改用 Gemini")
         assert describe(error).code == ErrorCode.LOCAL_CUDA_INIT_FAILED
-        assert weights.detect_gpu().detail == f"RuntimeError: {message}"
+        assert weights.detect_gpus().detail == f"RuntimeError: {message}"
 
     def test_card_seen_but_its_properties_fail(self, monkeypatch, machine):
         fake_torch(monkeypatch, card=RTX_4080,
@@ -166,7 +185,7 @@ class TestTorchLoadFailed:
     def test_torch_without_cuda(self, monkeypatch, machine):
         calls = fake_torch(monkeypatch, cuda=None, version="2.8.0+cpu")
 
-        gpu = weights.detect_gpu()
+        gpu = weights.detect_gpus()
 
         assert gpu.reason == "torch_load_failed"
         assert gpu.problem == "PyTorch 載入失敗：裝的版本（2.8.0+cpu）不支援 CUDA"
@@ -175,7 +194,39 @@ class TestTorchLoadFailed:
     def test_torch_not_installed(self, monkeypatch, machine):
         monkeypatch.setitem(sys.modules, "torch", None)  # import torch 丟 ImportError
 
-        assert weights.detect_gpu().reason == "torch_load_failed"
+        assert weights.detect_gpus().reason == "torch_load_failed"
+
+
+class TestWhatTheMenuSaysOnEachNvidiaCard:
+    """PyTorch 用不了顯卡時，裝置選單從 Windows 的顯示卡清單列出 NVIDIA 顯卡、停用並寫這一句（#402 Q1、#407）：原因與
+    怎麼修，不寫「改用 Gemini」（選單上就有 CPU）。"""
+
+    @pytest.mark.parametrize("cause, says", [
+        (lambda mp: fake_torch(mp, init_error=RuntimeError(NO_DRIVER)),
+         "找不到 NVIDIA 驅動，裝好驅動後重新開啟 Mimiji"),
+        (lambda mp: fake_torch(mp, init_error=RuntimeError(TOO_OLD)),
+         "NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上），更新驅動後重新開啟 Mimiji"),
+        (lambda mp: fake_torch(mp, init_error=RuntimeError(INIT_FAILED)),
+         "顯卡的 CUDA 初始化失敗，重新開機後再試；還是一樣的話，重新安裝最新的 NVIDIA 驅動"),
+        (lambda mp: fake_torch(mp, init_error=RuntimeError(NO_DEVICE)), "PyTorch 看不到這張顯卡"),
+        (lambda mp: torch_import_fails(mp, DLL_LOAD_FAILED), "PyTorch 載入失敗"),
+        (lambda mp: fake_torch(mp, cuda=None, version="2.8.0+cpu"), "PyTorch 載入失敗：裝的版本（2.8.0+cpu）不支援 CUDA"),
+    ], ids=["no_driver", "driver_too_old", "cuda_init_failed", "no_device", "torch_load_failed", "torch_without_cuda"])
+    def test_the_reason_and_how_to_fix_it(self, monkeypatch, machine, cause, says):
+        machine.driver = "472.12"
+        cause(monkeypatch)
+
+        assert weights.detect_gpus().card_problem == says
+
+    def test_cards_hidden_by_cuda_visible_devices_are_not_a_missing_driver(self, monkeypatch, machine):
+        # 有 NVIDIA 驅動，CUDA_VISIBLE_DEVICES 卻把所有顯卡藏起來（torch 回報 CUDA 能用、0 張卡）：#406 歸在 no_gpu，
+        # 選單上那張 NVIDIA 顯卡寫 PyTorch 看不到它，不寫找不到驅動
+        machine.driver = "576.02"
+        fake_torch(monkeypatch, hidden=True)
+
+        gpus = weights.detect_gpus()
+
+        assert (gpus.reason, gpus.card_problem) == ("no_gpu", "PyTorch 看不到這張顯卡")
 
 
 class TestDetail:
@@ -184,7 +235,7 @@ class TestDetail:
     def test_dll_path_keeps_only_the_file_name(self, monkeypatch, machine):
         torch_import_fails(monkeypatch, DLL_LOAD_FAILED)
 
-        detail = weights.detect_gpu().detail
+        detail = weights.detect_gpus().detail
 
         assert detail == ('OSError: [Errno 22] 找不到指定的模組。 Error loading "c10.dll" '
                           "or one of its dependencies.")
@@ -215,7 +266,7 @@ def test_each_reason_is_logged_once(monkeypatch, machine):
     fake_torch(monkeypatch, init_error=RuntimeError(INIT_FAILED))
 
     for _ in range(3):
-        weights.detect_gpu()
+        weights.detect_gpus()
 
     assert logged == [f"本機轉錄不能用：顯卡的 CUDA 初始化失敗（RuntimeError: {INIT_FAILED}）"]
 

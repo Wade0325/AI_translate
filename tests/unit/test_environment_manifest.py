@@ -10,7 +10,7 @@ from app.core.version import APP_VERSION
 from app.transcription.local import weights
 from app.services import environment_manifest
 from tests.support import fake_cpu
-from tests.support.fake_torch import NO_DEVICE, RTX_4080, fake_torch
+from tests.support.fake_torch import NO_DEVICE, RTX_4080, FakeCard, fake_torch
 
 GEMINI_MODEL = "gemini-4-hydrogen"
 
@@ -47,6 +47,18 @@ def test_records_the_gpu_this_run_can_see(monkeypatch):
                                 "driver": "576.02", "cuda_visible_devices": "0"}
     # 用顯卡時記的和加上裝置之前完全相同：舊的顯卡基準照樣能比（docs/adr/0009）
     assert "cpu" not in described
+
+
+def test_records_the_card_that_was_chosen(monkeypatch):
+    # 好幾張顯卡時記選的那一張（#407），不是第一張
+    fake_torch(monkeypatch, cards=[
+        FakeCard("NVIDIA GeForce RTX 4090", 24 * 2**30, (8, 9), uuid="4090", pci_bus_id=1),
+        FakeCard("NVIDIA GeForce RTX 3060", 12 * 2**30, (8, 6), uuid="3060", pci_bus_id=2)])
+    monkeypatch.setattr(weights, "command_output", lambda *command: "576.02\n" if command[0] == "nvidia-smi" else None)
+
+    described = environment_manifest.describe("local", weights.MOSS_ALIGN, "GPU-3060")
+
+    assert (described["gpu"]["name"], described["gpu"]["vram_gb"]) == ("NVIDIA GeForce RTX 3060", 12.0)
 
 
 def test_a_cpu_run_records_the_cpu_threads_precision_and_single_pass_length(monkeypatch):
@@ -150,7 +162,7 @@ def test_a_gemini_task_records_the_model_name_without_asking_torch_about_the_gpu
 
 
 def test_a_torch_that_fails_to_load_is_recorded_as_no_gpu(monkeypatch):
-    # torch 載入 DLL 失敗時丟 OSError（weights.detect_gpu 也這樣接）：只是顯卡記成 None，其他照記，
+    # torch 載入 DLL 失敗時丟 OSError（weights.detect_gpus 也這樣接）：只是顯卡記成 None，其他照記，
     # 任務的轉錄環境不會因此整份記不下
     import builtins
 

@@ -4,6 +4,7 @@ import { Card, Typography, Button, Input, Modal, Pagination, Space, Dropdown, Po
 import { ReasonText, ReasonTooltip } from "@/components/disabled-reason"
 import { UploadNotice } from "@/components/UploadNotice"
 import { LocalReadinessNotice } from "@/components/transcribe/local-readiness-notice"
+import { CpuNotice } from "@/components/transcribe/cpu-notice"
 import { UploadZone } from "@/components/transcribe/upload-zone"
 import { GlobalDefaults } from "@/components/transcribe/global-defaults"
 import { FileConfigCard } from "@/components/transcribe/file-config-card"
@@ -34,6 +35,10 @@ const selectStyle = {
     padding: "4px 8px",
     fontSize: 12,
 }
+
+// 原生的選單照最長的選項撐寬：裝置選單停用的那幾列接著寫原因（例如 Intel 顯卡，#407），比顯卡的名稱長很多。限制寬度，
+// 選著的顯卡名稱照常放得下，打開時每一列照樣寫全，同一列的其他選單不會被擠到下一行
+const deviceSelectStyle = { ...selectStyle, maxWidth: 360, textOverflow: "ellipsis" }
 
 export default function TranscribePage() {
     const {
@@ -301,7 +306,7 @@ export default function TranscribePage() {
                                     aria-label="裝置"
                                     value={device ?? ""}
                                     onChange={(e) => chooseDevice(e.target.value)}
-                                    style={selectStyle}
+                                    style={deviceSelectStyle}
                                 >
                                     {device === null && <option value="">沒有能用的裝置</option>}
                                     {devices.map((option) => (
@@ -377,6 +382,8 @@ export default function TranscribePage() {
                         />
                     </div>
                 )}
+                {/* 選 CPU 時說明比顯卡慢很多，正在用電池時建議接上電源（#410） */}
+                <CpuNotice readiness={localReadiness} device={device} />
                 {/* 選了會把音檔送出本機的供應商（Gemini）時，送出前就看得到（#231 Q6） */}
                 {uploadNotice(providerList, provider) && (
                     <div style={{ marginTop: 8 }}>

@@ -44,7 +44,7 @@ export function DiagnosticsCopy() {
                 </Button>
             </div>
             <Text style={noteStyle}>
-                回報問題時貼進 GitHub Issue。內容是版本、執行模式、作業系統、顯卡與模型權重的狀態，不含檔名、金鑰、路徑與轉錄內容；按下後會顯示複製了什麼。
+                回報問題時貼進 GitHub Issue。內容是版本、執行模式、作業系統、裝置（顯卡與 CPU）與模型權重的狀態，不含檔名、金鑰、路徑與轉錄內容；按下後會顯示複製了什麼。
             </Text>
             {text !== null && (
                 <>

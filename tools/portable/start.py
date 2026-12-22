@@ -7,8 +7,8 @@ build_release.ps1 把它放在發布包的 bin\\start.py；start.bat 用隨包�
 做的事和啟動器（tools/launcher.cs）相同：第一次執行時用同樣的步驟佈建執行環境（先以
 bin\\prefetch_wheels.py 下載 PyTorch，斷線時可以接著下載；再以 uv 安裝，下載快取放在程式資料夾裡；
 #303）、刪掉 torch 執行時用不到的 .lib（#305）、寫同一個完成標記、清掉 uv 的下載快取，再以同樣的
-環境變數啟動伺服器（tests/unit/test_portable_start.py 檢查兩邊一致）。有 NVIDIA 驅動、卻沒裝
-Microsoft Visual C++ 可轉散發套件（或太舊）時，也一樣在佈建之前提示安裝（#304）。不同的是不會自動改用空的埠，也不會自動開啟瀏覽器。
+環境變數啟動伺服器（tests/unit/test_portable_start.py 檢查兩邊一致）。沒裝 Microsoft Visual C++
+可轉散發套件（或太舊）時，也一樣在佈建之前提示安裝（#304、#412）。不同的是不會自動改用空的埠，也不會自動開啟瀏覽器。
 
 單一實例也和啟動器共用：同名的 mutex 與 data\\launcher-url.txt，所以同一個資料夾的 Mimiji.exe
 與 start.bat 合起來只會跑一個伺服器（tests/integration/test_launcher.py 在 Windows 上兩個方向都測）。
@@ -375,8 +375,8 @@ def remove_uv_cache(root: Path, run: Callable[..., int]) -> None:
 # ─── Microsoft Visual C++ 可轉散發套件（#304），和啟動器的 WarnVcRuntime 相同 ─────────────
 # torch 從 System32 載入 msvcp140.dll 等 DLL，免安裝版只附 vcruntime140*.dll。缺了伺服器照樣起得來、
 # Gemini 照樣能用，只有本機轉錄不能用，所以只提示、不擋。伺服器啟動時才第一次載入 torch：首次佈建
-# 之前就說，使用者趁下載時裝好，就不必重新開啟。沒有 NVIDIA 驅動時不說：本機轉錄本來就不能用，
-# 轉錄頁會說明。
+# 之前就說，使用者趁下載時裝好，就不必重新開啟。每台電腦都查：本機轉錄用顯卡或 CPU 都要載入 torch
+# （#412；以前沒有 NVIDIA 驅動時不說，那時本機只能用顯卡）。
 
 
 def system_folder() -> Path:
@@ -412,10 +412,7 @@ def file_version(path: Path) -> tuple[int, int] | None:
 
 def vc_runtime_problem(system: Path,
                        version: Callable[[Path], tuple[int, int] | None] = file_version) -> str | None:
-    """給使用者看的原因；沒有 NVIDIA 驅動（System32 沒有 nvcuda.dll），或都沒問題時是 None。
-    讀不到版本時不當成太舊。"""
-    if not (system / "nvcuda.dll").is_file():
-        return None
+    """給使用者看的原因；都沒問題時是 None。讀不到版本時不當成太舊。"""
     if not all((system / dll).is_file() for dll in VC_RUNTIME_DLLS):
         return "這台電腦沒有 Microsoft Visual C++ 可轉散發套件"
     current = version(system / VC_RUNTIME_DLLS[0])
@@ -439,10 +436,11 @@ def check_vc_runtime() -> str | None:
 
 def warn_vc_runtime(problem: str) -> None:
     print("───────────────────────────────────────────────────────")
-    print(f" {problem}，本機轉錄不能用。")
+    print(f" {problem}。")
+    print(" 本機轉錄要用它，用顯卡或 CPU 都一樣；只用 Gemini 的話可以不裝。")
     print(f" 請下載安裝（需要系統管理員權限）：{VC_REDIST_URL}")
     print(" 在伺服器啟動之前裝好就不必重新開啟；之後才裝的話，裝好後關閉這個視窗，")
-    print(" 再執行一次 start.bat。只用 Gemini 的話可以不裝。")
+    print(" 再執行一次 start.bat。")
     print("───────────────────────────────────────────────────────", flush=True)
 
 

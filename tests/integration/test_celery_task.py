@@ -223,6 +223,23 @@ def test_a_local_task_on_the_gpu_worker_keeps_the_computer_awake_until_the_grace
     assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
 
 
+def test_a_local_task_on_the_gpu_worker_of_a_modern_standby_laptop_on_battery_keeps_the_display_on_too(
+        transcribe_media_task, uploads, fake, system_power):
+    # 新式待命的筆電用電池時連螢幕也要求亮著（#402 Q29），主機的 GPU worker 也一樣
+    system_power.uses_modern_standby = True
+    system_power.uses_battery = True
+    fake.script = [list(LINES)]
+    fake.examine = lambda audio: (system_power.awake, system_power.display_on)
+
+    result = transcribe_media_task.apply(args=[task_params(uploads, "uid-host-display")],
+                                         task_id=str(uuid.uuid4()))
+
+    assert result.state == "SUCCESS"
+    assert fake.examined == [(True, True)]
+    system_power.end_grace()
+    assert (system_power.awake, system_power.display_on, system_power.checking) == (False, False, False)
+
+
 def test_a_task_on_the_default_queue_does_not_keep_the_computer_awake(
         transcribe_media_task, uploads, fake, system_power):
     # 排在預設佇列的任務（Gemini，在 celery-worker 容器執行）不要求：批次模式可能要等一整天（#402 Q10）

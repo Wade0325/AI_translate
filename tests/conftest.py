@@ -81,7 +81,7 @@ def system_power():
     from tests.support.fake_system_power import FakeSystemPower
 
     fake = FakeSystemPower()
-    previous = keep_awake.use(keep_awake.KeepAwake(fake.stay_awake, later=fake.later))
+    previous = keep_awake.use(keep_awake.KeepAwake(fake, later=fake.later, every=fake.every))
     yield fake
     keep_awake.use(previous)
 
@@ -310,6 +310,15 @@ def test_cpu(monkeypatch):
     from tests.support import fake_cpu
 
     fake_cpu.install(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def no_display_adapters(monkeypatch):
+    """測試不讀跑測試那台電腦的 Windows 顯示卡清單（#407）：裝置選單沒有 Intel、AMD 顯卡那幾列，CI 的 runner 與開發的
+    電腦結果相同。要列出它們的測試自己再換 ``displays.detect``。"""
+    from app.transcription.local import displays
+
+    monkeypatch.setattr(displays, "detect", lambda: ())
 
 
 @pytest.fixture(autouse=True)
