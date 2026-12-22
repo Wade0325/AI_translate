@@ -41,6 +41,8 @@ BFLOAT16 = Dtype("bfloat16")
 FLOAT32 = Dtype("float32")
 CHECKPOINT = Dtype("checkpoint")
 """``from_pretrained(dtype="auto")`` 載入後的精度：照權重檔，不是程式指定的。"""
+FEATURES = Dtype("features")
+"""MOSS 的處理器給的輸入特徵的精度：照處理器，不是程式指定的（transformers 5.13 在 CPU 上給 float32）。"""
 
 
 class Device:
@@ -251,8 +253,8 @@ def _moss_package(calls: LocalModelCalls, autocast: list) -> dict[str, types.Mod
         calls.features_on = None if device is None else str(device)
         calls.prepared_under = autocast[-1] if autocast else None
         calls.moss_inputs = _Inputs(
-            input_ids=SimpleNamespace(shape=(1, PROMPT_TOKENS)), attention_mask="mask", input_features="features",
-            audio_feature_lengths="lengths", audio_chunk_mapping="mapping")
+            input_ids=SimpleNamespace(shape=(1, PROMPT_TOKENS)), attention_mask="mask",
+            input_features=Placed("cpu", FEATURES), audio_feature_lengths="lengths", audio_chunk_mapping="mapping")
         return calls.moss_inputs
 
     utils.DEFAULT_PROMPT = "prompt"

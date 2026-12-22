@@ -749,18 +749,11 @@ class TestVramNotice:
         assert "分鐘一段" not in weights.vram_notice(8.0, 0.0)
 
     def test_local_provider_uses_the_chunk_length_of_this_card(self, monkeypatch):
-        # 和轉錄時一樣依這張顯卡收斂：8 GB 的卡約 26 分鐘一段（設定的上限是 70 分鐘）
+        # 和轉錄時一樣依這張顯卡收斂：8 GB 的卡約 26 分鐘一段（設定的上限是 70 分鐘）。不能用的顯卡不在裝置選單上，
+        # CPU 沒有這段提示（tests/integration/test_local_models_api.py）
         monkeypatch.setattr(moss, "get_settings",
                             lambda: SimpleNamespace(local_moss_single_pass_max_seconds=4200.0))
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("GPU", 8.0, True))
-        assert "約 26 分鐘一段" in vram_notice("moss-align")
-
-    @pytest.mark.parametrize("gpu", [weights.NO_GPU,
-                                     weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False)])
-    def test_no_notice_without_a_usable_card(self, monkeypatch, gpu):
-        # 不能用的原因另外說（沒有顯卡、顯卡不支援），不再疊一段記憶體提示
-        monkeypatch.setattr(weights, "detect_gpu", lambda: gpu)
-        assert vram_notice("moss-align") is None
+        assert "約 26 分鐘一段" in vram_notice("moss-align", weights.Gpu("GPU", 8.0, True))
 
 # 免安裝版的 torch 2.8.0+cu128（Windows）實際回報的 torch.cuda.get_arch_list()：在 Wade 的電腦上
 # 量的（2026-10-30，#240）。沒有 PTX（compute_XY）
@@ -934,7 +927,8 @@ class TestLocalCapabilities:
         assert caps["moss-qwen3-asr"].single_pass_seconds == 4200.0
 
     def test_adapter_narrows_moss_single_pass_by_vram(self, monkeypatch):
-        monkeypatch.setattr(weights, "ensure_local_ready", lambda model: None)
+        monkeypatch.setattr(weights, "ensure_local_ready", lambda model, device=None: weights.DeviceOption(
+            "GPU-test", "顯卡｜GPU（8 GB）", FIRST_GPU))
 
         caps = local_provider("moss-align").capabilities()
 

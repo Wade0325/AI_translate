@@ -134,6 +134,13 @@ describe('providerTestRequest：按「測試」送出的請求', () => {
     });
   });
 
+  it('轉錄頁的「測試 API」帶裝置選單上選的裝置（#406），設定頁沒有裝置選單、不帶', () => {
+    expect(providerTestRequest(PROVIDERS, 'local', null, 'moss-align', 'cpu'))
+      .toEqual({ provider: 'local', apiKeys: [], model: 'moss-align', device: 'cpu' });
+    expect(providerTestRequest(PROVIDERS, 'local', null, 'moss-align', null))
+      .toEqual({ provider: 'local', apiKeys: [], model: 'moss-align' });
+  });
+
   it('測轉錄頁模型選單上選的模型，不測資料庫裡舊版存的模型', () => {
     const saved = { apiKeys: [], model: 'moss-align' };
 

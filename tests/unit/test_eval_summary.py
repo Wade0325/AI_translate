@@ -24,13 +24,13 @@ def _write(path, text):
 
 def _manifest(lrc, commit, *, sha256="ab" * 32, duration=30.0, rtf=0.1234, vram=10.5,
               dirty=False, audio="demo.wav", language="zh-TW", driver="576.02", revision=REVISION,
-              speakers=None):
+              speakers=None, device=None):
     """transcribe 在轉錄結果旁邊寫的 manifest（環境只留每一類的一項）。``speakers`` 是 None 時不寫說話者人數，
-    像加上 --speakers 之前的 manifest。"""
+    像加上 --speakers 之前的 manifest；``device`` 是 --device。"""
     manifest = {
         "command": "transcribe",
         "request": {"provider": "local", "model": "moss-align", "language": language,
-                    **({"speaker_count": speakers} if speakers is not None else {})},
+                    **({"speaker_count": speakers} if speakers is not None else {}), "device": device},
         "audio": {"file": audio, "sha256": sha256, "duration_seconds": duration},
         "code": {"commit": commit, "dirty": dirty},
         "environment": {
@@ -138,6 +138,19 @@ def test_a_chosen_speaker_count_is_shown_with_the_model(lab, runs, tmp_path, cap
     assert ("`python -m tools.eval transcribe --audio demo.wav --provider local --model moss-align "
             "--language zh-TW`；`python -m tools.eval transcribe --audio demo.wav --provider local "
             "--model moss-align --language zh-TW --speakers 7`") in out
+
+
+def test_a_chosen_device_is_in_the_command(lab, runs, tmp_path, capsys):
+    # 評測選了裝置（#406）：重現的指令照樣帶 --device，不然重跑會照偵測的結果用別的裝置
+    _manifest(runs[0], "1" * 40)
+    _manifest(runs[1], "2" * 40, device="cpu")
+    path = _eval(capsys, tmp_path / "eval.json", *runs)
+
+    _, out, _ = _summary(capsys, path)
+
+    assert ("`python -m tools.eval transcribe --audio demo.wav --provider local --model moss-align "
+            "--language zh-TW`；`python -m tools.eval transcribe --audio demo.wav --provider local "
+            "--model moss-align --language zh-TW --device cpu`") in out
 
 
 @pytest.mark.parametrize(("change", "row"), [

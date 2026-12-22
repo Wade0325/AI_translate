@@ -6,9 +6,11 @@ import { useTranscriptionSocket } from '../hooks/useTranscriptionSocket';
 import { useUploadQueue } from '../hooks/useUploadQueue';
 import { useDownloadBundle } from '../hooks/useDownloadBundle';
 import { PROVIDER_LIST_FAILED, useProviderList } from '../hooks/useProviderList';
+import { useLocalReadiness } from '../hooks/useLocalReadiness';
 import {
   allowedProcessingMode,
   billedPerToken,
+  checksTranscribingMachine,
   disabledReasonsFor,
   findModelCapabilities,
   missingApiKey,
@@ -19,10 +21,13 @@ import {
   withModel,
   withProvider,
 } from '../utils/providerList';
+import { resolveDevice } from '../utils/localDevices';
 import {
+  loadLastDevice,
   loadLastLanguage,
   loadLastSelection,
   loadLastSpeakerCount,
+  saveLastDevice,
   saveLastLanguage,
   saveLastSelection,
   saveLastSpeakerCount,
@@ -87,6 +92,18 @@ export const TranscriptionProvider = ({ children }) => {
   const setModel = useCallback((nextModel) => {
     setSelection((current) => withModel(current, nextModel));
   }, []);
+
+  // 選本機時先問這台電腦能不能轉錄（#11），以及有哪些裝置（#406）
+  const local = checksTranscribingMachine(providerList, provider);
+  const localReadiness = useLocalReadiness(local ? model : null);
+  // 本機的裝置：使用者改選才記住（沒改過是 null），每次照裝置清單解出實際用的，記住的跑不了時改回偵測的結果
+  // （#402 Q17，utils/localDevices.js）。Docker 模式沒有裝置選單，送出時不帶裝置
+  const [chosenDevice, setChosenDevice] = useState(loadLastDevice);
+  const chooseDevice = useCallback((next) => {
+    setChosenDevice(next);
+    saveLastDevice(next);
+  }, []);
+  const device = local ? resolveDevice(localReadiness, chosenDevice) : null;
 
   // 所選模型支援哪些輸入與處理方式；模型能力還沒載入時不限制，由後端把關
   const capabilities = findModelCapabilities(providerList, provider, model);
@@ -252,7 +269,7 @@ export const TranscriptionProvider = ({ children }) => {
 
     // 提示詞範本不經前端：後端派送時從設定讀，接上每個檔案的補充說明（utils/transcribeRequest.js）
     const runner = useBatchMode ? startBatch : startRegular;
-    const result = await runner({ provider, model, defaults, supports });
+    const result = await runner({ provider, model, defaults, supports, device });
 
     if (result?.skipped) {
       setIsProcessing(false);
@@ -270,6 +287,7 @@ export const TranscriptionProvider = ({ children }) => {
     processingMode,
     useBatchMode,
     supports,
+    device,
     startBatch,
     startRegular,
   ]);
@@ -286,6 +304,9 @@ export const TranscriptionProvider = ({ children }) => {
     selectProvider,
     model,
     setModel,
+    localReadiness,
+    device,
+    chooseDevice,
     supports,
     estimatesCost,
     disabledReasons: reasons,

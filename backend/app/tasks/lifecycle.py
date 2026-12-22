@@ -120,6 +120,8 @@ class Task:
     與接回的任務（:meth:`TaskLifecycle.resume`，開始時已經記了）是 None。"""
     multi_speaker: Optional[bool] = None
     """舊的 Multi-Speaker 開關，只有接回人數做出來之前開始的任務時從任務紀錄讀回來；新任務不寫。"""
+    device: Optional[str] = None
+    """使用者替這個任務選的本機裝置（GLOSSARY「裝置」，#406）；None 是沒選。轉錄環境照它記用的裝置。"""
 
     @property
     def speaker_labels(self) -> output_format.SpeakerLabels:
@@ -604,7 +606,7 @@ class TaskLifecycle:
         """這個任務的轉錄環境；記不下時（例如模型已經從清單拿掉）只記 log，任務照樣轉錄。"""
         task = self._task
         try:
-            return environment_manifest.for_task(task.provider, task.model)
+            return environment_manifest.for_task(task.provider, task.model, task.device)
         except Exception as e:
             logger.warning(f"任務 {self._task_uuid} 記不下轉錄環境: {e}")
             return None

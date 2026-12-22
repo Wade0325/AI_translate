@@ -750,6 +750,10 @@ def _generate(model, processor, wav_path: Path, duration: float, stopping_criter
     with device.autocast():
         inputs = prepare_inputs(processor, messages, max_length=MAX_LENGTH,
                                 device=torch_device).to(torch_device)
+    if device.dtype == "float32":
+        # 不開 autocast（CPU）時，輸入特徵要和模型同一個精度（2026-12-21 的 CPU 實測也這樣做）。transformers 5.13 的
+        # 處理器在 CPU 上給的本來就是 float32，這裡是保險；顯卡照舊交給 bf16 的 autocast，不轉
+        inputs["input_features"] = inputs["input_features"].to(device.torch_dtype())
     # generate 的輸出含完整輸入序列（包括任何 padding），以輸入長度切出生成部分
     prompt_len = int(inputs["input_ids"].shape[1])
     max_new_tokens = generation_budget(prompt_len, duration)

@@ -1,4 +1,4 @@
-"""假的 torch：只有 :func:`app.transcription.local.weights.detect_gpu` 用到的部分（#262）。
+"""假的 torch：只有 :func:`app.transcription.local.weights.detect_gpu` 與轉錄環境（執行緒數）用到的部分（#262、#406）。
 
 CI 沒有顯卡也沒裝 torch（tests/conftest.py 換成 MagicMock）。錯誤訊息照 torch 2.8.0+cu128（Windows）的
 c10_cuda.dll 裡的原文：c10/cuda/CUDAFunctions.cpp 的 ``device_count_impl`` 與
@@ -30,7 +30,11 @@ DLL_LOAD_FAILED = OSError(
     "or one of its dependencies.")
 
 RTX_4080 = ("NVIDIA GeForce RTX 4080 SUPER", 16 * 2**30, (8, 9))
+CARD_UUID = "c4a26d6e-f99e-efda-2728-7682d6d22d21"
+"""假的顯卡的 UUID（torch 2.8 的 ``get_device_properties(i).uuid``，``str()`` 之後的寫法）。"""
 CU128_ARCHES = ["sm_61", "sm_70", "sm_75", "sm_80", "sm_86", "sm_90", "sm_100", "sm_120"]
+THREADS = 12
+"""``torch.get_num_threads()``：PyTorch 預設開實體核心數（i7-12700K 是 12）。"""
 
 
 def fake_torch(monkeypatch, *, card=None, init_error=None, cuda="12.8", version="2.8.0+cu128",
@@ -50,12 +54,13 @@ def fake_torch(monkeypatch, *, card=None, init_error=None, cuda="12.8", version=
     def get_device_properties(index):
         if properties_error is not None:
             raise properties_error
-        return SimpleNamespace(name=card[0], total_memory=card[1])
+        return SimpleNamespace(name=card[0], total_memory=card[1], uuid=CARD_UUID)
 
     torch.cuda = SimpleNamespace(
         is_available=lambda: card is not None, init=init,
         get_device_properties=get_device_properties,
         get_device_capability=lambda index: card[2], get_arch_list=lambda: CU128_ARCHES)
+    torch.get_num_threads = lambda: THREADS
     monkeypatch.setitem(sys.modules, "torch", torch)
     return calls
 

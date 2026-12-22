@@ -118,7 +118,7 @@ async def check_provider_ready(
                 raise HTTPException(status_code=400, detail="未提供 API 金鑰進行測試。")
             api_key = api_keys[0]
         message = await run_in_threadpool(
-            registry.check_ready, request_data.provider, request_data.model, api_key)
+            registry.check_ready, request_data.provider, request_data.model, api_key, request_data.device)
     except ValueError as e:
         # 供應商不存在、模型不屬於它，或還不能轉錄（缺顯卡、缺模型權重、金鑰無效）
         return ProviderTestResponse(success=False, message=str(e))

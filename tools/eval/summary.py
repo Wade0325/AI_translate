@@ -213,9 +213,10 @@ def _transcribe_command(manifest: dict[str, Any]) -> str:
     request = manifest.get("request") or {}
     audio = _get(manifest, "audio", "file") or "<音檔>"
     speakers = _speakers(request)
+    device = request.get("device")
     return (f"python -m tools.eval transcribe --audio {audio} --provider {request.get('provider')} "
             f"--model {request.get('model')} --language {request.get('language')}"
-            + (f" --speakers {speakers}" if speakers else ""))
+            + (f" --speakers {speakers}" if speakers else "") + (f" --device {device}" if device else ""))
 
 
 def render(run: _Eval) -> str:

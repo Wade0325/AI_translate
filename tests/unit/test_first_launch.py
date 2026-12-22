@@ -182,7 +182,9 @@ def _answers() -> dict[str, Answer]:
         "/api/v1/setting/local-models/status": Answer(200, "application/json", b'{"standalone":true}'),
         "/api/v1/setting/local-models/readiness": Answer(
             200, "application/json",
-            '{"checked":true,"ready":false,"reason":"no_gpu","message":"這台電腦沒有可用的 NVIDIA 顯卡"}'.encode()),
+            '{"checked":true,"ready":false,"reason":"missing_weights","message":"本機模型權重尚未下載完成",'
+            '"devices":[{"id":"cpu","kind":"cpu","label":"CPU｜AMD EPYC 7763","available":true}],'
+            '"default_device":"cpu"}'.encode()),
         "/api/v1/diagnostics": Answer(200, "application/json", f'{{"text":"- 版本：{VERSION}"}}'.encode()),
         "/": Answer(200, "text/html; charset=utf-8", b'<!DOCTYPE html><body><div id="root"></div></body>'),
     }
@@ -205,15 +207,18 @@ class TestEndpointChecks:
 
     def test_readiness_says_what_it_should_be_only_when_it_fails(self):
         passed = next(c for c in first_launch.endpoint_checks(_answers(), VERSION, False) if "readiness" in c.name)
-        assert passed.detail == "HTTP 200，原因 no_gpu：這台電腦沒有可用的 NVIDIA 顯卡"
+        assert passed.detail == "HTTP 200，原因 missing_weights：本機模型權重尚未下載完成"
 
-    def test_torch_that_does_not_load_is_not_no_gpu(self):
+    @pytest.mark.parametrize("reason", ["torch_load_failed", "no_gpu"])
+    def test_without_a_gpu_the_cpu_must_be_usable(self, reason):
+        # 沒有顯卡的電腦也能用 CPU 轉錄（#406）：只差模型權重。PyTorch 載入失敗、或連 CPU 都不能用（例如記憶體
+        # 總量低於門檻，原因照舊是 no_gpu）都不算過
         answers = _answers()
         answers["/api/v1/setting/local-models/readiness"] = Answer(
-            200, "application/json", b'{"checked":true,"ready":false,"reason":"torch_load_failed","message":"x"}')
+            200, "application/json", f'{{"checked":true,"ready":false,"reason":"{reason}","message":"x"}}'.encode())
         assert self._failed(answers) == ["本機轉錄的 readiness"]
         failed = next(c for c in first_launch.endpoint_checks(answers, VERSION, False) if "readiness" in c.name)
-        assert failed.detail == "HTTP 200，原因 torch_load_failed：x（沒有 NVIDIA 驅動，應該是 no_gpu）"
+        assert failed.detail == f"HTTP 200，原因 {reason}：x（沒有 NVIDIA 驅動，應該是 missing_weights）"
         # 有 NVIDIA 驅動的機器：原因不固定，只要有查
         assert self._failed(answers, nvidia_driver=True) == []
 

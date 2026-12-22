@@ -289,6 +289,15 @@ def fake():
 
 
 @pytest.fixture(autouse=True)
+def test_cpu(monkeypatch):
+    """測試不看跑測試那台電腦的 CPU 與記憶體（#406）：裝置選單的 CPU 一律是一顆記憶體 32 GB 的「Test CPU」，CI 的
+    runner 與開發的電腦結果相同。要別的 CPU（例如記憶體不夠）的測試自己再換 ``cpu.detect``。"""
+    from app.transcription.local import cpu
+
+    monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Test CPU", memory_gb=32.0))
+
+
+@pytest.fixture(autouse=True)
 def gpu_asked_afresh():
     """每個測試重新問顯卡：任務記轉錄環境時，同一個行程只問一次顯卡（#343），前一個測試換上的假 torch
     問到的顯卡不留給下一個測試。"""

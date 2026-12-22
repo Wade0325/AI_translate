@@ -107,12 +107,16 @@ export const missingApiKey = (providerList, provider, providerConfig) =>
  * 測的是 model：轉錄頁傳模型選單上選的模型；設定頁沒有模型選單，傳 null，測這個供應商的
  * 預設模型。不看資料庫裡舊版設定頁存的模型（#19 拿掉了那個欄位）。model 不屬於這個供應商時
  * 也改測它的預設模型，見 modelForProvider。
+ *
+ * device 是轉錄頁裝置選單上選的本機裝置（#406，utils/localDevices.js）：本機的「測試」寫出會用哪個裝置。設定頁
+ * 沒有裝置選單，不帶，後端照偵測的結果。
  */
-export function providerTestRequest(providerList, provider, providerConfig, model) {
+export function providerTestRequest(providerList, provider, providerConfig, model, device = null) {
   const apiKeys = requiresApiKey(providerList, provider)
     ? (providerConfig?.apiKeys ?? []).filter((key) => key)
     : [];
-  return { provider, apiKeys, model: modelForProvider(providerList, provider, model) };
+  const request = { provider, apiKeys, model: modelForProvider(providerList, provider, model) };
+  return device ? { ...request, device } : request;
 }
 
 /** 這個供應商的這個模型的模型能力；查不到時是 null。 */

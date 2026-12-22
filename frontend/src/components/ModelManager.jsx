@@ -184,7 +184,8 @@ const ModelManagerProvider = ({ children }) => {
 
     // 按「測試」：要不要金鑰照供應商清單（本機不用，測的是顯卡與模型權重）。model 是轉錄頁
     // 模型選單上選的模型；設定頁沒有模型選單，傳 null 測這個供應商的預設模型
-    const handleTestProvider = useCallback(async (provider, model) => {
+    // device：轉錄頁裝置選單上選的本機裝置（#406）；設定頁不帶
+    const handleTestProvider = useCallback(async (provider, model, device = null) => {
         message.loading({ content: `正在測試 ${labelOf(provider)}...`, key: 'testInterface' });
 
         const config = await getProviderConfig(provider);
@@ -196,7 +197,7 @@ const ModelManagerProvider = ({ children }) => {
 
         try {
             const result = await api.settings.testProvider(
-                providerTestRequest(providerList, provider, config, model));
+                providerTestRequest(providerList, provider, config, model, device));
             if (result.success) {
                 message.success({ content: result.message, key: 'testInterface', duration: 5 });
             } else {

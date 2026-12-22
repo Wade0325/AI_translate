@@ -8,11 +8,12 @@ import pytest
 
 from app.api import local_models
 from app.core.config import get_settings
-from app.transcription.local import weights
+from app.transcription.local import cpu, weights
 
 STATUS_URL = "/api/v1/setting/local-models/status"
 DOWNLOAD_URL = "/api/v1/setting/local-models/download"
 READINESS_URL = "/api/v1/setting/local-models/readiness"
+TEST_URL = "/api/v1/setting/test"
 
 
 @pytest.fixture
@@ -29,7 +30,8 @@ def fake_env(monkeypatch):
             started.append(list(self.args[0]))
 
     monkeypatch.setattr(weights, "repo_is_ready", lambda repo: repo in ready)
-    monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("Test GPU", 16.0, True))
+    monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu(
+        "Test GPU", 16.0, True, uuid="11111111-2222-3333-4444-555555555555"))
     monkeypatch.setattr(local_models.threading, "Thread", FakeThread)
     monkeypatch.setattr(local_models.shutil, "disk_usage",
                         lambda path: type("U", (), {"free": 500 * 1024 ** 3})())
@@ -254,31 +256,50 @@ def use_gpu(monkeypatch, gpu):
     monkeypatch.setattr(weights, "detect_gpu", lambda: gpu)
 
 
-def test_status_reports_the_gpu_and_its_memory(client, fake_env):
-    body = client.get(STATUS_URL).json()
-    assert (body["gpu_available"], body["gpu_name"], body["gpu_vram_gb"]) == (True, "Test GPU", 16.0)
-    assert body["gpu_problem"] is None
-    assert body["vram_notice"] is None
+def use_cpu(monkeypatch, name, memory_gb):
+    monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu(name, memory_gb=memory_gb))
 
 
-def test_status_says_why_an_unsupported_card_cannot_be_used(client, fake_env, monkeypatch):
-    # torch 不支援這張顯卡（#11 Q4）：不算可用，設定頁照 gpu_problem 說明原因
-    use_gpu(monkeypatch, weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False))
-    body = client.get(STATUS_URL).json()
-    assert body["gpu_available"] is False
-    assert "PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980）" in body["gpu_problem"]
-    assert body["vram_notice"] is None
+TEST_GPU_ID = "GPU-11111111-2222-3333-4444-555555555555"
+GTX_980 = weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False, uuid="99999999-2222-3333-4444-555555555555")
 
 
-def test_status_warns_about_memory_below_the_minimum(client, fake_env, monkeypatch):
-    use_gpu(monkeypatch, weights.Gpu("NVIDIA GeForce RTX 3060 Ti", 8.0, True))
-    body = client.get(STATUS_URL).json()
-    assert body["gpu_available"] is True
-    assert "8 GB 沒有測過" in body["vram_notice"]
+class TestStatus:
+    """設定頁的本機卡片：這台電腦的裝置與預設用哪一個（#406；全部列出在 #407）。"""
+
+    @pytest.fixture(autouse=True)
+    def standalone(self, monkeypatch):
+        monkeypatch.setattr(get_settings(), "app_mode", "standalone")
+
+    def test_reports_the_devices_and_the_default(self, client, fake_env):
+        body = client.get(STATUS_URL).json()
+
+        assert [device["id"] for device in body["devices"]] == [TEST_GPU_ID, "cpu"]
+        assert body["default_device"] == TEST_GPU_ID
+        assert body["local_problem"] is None
+
+    def test_without_a_usable_gpu_the_default_is_the_cpu(self, client, fake_env, monkeypatch):
+        # torch 不支援這張顯卡（#11 Q4）：CPU 照樣能用，本機不是不能用
+        use_gpu(monkeypatch, GTX_980)
+
+        body = client.get(STATUS_URL).json()
+
+        assert body["default_device"] == "cpu"
+        assert body["local_problem"] is None
+
+    def test_says_why_neither_the_gpu_nor_the_cpu_can_be_used(self, client, fake_env, monkeypatch):
+        use_gpu(monkeypatch, GTX_980)
+        use_cpu(monkeypatch, "Intel Core i5-8250U", 8.0)
+
+        body = client.get(STATUS_URL).json()
+
+        assert body["default_device"] is None
+        assert "PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980）" in body["local_problem"]
+        assert "需要約 16 GB，這台電腦有 8 GB" in body["local_problem"]
 
 
 class TestReadiness:
-    """轉錄頁選本機時先問的事（#11）：能不能轉錄、不能的原因與下一步、顯卡記憶體的提示。"""
+    """轉錄頁選本機時先問的事（#11）：能不能轉錄、不能的原因與下一步，以及裝置選單（#406）。"""
 
     @pytest.fixture(autouse=True)
     def standalone(self, monkeypatch):
@@ -287,19 +308,51 @@ class TestReadiness:
     def test_ready_with_a_gpu_that_has_enough_memory(self, client, fake_env):
         assert client.get(READINESS_URL, params={"model": "moss-align"}).json() == {
             "checked": True, "ready": True, "reason": None, "message": None,
-            "vram_notice": None}
+            "devices": [
+                {"id": TEST_GPU_ID, "kind": "gpu", "label": "顯卡｜Test GPU（16 GB）", "available": True,
+                 "unavailable_reason": None, "vram_notice": None},
+                {"id": "cpu", "kind": "cpu", "label": "CPU｜Test CPU", "available": True,
+                 "unavailable_reason": None, "vram_notice": None},
+            ],
+            "default_device": TEST_GPU_ID}
 
-    def test_without_a_gpu_suggests_another_provider(self, client, fake_env, monkeypatch):
+    def test_without_a_gpu_the_cpu_is_ready(self, client, fake_env, monkeypatch):
         use_gpu(monkeypatch, weights.NO_GPU)
-        body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
-        assert (body["checked"], body["ready"], body["reason"]) == (True, False, "no_gpu")
-        assert "沒有可用的 NVIDIA 顯卡" in body["message"]
 
-    def test_unsupported_card_is_not_ready(self, client, fake_env, monkeypatch):
-        use_gpu(monkeypatch, weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False))
-        body = client.get(READINESS_URL).json()
-        assert (body["ready"], body["reason"]) == (False, "unsupported_gpu")
-        assert "GTX 980" in body["message"]
+        body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
+
+        assert (body["ready"], body["reason"]) == (True, None)
+        assert [device["id"] for device in body["devices"]] == ["cpu"]
+        assert body["default_device"] == "cpu"
+
+    def test_without_a_gpu_only_the_weights_are_missing(self, client, fake_env, monkeypatch):
+        # 乾淨的 Windows 第一次啟動（tools/first_launch.py）：CPU 能用，只差模型權重
+        use_gpu(monkeypatch, weights.NO_GPU)
+        fake_env[0].clear()
+
+        body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
+
+        assert (body["ready"], body["reason"]) == (False, "missing_weights")
+        assert body["default_device"] == "cpu"
+
+    def test_a_cpu_without_enough_memory_is_listed_disabled(self, client, fake_env, monkeypatch):
+        use_cpu(monkeypatch, "Intel Core i5-8250U", 8.0)
+
+        body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
+
+        assert body["ready"] is True
+        assert [(d["id"], d["available"], d["unavailable_reason"]) for d in body["devices"]] == [
+            (TEST_GPU_ID, True, None), ("cpu", False, "記憶體不夠：需要約 16 GB，這台電腦有 8 GB")]
+
+    def test_neither_the_gpu_nor_the_cpu_suggests_another_provider(self, client, fake_env, monkeypatch):
+        use_gpu(monkeypatch, weights.NO_GPU)
+        use_cpu(monkeypatch, "Intel Core i5-8250U", 8.0)
+
+        body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
+
+        assert (body["checked"], body["ready"], body["reason"]) == (True, False, "no_gpu")
+        assert "沒有可用的 NVIDIA 顯卡" in body["message"] and "這台電腦有 8 GB" in body["message"]
+        assert body["default_device"] is None
 
     def test_missing_weights_of_the_chosen_model(self, client, fake_env):
         # 預設模型的權重都在，「MOSS + Qwen3-ASR」另外要 Qwen3-ASR
@@ -307,18 +360,41 @@ class TestReadiness:
         assert (body["ready"], body["reason"]) == (False, "missing_weights")
         assert weights.ASR_MODEL_ID in body["message"]
 
-    def test_small_memory_is_a_notice_not_a_block(self, client, fake_env, monkeypatch):
-        # 8 GB 以下警告後放行（#11 Q2b）：照樣 ready，只多一段提示
-        use_gpu(monkeypatch, weights.Gpu("NVIDIA GeForce RTX 3050", 6.0, True))
+    def test_small_gpu_memory_is_a_notice_on_that_gpu_not_a_block(self, client, fake_env, monkeypatch):
+        # 8 GB 以下警告後放行（#11 Q2b）：照樣 ready，只有那張顯卡多一段提示，選 CPU 時不提示
+        use_gpu(monkeypatch, weights.Gpu("NVIDIA GeForce RTX 3050", 6.0, True, uuid="33333333-0000-0000-0000-000000000000"))
         body = client.get(READINESS_URL, params={"model": "moss-align"}).json()
         assert body["ready"] is True
-        assert "低於 8 GB" in body["vram_notice"]
-        assert "約 12 分鐘一段" in body["vram_notice"]
+        gpu, cpu_row = body["devices"]
+        assert "低於 8 GB" in gpu["vram_notice"] and "約 12 分鐘一段" in gpu["vram_notice"]
+        assert cpu_row["vram_notice"] is None
 
     def test_docker_mode_does_not_check_the_api_container(self, client, fake_env, monkeypatch):
-        # Docker 模式的本機轉錄在主機的 GPU worker，API 容器看到的不是它的顯卡
+        # Docker 模式的本機轉錄在主機的 GPU worker，API 容器看到的不是它的顯卡；畫面也不顯示裝置選單（#402 Q14）
         monkeypatch.setattr(get_settings(), "app_mode", "docker")
         use_gpu(monkeypatch, weights.NO_GPU)
         assert client.get(READINESS_URL).json() == {
             "checked": False, "ready": None, "reason": None, "message": None,
-            "vram_notice": None}
+            "devices": [], "default_device": None}
+
+
+class TestProviderTest:
+    """設定頁的「測試」與轉錄頁的「測試 API」：寫出這次會用的裝置（#406）。"""
+
+    @pytest.fixture(autouse=True)
+    def standalone(self, monkeypatch):
+        monkeypatch.setattr(get_settings(), "app_mode", "standalone")
+
+    def test_without_a_gpu_it_reports_the_cpu(self, client, fake_env, monkeypatch):
+        use_gpu(monkeypatch, weights.NO_GPU)
+
+        answer = client.post(TEST_URL, json={"provider": "local", "apiKeys": [], "model": "moss-align"})
+
+        assert answer.json() == {"success": True, "message": (
+            "本機已就緒：CPU｜Test CPU，MOSS-Transcribe-Diarize 的模型權重都已下載")}
+
+    def test_reports_the_device_chosen_on_the_transcription_page(self, client, fake_env):
+        answer = client.post(TEST_URL, json={"provider": "local", "apiKeys": [], "model": "moss-align",
+                                             "device": "cpu"})
+
+        assert answer.json()["message"].startswith("本機已就緒：CPU｜Test CPU，")

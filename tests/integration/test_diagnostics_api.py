@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.database.models import TranscriptionLog
-from app.transcription.local import packages, weights
+from app.transcription.local import cpu, packages, weights
 from app.services import diagnostics
 
 URL = "/api/v1/diagnostics"
@@ -89,6 +89,8 @@ class TestStandalone:
             "google-genai 2.6.0",
             "- NVIDIA 驅動：576.02",
             "- 顯卡：NVIDIA GeForce RTX 4080（16 GB）",
+            "- CPU：Test CPU，記憶體 32 GB",
+            "- 預設裝置：顯卡｜NVIDIA GeForce RTX 4080（16 GB）",
             "- 本機模型的套件：都載入得了",
             "- 模型權重 moss-align（預設）：已下載",
             f"- 模型權重 moss-qwen3-asr（選用）：缺少 {weights.ASR_MODEL_ID}",
@@ -168,10 +170,12 @@ class TestStandalone:
 
     @pytest.mark.parametrize("gpu", [
         weights.NO_GPU, weights.Gpu("NVIDIA GeForce GTX 970", 4.0, False)], ids=["no-gpu", "unsupported"])
-    def test_packages_are_not_imported_without_a_usable_gpu(self, client, machine, standalone,
-                                                            monkeypatch, gpu):
-        # 和轉錄頁的就緒檢查一樣排在顯卡之後：沒有顯卡的電腦不必為了複製診斷資訊載入 transformers
+    def test_packages_are_not_imported_without_a_usable_device(self, client, machine, standalone,
+                                                               monkeypatch, gpu):
+        # 和轉錄頁的就緒檢查一樣排在裝置之後：顯卡和 CPU 都用不了的電腦（多半只用 Gemini）不必為了複製
+        # 診斷資訊載入 transformers
         machine["gpu"] = gpu
+        monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Intel Core i5-8250U", memory_gb=8.0))
         checked = []
         monkeypatch.setattr(packages, "check", lambda package: checked.append(package))
 
@@ -179,6 +183,18 @@ class TestStandalone:
 
         assert checked == []
         assert not any(line.startswith("- 本機模型的套件") for line in lines)
+        assert "- CPU：Intel Core i5-8250U，記憶體 8 GB（記憶體不夠：需要約 16 GB，這台電腦有 8 GB）" in lines
+        assert "- 預設裝置：沒有能用的裝置" in lines
+
+    def test_without_a_gpu_the_cpu_is_the_default_and_packages_are_checked(self, client, machine,
+                                                                           standalone):
+        # 沒有顯卡、CPU 能用：本機照樣能轉錄（#406），套件照樣要查
+        machine["gpu"] = weights.NO_GPU
+
+        lines = report(client).splitlines()
+
+        assert "- 預設裝置：CPU｜Test CPU" in lines
+        assert "- 本機模型的套件：都載入得了" in lines
 
     def test_unsupported_gpu(self, client, machine, standalone):
         machine["gpu"] = weights.Gpu("NVIDIA GeForce GTX 970", 4.0, False)

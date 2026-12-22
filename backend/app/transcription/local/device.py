@@ -58,4 +58,7 @@ class Device:
 
 
 FIRST_GPU = Device("cuda:0", "bfloat16")
-"""第一張顯卡、bf16：本機的轉接器現在一律用它，和改動前寫死的相同（#405）。"""
+"""第一張顯卡、bf16：選顯卡時用它，和改動前寫死的相同（#405）。"""
+
+CPU = Device("cpu", "float32")
+"""CPU、float32（#406）：筆電的 CPU 沒有原生的 bf16，2026-12-21 的實測也是 float32。"""

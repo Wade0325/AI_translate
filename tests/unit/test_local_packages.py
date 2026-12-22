@@ -17,7 +17,7 @@ import pytest
 
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode, describe
-from app.transcription.local import packages, weights
+from app.transcription.local import cpu, packages, weights
 from app.transcription.local.provider import LocalProvider
 
 TORCHVISION_ERROR = "operator torchvision::nms does not exist"
@@ -203,8 +203,10 @@ def test_docker_mode_load_failure_points_to_the_gpu_worker_log(site, monkeypatch
 
 
 class TestOrder:
-    def test_gpu_problem_comes_first(self, monkeypatch, usable_machine):
+    def test_device_problem_comes_first(self, monkeypatch, usable_machine):
+        # 顯卡和 CPU 都用不了時，先說裝置（#406：只有顯卡用不了時改用 CPU，照樣要查套件）
         monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Intel Core i5-8250U", memory_gb=8.0))
         default_model_uses(monkeypatch, packages.Package("no-moss", "no_moss_311", ()))
 
         assert not_ready().reason == "no_gpu"
@@ -218,7 +220,7 @@ class TestOrder:
 
     def test_importable_packages_are_ready(self, usable_machine):
         # conftest 把每個模型要用的套件記成匯入得了
-        assert weights.ensure_local_ready(weights.MOSS_ALIGN).name == "RTX 4080"
+        assert weights.ensure_local_ready(weights.MOSS_ALIGN).label == "顯卡｜RTX 4080（16 GB）"
 
     def test_only_the_selected_models_packages(self, monkeypatch, usable_machine):
         missing = packages.Package("no-vibevoice", "no_vibevoice_311", ())

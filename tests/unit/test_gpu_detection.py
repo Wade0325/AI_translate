@@ -14,6 +14,7 @@ import pytest
 from app.core.error_codes import ErrorCode, describe
 from app.transcription.local import weights
 from tests.support.fake_torch import (
+    CARD_UUID,
     DLL_LOAD_FAILED,
     INIT_FAILED,
     NO_DEVICE,
@@ -51,10 +52,11 @@ class TestUsableGpu:
     def test_a_supported_card_is_ready_without_asking_why(self, monkeypatch, machine):
         calls = fake_torch(monkeypatch, card=RTX_4080)
 
-        gpu = weights.ensure_local_ready()
+        assert weights.detect_gpu() == weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID)
+        device = weights.ensure_local_ready()
 
-        assert gpu == weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True)
-        assert weights.gpu_problem(gpu) is None
+        # 識別用 torch 的 UUID：插拔別的顯卡、改 CUDA_VISIBLE_DEVICES 都不變（#406）
+        assert (device.id, device.label) == (f"GPU-{CARD_UUID}", "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）")
         assert calls == []  # 看得到顯卡時不再初始化一次
 
 
