@@ -888,6 +888,8 @@ test('好幾張顯卡的電腦：每張顯卡一列，CPU 之後列出停用的�
     await expect(device.getByRole('option')).toHaveText([
         big.label, GPU_DEVICE.label, CPU_DEVICE.label, '顯卡｜Intel UHD Graphics 770（不支援：本機只能用 NVIDIA 顯卡）'])
     await expect(device.getByRole('option', { name: /Intel UHD Graphics 770/ })).toBeDisabled()
+    // 原生的選單照最長的選項撐寬：停用的那幾列寫了原因比較長，選單不跟著撐寬、把同一列的其他選單擠到下一行
+    expect((await device.boundingBox()).width).toBeLessThanOrEqual(360)
 })
 
 test('就緒檢查還沒回來就按 Start：送出的請求帶記住的裝置，不照偵測的預設（#407）', async ({ page, mockBackend }) => {
