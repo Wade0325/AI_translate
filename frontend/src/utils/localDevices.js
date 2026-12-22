@@ -15,18 +15,26 @@ const devicesOf = (readiness) => (readiness?.checked ? readiness.devices ?? [] :
 
 /**
  * 實際用的裝置識別（例如 'cpu'）：chosen 是使用者選過的（沒改過是 null），用得了就用它，否則用偵測的結果。
- * 顯卡和 CPU 都用不了、沒有查或還沒問到時是 null。
+ * 顯卡和 CPU 都用不了、或 Docker 模式沒有查時是 null。
+ *
+ * 就緒檢查還沒回來（或問不到，readiness 是 null）時照記住的送，沒改選過就不帶（#407）：還沒問到就按 Start 的人，
+ * 不會被放到偵測的預設（例如選過 CPU 卻放到顯卡上）。記住的用不了時，後端讓任務失敗並寫原因。
  */
 export function resolveDevice(readiness, chosen) {
+  if (readiness == null) return chosen ?? null;
   const usable = devicesOf(readiness).find((device) => device.id === chosen && device.available);
-  return usable ? usable.id : (readiness?.checked ? readiness.default_device ?? null : null);
+  return usable ? usable.id : (readiness.checked ? readiness.default_device ?? null : null);
 }
+
+/** 一個裝置寫給使用者看的一行：用不了的接著寫原因（Q23）。轉錄頁的選單與設定頁的本機卡片都用它。 */
+export const deviceLabel = (device) =>
+  (device.available ? device.label : `${device.label}（${device.unavailable_reason}）`);
 
 /** 選單的選項 [{ value, label, disabled }]，照後端的順序（能用的顯卡 → CPU → 停用的）；用不了的停用並寫原因（Q23）。 */
 export const deviceOptions = (readiness) =>
   devicesOf(readiness).map((device) => ({
     value: device.id,
-    label: device.available ? device.label : `${device.label}（${device.unavailable_reason}）`,
+    label: deviceLabel(device),
     disabled: !device.available,
   }));
 

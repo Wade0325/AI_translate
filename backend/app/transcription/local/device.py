@@ -57,8 +57,13 @@ class Device:
         return getattr(torch, self.dtype)
 
 
-FIRST_GPU = Device("cuda:0", "bfloat16")
-"""第一張顯卡、bf16：選顯卡時用它，和改動前寫死的相同（#405）。"""
+def gpu(index: int) -> Device:
+    """torch 的第 ``index`` 張顯卡（從 0 數）、bf16：選顯卡時用選的那一張（#407）。"""
+    return Device(f"cuda:{index}", "bfloat16")
+
+
+FIRST_GPU = gpu(0)
+"""第一張顯卡、bf16，和改動前寫死的相同（#405）。"""
 
 CPU = Device("cpu", "float32")
 """CPU、float32（#406）：筆電的 CPU 沒有原生的 bf16，2026-12-21 的實測也是 float32。"""

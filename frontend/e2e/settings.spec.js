@@ -371,6 +371,28 @@ test('本機卡片顯示預設的裝置；顯卡記憶體低於最低需求時�
     await expect(local.getByText(notice)).toBeVisible()
 })
 
+test('本機卡片列出這台電腦的每個裝置與預設的那一個，停用的寫原因（#402 Q16、#407）', async ({ page, mockBackend }) => {
+    const intel = {
+        id: 'display-1', kind: 'gpu', label: '顯卡｜Intel UHD Graphics 770', available: false,
+        unavailable_reason: '不支援：本機只能用 NVIDIA 顯卡', vram_notice: null,
+    }
+    await mockBackend({
+        routes: { 'GET /setting/local-models/status': localStatus({ devices: [RTX_4060, LAPTOP_CPU, intel] }) },
+    })
+    await page.goto('/settings')
+
+    const local = providerCard(page, 'Local Models (本機模型)')
+    await expect(local.getByText('預設裝置：顯卡｜NVIDIA GeForce RTX 4060（8 GB）')).toBeVisible()
+    // 和轉錄頁的裝置選單同樣的文字與順序
+    await expect(local.getByRole('list', { name: '這台電腦的裝置' }).getByRole('listitem')).toHaveText([
+        '顯卡｜NVIDIA GeForce RTX 4060（8 GB）',
+        'CPU｜Intel Core i5-1135G7',
+        '顯卡｜Intel UHD Graphics 770（不支援：本機只能用 NVIDIA 顯卡）',
+    ])
+    // 卡片的標題不再只講顯卡：本機也能用 CPU 轉錄
+    await expect(page.getByText(/GPU 模型/)).toHaveCount(0)
+})
+
 test('沒有可用的顯卡時，本機卡片寫用 CPU，可以下載模型權重（#406）', async ({ page, mockBackend }) => {
     await mockBackend({
         routes: {

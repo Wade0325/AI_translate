@@ -3,7 +3,7 @@
 app 不自動回傳任何東西（ADR-0005），所以排查只能靠使用者主動附上的資訊；這段文字讓使用者一鍵
 複製，自己決定貼不貼。
 
-只寫這台電腦與 app 的狀態：版本、執行模式、作業系統、Python 與主要套件、顯卡與驅動、本機模型
+只寫這台電腦與 app 的狀態：版本、執行模式、作業系統、Python 與主要套件、驅動與裝置（顯卡與 CPU）、本機模型
 的套件與模型權重、ffmpeg 與磁碟剩餘空間。去識別的做法和日誌檔相同（#231），是一開始就不拿：
 
 - **不讀資料庫**：原檔名、提示詞、轉錄結果與 API 金鑰都在資料庫裡，這裡不碰它。
@@ -21,6 +21,7 @@ from pathlib import Path
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.transcription.local import cpu as cpu_detection
+from app.transcription.local import displays as display_detection
 from app.transcription.local import packages, weights
 from app.transcription.local.cpu import Cpu
 from app.transcription.local.provider import vram_notice
@@ -91,27 +92,28 @@ def release(system: str, reported: str, version: str) -> str:
 
 
 def local_transcription() -> Iterator[Line]:
-    """本機轉錄要的東西：驅動、顯卡、顯卡記憶體的提示、CPU、預設的裝置、本機模型的套件與模型權重（只在免安裝
-    模式問）。
+    """本機轉錄要的東西：驅動、PyTorch 用不了顯卡的原因、裝置選單的每一列與顯卡記憶體的提示、CPU、預設的裝置、
+    本機模型的套件與模型權重（只在免安裝模式問）。
 
     驅動和顯卡分開問：PyTorch 用不了顯卡時，nvidia-smi 可能照樣找得到卡。用不了的原因和轉錄頁、
-    設定頁是同一份判斷（:func:`weights.detect_gpu`，#262），另外附上 PyTorch 的原始錯誤。預設的裝置和裝置選單
-    是同一份判斷（:func:`weights.menu_for`，#406）；列出每個裝置在 #407。
+    設定頁是同一份判斷（:func:`weights.detect_gpus`，#262），另外附上 PyTorch 的原始錯誤。裝置和轉錄頁的裝置選單
+    是同一份清單、同樣的文字（:func:`weights.menu_for`，#406、#407），停用的附上原因。
     """
     yield "NVIDIA 驅動", weights.nvidia_driver_version() or "找不到 nvidia-smi"
-    gpu = weights.detect_gpu()
-    if isinstance(gpu, weights.GpuUnavailable):
-        yield "顯卡", gpu.problem
-        if gpu.detail:
-            yield "PyTorch 的錯誤", gpu.detail
-    else:
-        unsupported = "" if gpu.supported else "，目前的 PyTorch 不支援這張顯卡"
-        yield "顯卡", f"{gpu.name}（{round(gpu.vram_gb)} GB{unsupported}）"
-        notice = vram_notice(None, gpu) if gpu.supported else None
+    gpus = weights.detect_gpus()
+    if isinstance(gpus, weights.GpuUnavailable):
+        yield "顯卡", gpus.problem
+        if gpus.detail:
+            yield "PyTorch 的錯誤", gpus.detail
+    cpu = cpu_detection.detect()
+    menu = weights.menu_for(gpus, cpu, display_detection.detect(), model=None,
+                            standalone=get_settings().is_standalone)
+    for option in menu.options:
+        yield "裝置", option.label + (f"（{option.problem}）" if option.problem else "")
+        # 跑不了的卡沒有記憶體的提示（和轉錄頁相同）
+        notice = vram_notice(None, option.gpu) if option.gpu is not None and option.available else None
         if notice:
             yield "顯卡記憶體", notice
-    cpu = cpu_detection.detect()
-    menu = weights.menu_for(gpu, cpu, model=None, standalone=get_settings().is_standalone)
     yield "CPU", _cpu(cpu, menu)
     yield "預設裝置", menu.default.label if menu.default is not None else "沒有能用的裝置"
     if menu.default is not None:

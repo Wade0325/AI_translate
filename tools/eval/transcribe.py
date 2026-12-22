@@ -62,7 +62,9 @@ def cmd_transcribe(args) -> int:
     provider, model, capabilities = _resolve_model(args.provider, args.model)
     # 選 CPU 時不必停掉其他用顯卡的工作，也不必藏起其他顯卡（#406）
     if capabilities.queue == LOCAL_QUEUE and args.device != CPU_DEVICE:
-        devices = os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+        # 只留一張顯卡：沒選時是第一張；--device 選了一張（GPU-<UUID>）時是那一張，CUDA 認得這個寫法（#407）。留下的那張在
+        # 這個行程裡是 torch 的 0 號，峰值顯存（_peak_vram_gb）讀目前的裝置就是它。使用者自己設了照用
+        devices = os.environ.setdefault("CUDA_VISIBLE_DEVICES", args.device or "0")
         if "," in devices:
             raise UsageError(f"CUDA_VISIBLE_DEVICES={devices} 指定了不只一張顯卡；"
                              f"評測一次只用一張，例如設成 0。")

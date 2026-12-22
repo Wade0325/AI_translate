@@ -1,4 +1,4 @@
-"""裝置選單怎麼列、預選哪一個、什麼時候停用（#406）：照偵測的結果決定的純函式 :func:`weights.menu_for`。
+"""裝置選單怎麼列、預選哪一個、什麼時候停用（#406、#407）：照偵測的結果決定的純函式 :func:`weights.menu_for`。
 
 偵測本身（torch、Windows 的登錄檔與記憶體）不在這裡測：顯卡的偵測見 tests/unit/test_gpu_detection.py。
 """
@@ -8,6 +8,8 @@ import pytest
 
 from app.transcription.local import cpu, weights
 from app.transcription.local.cpu import Cpu
+from app.transcription.local.device import Device
+from app.transcription.local.displays import DisplayAdapter
 
 REAL_DETECT = cpu.detect
 """真的偵測：tests/conftest.py 的 ``test_cpu`` 在每個測試把 ``cpu.detect`` 換成假的，這裡在換之前先留著。"""
@@ -15,11 +17,22 @@ REAL_DETECT = cpu.detect
 RTX_4080 = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True,
                        uuid="c4a26d6e-f99e-efda-2728-7682d6d22d21")
 RTX_4080_ID = "GPU-c4a26d6e-f99e-efda-2728-7682d6d22d21"
+RTX_4090 = weights.Gpu("NVIDIA GeForce RTX 4090", 24.0, True, uuid="5e1c0e6c-8d2b-4a51-9f0e-2b6f2a7c4d10", index=1)
+"""torch 的第二張卡（``cuda:1``），顯卡記憶體比第一張大。"""
+RTX_4090_ID = "GPU-5e1c0e6c-8d2b-4a51-9f0e-2b6f2a7c4d10"
 DESKTOP = Cpu("Intel Core i7-12700K", memory_gb=64.0)
+LAPTOP = Cpu("Intel Core i5-1135G7", memory_gb=16.0)
+
+# Windows 的顯示卡清單上的顯卡（app.transcription.local.displays）
+UHD_770 = DisplayAdapter("Intel UHD Graphics 770", "intel", pci_bus=0, pci_device=2)
+IRIS_XE = DisplayAdapter("Intel Iris Xe Graphics", "intel", pci_bus=0, pci_device=2)
+RADEON = DisplayAdapter("AMD Radeon Graphics", "amd", pci_bus=4, pci_device=0)
+WINDOWS_4080 = DisplayAdapter("NVIDIA GeForce RTX 4080 SUPER", "nvidia", pci_bus=1, pci_device=0)
+GTX_1060 = DisplayAdapter("NVIDIA GeForce GTX 1060 6GB", "nvidia", pci_bus=2, pci_device=0)
 
 
-def menu_for(gpu, cpu, *, model=weights.MOSS_ALIGN, standalone=True) -> weights.DeviceMenu:
-    return weights.menu_for(gpu, cpu, model=model, standalone=standalone)
+def menu_for(gpus, cpu, *, displays=(), model=weights.MOSS_ALIGN, standalone=True) -> weights.DeviceMenu:
+    return weights.menu_for(gpus, cpu, displays, model=model, standalone=standalone)
 
 
 def rows(menu: weights.DeviceMenu) -> list[tuple[str, str, bool]]:
@@ -28,18 +41,140 @@ def rows(menu: weights.DeviceMenu) -> list[tuple[str, str, bool]]:
 
 class TestWithAGpu:
     def test_lists_the_gpu_then_the_cpu_and_preselects_the_gpu(self):
-        menu = menu_for(RTX_4080, DESKTOP)
+        menu = menu_for((RTX_4080,), DESKTOP)
 
         assert rows(menu) == [(RTX_4080_ID, "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）", True),
                               ("cpu", "CPU｜Intel Core i7-12700K", True)]
         assert menu.default is not None and menu.default.id == RTX_4080_ID
 
     def test_with_too_little_memory_the_cpu_is_listed_but_disabled(self):
-        menu = menu_for(RTX_4080, Cpu("Intel Core i5-8250U", memory_gb=8.0))
+        menu = menu_for((RTX_4080,), Cpu("Intel Core i5-8250U", memory_gb=8.0))
 
         assert [(option.id, option.problem) for option in menu.options] == [
             (RTX_4080_ID, None), ("cpu", "記憶體不夠：需要約 16 GB，這台電腦有 8 GB")]
         assert menu.default is not None and menu.default.id == RTX_4080_ID
+
+
+class TestSeveralGpus:
+    """每張 NVIDIA 顯卡一列（Q23）：預設顯卡記憶體最大的那張，轉錄用的就是選的那張（不再固定第一張）。"""
+
+    def test_every_card_is_listed_and_the_one_with_the_most_memory_is_preselected(self):
+        menu = menu_for((RTX_4080, RTX_4090), DESKTOP)
+
+        assert rows(menu) == [(RTX_4090_ID, "顯卡｜NVIDIA GeForce RTX 4090（24 GB）", True),
+                              (RTX_4080_ID, "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）", True),
+                              ("cpu", "CPU｜Intel Core i7-12700K", True)]
+        assert menu.default is not None and menu.default.id == RTX_4090_ID
+
+    def test_the_chosen_card_is_the_one_that_transcribes(self):
+        menu = menu_for((RTX_4080, RTX_4090), DESKTOP)
+
+        # torch 的編號：第二張是 cuda:1（和 nvidia-smi 的順序不一定相同）
+        assert menu.pick(RTX_4090_ID).runs_on == Device("cuda:1", "bfloat16")
+        assert menu.pick(RTX_4080_ID).runs_on == Device("cuda:0", "bfloat16")
+
+    def test_cards_of_the_same_size_follow_the_pytorch_order(self):
+        # 標示 16 GB 的卡回報的記憶體略有不同：比的是選單上寫的整數 GB
+        first = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 15.99, True, uuid="aaaa", index=0)
+        second = weights.Gpu("NVIDIA RTX A4000", 16.0, True, uuid="bbbb", index=1)
+
+        menu = menu_for((first, second), DESKTOP)
+
+        assert [option.id for option in menu.options] == ["GPU-aaaa", "GPU-bbbb", "cpu"]
+        assert menu.default is not None and menu.default.id == "GPU-aaaa"
+
+    def test_a_card_pytorch_does_not_support_is_disabled_and_the_other_one_is_used(self):
+        old = weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False, uuid="0f6e9a51", index=0)
+
+        menu = menu_for((old, RTX_4090), DESKTOP)
+
+        assert [(option.id, option.label, option.problem) for option in menu.options] == [
+            (RTX_4090_ID, "顯卡｜NVIDIA GeForce RTX 4090（24 GB）", None),
+            ("cpu", "CPU｜Intel Core i7-12700K", None),
+            ("GPU-0f6e9a51", "顯卡｜NVIDIA GeForce GTX 980（4 GB）", "目前的 PyTorch 不支援這張顯卡")]
+        assert menu.default is not None and menu.default.id == RTX_4090_ID
+
+    def test_a_card_with_less_than_12_gb_can_still_be_chosen(self):
+        # 只提示、不擋（#11 Q2）：只有這張卡時照樣是預設
+        small = weights.Gpu("NVIDIA GeForce RTX 4060", 8.0, True, uuid="4060", index=0)
+
+        assert menu_for((small,), DESKTOP).default.id == "GPU-4060"
+        assert menu_for((small, RTX_4090), DESKTOP).default.id == RTX_4090_ID
+
+
+class TestOtherGraphicsCards:
+    """Intel、AMD 顯卡列出來但停用（Q23）：本機只能用 NVIDIA 顯卡（AMD、Intel 顯卡加速不在 #402 的範圍，Q14）。"""
+
+    def test_a_laptop_with_only_intel_graphics_preselects_the_cpu(self):
+        menu = menu_for(weights.NO_GPU, LAPTOP, displays=(IRIS_XE,))
+
+        assert [(option.id, option.label, option.problem) for option in menu.options] == [
+            ("cpu", "CPU｜Intel Core i5-1135G7", None),
+            ("display-0", "顯卡｜Intel Iris Xe Graphics", "不支援：本機只能用 NVIDIA 顯卡")]
+        assert menu.default is not None and menu.default.id == "cpu"
+
+    def test_intel_and_amd_cards_come_after_the_cpu(self):
+        menu = menu_for((RTX_4080,), DESKTOP, displays=(UHD_770, RADEON))
+
+        assert [(option.id, option.available) for option in menu.options] == [
+            (RTX_4080_ID, True), ("cpu", True), ("display-0", False), ("display-1", False)]
+        assert [option.label for option in menu.options[2:]] == ["顯卡｜Intel UHD Graphics 770", "顯卡｜AMD Radeon Graphics"]
+
+    def test_an_intel_card_cannot_be_chosen_to_transcribe(self):
+        error = not_ready(menu_for(weights.NO_GPU, LAPTOP, displays=(IRIS_XE,)), "display-0")
+
+        assert error.reason == "unsupported_device"
+        assert "Intel Iris Xe Graphics" in str(error) and "本機只能用 NVIDIA 顯卡" in str(error)
+
+
+class TestNvidiaCardsPytorchCannotUse:
+    """有 NVIDIA 顯卡卻用不了（Q1）：PyTorch 看不到它，就從 Windows 的顯示卡清單列出來，停用並寫原因與怎麼修，預選 CPU。"""
+
+    DRIVER_TOO_OLD = weights.GpuUnavailable(
+        "driver_too_old", "NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上）",
+        "更新驅動後重新開啟 Mimiji，或改用 Gemini",
+        card_problem="NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上），更新驅動後重新開啟 Mimiji")
+
+    def test_with_a_driver_too_old_the_card_is_disabled_and_the_cpu_is_preselected(self):
+        menu = menu_for(self.DRIVER_TOO_OLD, DESKTOP, displays=(UHD_770, GTX_1060))
+
+        # 停用的裡面 NVIDIA 顯卡在前：修得好
+        assert [(option.id, option.label, option.problem) for option in menu.options] == [
+            ("cpu", "CPU｜Intel Core i7-12700K", None),
+            ("display-1", "顯卡｜NVIDIA GeForce GTX 1060 6GB",
+             "NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上），更新驅動後重新開啟 Mimiji"),
+            ("display-0", "顯卡｜Intel UHD Graphics 770", "不支援：本機只能用 NVIDIA 顯卡")]
+        assert menu.default is not None and menu.default.id == "cpu"
+
+    def test_when_pytorch_sees_no_card_the_row_says_so_not_that_the_driver_is_missing(self):
+        # 有 NVIDIA 驅動，CUDA_VISIBLE_DEVICES 卻把所有顯卡藏起來：#406 歸在 no_gpu（這台電腦沒有可用的 NVIDIA 顯卡）
+        menu = menu_for(weights.NO_GPU, DESKTOP, displays=(WINDOWS_4080,))
+
+        assert [(option.id, option.problem) for option in menu.options] == [
+            ("cpu", None), ("display-0", "PyTorch 看不到這張顯卡")]
+
+    def test_a_second_card_pytorch_does_not_see_is_listed_disabled(self):
+        seen = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid="c4a26d6e", pci_bus=1, pci_device=0)
+
+        menu = menu_for((seen,), DESKTOP, displays=(WINDOWS_4080, GTX_1060))
+
+        assert [(option.id, option.problem) for option in menu.options] == [
+            ("GPU-c4a26d6e", None), ("cpu", None), ("display-1", "PyTorch 看不到這張顯卡")]
+
+
+class TestTheSameCardIsListedOnce:
+    """PyTorch 看得到的 NVIDIA 顯卡也在 Windows 的顯示卡清單上：只列一次（照 PyTorch 的，寫得出顯卡記憶體、能拿來轉錄）。"""
+
+    def test_matched_by_the_pci_location(self):
+        seen = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid="c4a26d6e", pci_bus=1, pci_device=0)
+
+        menu = menu_for((seen,), DESKTOP, displays=(UHD_770, WINDOWS_4080))
+
+        assert [option.id for option in menu.options] == ["GPU-c4a26d6e", "cpu", "display-0"]
+
+    def test_without_a_pci_location_the_same_name_is_the_same_card(self):
+        assert [option.id for option in menu_for((RTX_4080,), DESKTOP, displays=(WINDOWS_4080,)).options] == [
+            RTX_4080_ID, "cpu"]
 
 
 class TestWithoutAGpu:
@@ -98,14 +233,14 @@ class TestOnlyTheDefaultModelRunsOnTheCpu:
     """另外兩個隱藏的本機模型照舊只在顯卡上跑（Q14）：Qwen3-ASR 與 VibeVoice 的階段寫死顯卡。"""
 
     def test_the_cpu_is_disabled_for_a_hidden_model(self):
-        menu = menu_for(RTX_4080, DESKTOP, model=weights.MOSS_QWEN)
+        menu = menu_for((RTX_4080,), DESKTOP, model=weights.MOSS_QWEN)
 
         assert [(option.id, option.problem) for option in menu.options] == [
             (RTX_4080_ID, None), ("cpu", "這個模型（moss-qwen3-asr）只能用顯卡轉錄")]
         assert menu.default is not None and menu.default.id == RTX_4080_ID
 
     def test_choosing_the_cpu_for_a_hidden_model_is_refused_not_moved_to_the_gpu(self):
-        error = not_ready(menu_for(RTX_4080, DESKTOP, model=weights.VIBEVOICE_QWEN), "cpu")
+        error = not_ready(menu_for((RTX_4080,), DESKTOP, model=weights.VIBEVOICE_QWEN), "cpu")
 
         assert error.reason == "unsupported_device"
         assert "vibevoice-qwen3-asr" in str(error) and "只能用顯卡" in str(error)
@@ -114,6 +249,12 @@ class TestOnlyTheDefaultModelRunsOnTheCpu:
         error = not_ready(menu_for(weights.NO_GPU, DESKTOP, model=weights.MOSS_QWEN))
 
         assert (error.reason, str(error)) == ("no_gpu", weights.NO_GPU.message)
+
+    def test_a_hidden_model_keeps_using_the_first_card(self):
+        # VibeVoice 的階段寫死 0 號、Qwen3-ASR 用 device_map="auto"：換到別張會兩張卡混用
+        menu = menu_for((RTX_4080, RTX_4090), DESKTOP, model=weights.VIBEVOICE_QWEN)
+
+        assert menu.default is not None and menu.default.runs_on == Device("cuda:0", "bfloat16")
 
 
 class TestDockerMode:
@@ -126,26 +267,41 @@ class TestDockerMode:
         assert (error.reason, str(error)) == ("no_gpu", weights.NO_GPU.message)
 
     def test_an_explicit_cpu_is_used(self):
-        assert menu_for(RTX_4080, DESKTOP, standalone=False).pick("cpu").id == "cpu"
+        assert menu_for((RTX_4080,), DESKTOP, standalone=False).pick("cpu").id == "cpu"
+
+    def test_the_first_card_is_still_the_default(self):
+        # 照舊用 torch 的 0 號，不換成顯卡記憶體最大的那張
+        menu = menu_for((RTX_4080, RTX_4090), DESKTOP, standalone=False)
+
+        assert menu.default is not None and menu.default.runs_on == Device("cuda:0", "bfloat16")
+        assert menu.pick(RTX_4090_ID).runs_on == Device("cuda:1", "bfloat16")  # 明確選了別張照用（評測指令）
+
+    def test_when_the_first_card_is_unsupported_it_says_so_as_before(self):
+        old = weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False, uuid="0f6e9a51", index=0)
+
+        error = not_ready(menu_for((old, RTX_4090), DESKTOP, standalone=False))
+
+        assert (error.reason, str(error)) == (
+            "unsupported_gpu", "目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），本機轉錄不能用，可以改用 Gemini")
 
 
 class TestPickingTheChosenDevice:
     """送出任務時帶了裝置：用得了就用它；用不了時任務失敗並寫原因，不悄悄換成別的裝置（Q13）。"""
 
     def test_the_chosen_device_is_used(self):
-        menu = menu_for(RTX_4080, DESKTOP)
+        menu = menu_for((RTX_4080,), DESKTOP)
 
         assert menu.pick("cpu").runs_on.name == "cpu"
         assert menu.pick(RTX_4080_ID).runs_on.name == "cuda:0"
 
     def test_a_cpu_without_enough_memory_is_refused(self):
-        error = not_ready(menu_for(RTX_4080, Cpu("Intel Core i5-8250U", memory_gb=8.0)), "cpu")
+        error = not_ready(menu_for((RTX_4080,), Cpu("Intel Core i5-8250U", memory_gb=8.0)), "cpu")
 
         assert error.reason == "not_enough_memory"
         assert "需要約 16 GB，這台電腦有 8 GB" in str(error)
 
     def test_a_device_this_computer_does_not_have_is_refused(self):
-        error = not_ready(menu_for(RTX_4080, DESKTOP), "GPU-00000000-0000-0000-0000-000000000000")
+        error = not_ready(menu_for((RTX_4080,), DESKTOP), "GPU-00000000-0000-0000-0000-000000000000")
 
         assert error.reason == "unsupported_device"
         assert "GPU-00000000-0000-0000-0000-000000000000" in str(error)

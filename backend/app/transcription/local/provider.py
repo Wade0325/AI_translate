@@ -113,6 +113,7 @@ class LocalProvider:
         # 先確認選的裝置用得了、所選模型的套件與權重齊備，缺什麼直接以明確訊息失敗（ValueError），
         # 不在任務裡默默下載好幾 GB。device 是使用者選的裝置，None 是沒選、照偵測的結果
         option = weights.ensure_local_ready(model, device)
+        assert option.runs_on is not None  # 挑得出來的都是能用的裝置
         # 本機的模型用哪個裝置、什麼精度跑，由轉接器決定、傳給 MOSS 與強制對齊
         self._device = option.runs_on
 

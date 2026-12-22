@@ -40,11 +40,18 @@ describe('裝置選單選哪一個（#406、#402 Q17）', () => {
     expect(resolveDevice(readiness([CPU_WITHOUT_MEMORY], null), 'cpu')).toBeNull();
   });
 
-  it('還沒問到、問不到，或 Docker 模式沒有查時沒有裝置，選單也沒有選項', () => {
-    for (const answer of [null, { checked: false, devices: [], default_device: null }]) {
-      expect(resolveDevice(answer, 'cpu')).toBeNull();
-      expect(deviceOptions(answer)).toEqual([]);
-    }
+  it('就緒檢查還沒回來（或問不到）時送使用者記住的裝置，沒改選過就不帶（#407）', () => {
+    // 還沒問到就按 Start：在有顯卡的電腦上選過 CPU 的人，不會被放到顯卡上。記住的用不了時，後端讓任務失敗並寫原因
+    expect(resolveDevice(null, 'cpu')).toBe('cpu');
+    expect(resolveDevice(null, null)).toBeNull();
+    expect(deviceOptions(null)).toEqual([]);
+  });
+
+  it('Docker 模式沒有查：沒有裝置，選單也沒有選項', () => {
+    const docker = { checked: false, devices: [], default_device: null };
+
+    expect(resolveDevice(docker, 'cpu')).toBeNull();
+    expect(deviceOptions(docker)).toEqual([]);
   });
 });
 
