@@ -4,7 +4,8 @@
 （Windows 的電源要求），換成假的（tests/support/fake_system_power.py）：測試從它看現在有沒有在要求系統
 不要自動睡眠，以及要求、撤銷過幾次。
 
-任務結束的廣播送出之後，任務才把要求放開，所以看撤銷時要等一下（``wait_until``）。
+最後一個本機任務結束之後，過了寬限時間才撤銷。寬限時間的計時器也換成假的：測試用
+``system_power.end_grace()`` 讓寬限時間結束，不真的等。
 """
 import threading
 
@@ -25,7 +26,8 @@ def submit(ws, filename: str) -> None:
                   "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"})
 
 
-def test_a_local_task_keeps_the_computer_awake_until_it_completes(api, fake, system_power):
+def test_a_local_task_keeps_the_computer_awake_until_the_grace_period_after_it_completes(
+        api, fake, system_power):
     fake.script = list(SCRIPT)
     fake.hold = threading.Event()
     filename = upload(api)
@@ -38,8 +40,9 @@ def test_a_local_task_keeps_the_computer_awake_until_it_completes(api, fake, sys
 
     assert awake_while_transcribing
     assert end["status_code"] == TaskStatus.COMPLETED
-    wait_until(lambda: not system_power.awake)
-    assert (len(system_power.reasons), system_power.withdrawn) == (1, 1)
+    assert system_power.awake  # 寬限時間還沒過
+    system_power.end_grace()
+    assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
 
 
 def test_the_request_names_the_app_and_says_local_transcription_is_in_progress(
@@ -63,8 +66,8 @@ def test_a_failed_local_task_withdraws_the_request(api, fake, system_power):
         end = receive_until(ws, *ENDED)[-1]
 
     assert end["status_code"] == TaskStatus.FAILED
-    wait_until(lambda: not system_power.awake)
-    assert (len(system_power.reasons), system_power.withdrawn) == (1, 1)
+    system_power.end_grace()
+    assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
 
 
 def test_a_local_task_cancelled_while_transcribing_withdraws_the_request(api, fake, system_power):
@@ -79,9 +82,10 @@ def test_a_local_task_cancelled_while_transcribing_withdraws_the_request(api, fa
         end = receive_until(ws, *ENDED)[-1]
 
     assert end["status_code"] == TaskStatus.CANCELLED
-    wait_until(lambda: not system_power.awake)
+    # 寬限時間在任務自己停下、結束之後才開始計時（上面那則已取消是取消端點送的）
+    system_power.end_grace()
     assert fake.cancelled == 1
-    assert (len(system_power.reasons), system_power.withdrawn) == (1, 1)
+    assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
 
 
 def test_a_local_task_cancelled_in_the_queue_does_not_keep_the_computer_awake(
@@ -104,8 +108,8 @@ def test_a_local_task_cancelled_in_the_queue_does_not_keep_the_computer_awake(
     assert queued_end["status_code"] == TaskStatus.CANCELLED
     assert awake_after_the_cancel  # 前一個還在轉錄
     assert running_end["status_code"] == TaskStatus.COMPLETED
-    wait_until(lambda: not system_power.awake)
-    assert (len(system_power.reasons), system_power.withdrawn) == (1, 1)
+    system_power.end_grace()
+    assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
 
 
 def test_two_local_tasks_in_a_row_keep_the_computer_awake_without_a_gap(api, fake, system_power):
@@ -123,9 +127,10 @@ def test_two_local_tasks_in_a_row_keep_the_computer_awake_without_a_gap(api, fak
         ends = [receive_until(ws, *ENDED)[-1] for ws in (first, second)]
 
     assert [end["status_code"] for end in ends] == [TaskStatus.COMPLETED] * 2
-    wait_until(lambda: not system_power.awake)
-    # 只要求一次、撤銷一次：前一個結束到下一個開始之間沒有撤銷
-    assert (len(system_power.reasons), system_power.withdrawn) == (1, 1)
+    # 只要求一次：前一個結束到下一個開始之間沒有撤銷；最後一個結束之後過了寬限時間才撤銷
+    assert len(system_power.reasons) == 1
+    system_power.end_grace()
+    assert (system_power.awake, system_power.withdrawn) == (False, 1)
 
 
 def test_a_local_task_that_cannot_be_dispatched_does_not_keep_the_computer_awake(
@@ -138,7 +143,7 @@ def test_a_local_task_that_cannot_be_dispatched_does_not_keep_the_computer_awake
         end = receive_until(ws, *ENDED)[-1]
 
     assert end["status_code"] == TaskStatus.FAILED
-    assert not system_power.awake
+    assert system_power.reasons == []
     assert fake.calls == []
 
 
@@ -165,8 +170,8 @@ def test_a_failed_withdrawal_is_logged_and_the_next_local_task_asks_again(
         with api.websocket_connect(f"/api/v1/ws/{uid}") as ws:
             submit(ws, filename)
             assert receive_until(ws, *ENDED)[-1]["status_code"] == TaskStatus.COMPLETED
-        # 前一個放開之後才送下一個：下一個是重新開始的持有
-        wait_until(lambda: not system_power.awake)
+        # 寬限時間過了、撤銷失敗之後才送下一個：下一個是重新開始的持有
+        system_power.end_grace()
 
     assert len(system_power.reasons) == 2
     assert any("睡眠" in entry and "控制代碼無效" in entry for entry in app_log)

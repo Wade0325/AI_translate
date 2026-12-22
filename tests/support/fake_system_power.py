@@ -1,13 +1,23 @@
-"""假的系統電源要求（#411）：本機有任務在跑時，app 向系統要求不要自動睡眠（Windows 的電源要求）。測試把這個
-作業系統的邊界換成這個假的，記下每一次要求與撤銷。
+"""假的系統電源要求與計時器（#411）：本機有任務在跑時，app 向系統要求不要自動睡眠（Windows 的電源要求），
+最後一個任務結束之後過了寬限時間才撤銷。測試把這兩個作業系統的邊界換成這個假的：記下每一次要求與撤銷，
+寬限時間由測試明確結束（:meth:`FakeSystemPower.end_grace`），不真的等。
 
-行程內執行模式都接上它（tests/conftest.py 的 ``system_power``），測試不會真的向 Windows 提出電源要求。
+每個測試的行程都接上它（tests/conftest.py 的 ``system_power``），測試不會真的向 Windows 提出電源要求。
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from typing import Callable, List, Optional
+
+from tests.support.waiting import TIMEOUT
+
+
+class _Timer:
+    def __init__(self, fn: Callable[[], None]):
+        self.fn = fn
+        self.cancelled = False
 
 
 class FakeSystemPower:
@@ -20,6 +30,7 @@ class FakeSystemPower:
         """設定後，要求時改拋它：模擬 Windows 不接受電源要求（例如 PowerCreateRequest 失敗）。"""
         self.withdraw_failure: Optional[OSError] = None
         """設定後，撤銷時改拋它：模擬撤銷失敗（例如 PowerClearRequest 失敗）。"""
+        self._timers: List[_Timer] = []
         self._lock = threading.Lock()
 
     @property
@@ -42,3 +53,32 @@ class FakeSystemPower:
                 raise self.withdraw_failure
 
         return withdraw
+
+    def later(self, seconds: float, fn: Callable[[], None]) -> Callable[[], None]:
+        """計時器：記下來，等測試結束寬限時間（:meth:`end_grace`）才呼叫；回傳取消的函式。"""
+        timer = _Timer(fn)
+        with self._lock:
+            self._timers.append(timer)
+
+        def cancel() -> None:
+            with self._lock:
+                timer.cancelled = True
+
+        return cancel
+
+    def end_grace(self) -> None:
+        """寬限時間過了：等到寬限時間開始計時，呼叫還沒取消的計時器。
+
+        任務在結束的廣播送出之後才放開要求、開始計時，所以先等它開始（逾時就失敗）。
+        """
+        deadline = time.monotonic() + TIMEOUT
+        while True:
+            with self._lock:
+                due = [timer for timer in self._timers if not timer.cancelled]
+                if due:
+                    self._timers.clear()
+                    break
+            assert time.monotonic() < deadline, "寬限時間一直沒有開始計時"
+            time.sleep(0.02)
+        for timer in due:
+            timer.fn()
