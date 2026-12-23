@@ -37,6 +37,15 @@ CPU_ID = "cpu"
 
 
 @dataclass(frozen=True)
+class Unavailable:
+    """裝置選單上用不了的一列：選單上寫的原因，與被選來轉錄時拋的錯，一定成對。"""
+    problem: str
+    """選單上停用並寫出的原因，例如「記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB」。"""
+    refusal: LocalNotReady = field(compare=False)
+    """被選來轉錄時拋的錯（:meth:`DeviceMenu.pick`）：錯誤碼照它的 ``reason``，訊息寫出原因與下一步。"""
+
+
+@dataclass(frozen=True)
 class DeviceOption:
     """裝置選單的一列（GLOSSARY「裝置」）：這台電腦的一張顯卡或 CPU，以及用它轉錄時模型用的裝置與精度。"""
     id: str
@@ -46,10 +55,8 @@ class DeviceOption:
     """選單上的一列，例如「顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）」「CPU｜Intel Core i7-12700K」。"""
     runs_on: Device | None
     """用它轉錄時，MOSS 與強制對齊用的裝置與精度；Windows 的顯示卡清單列出的顯卡（不能拿來轉錄，#407）是 None。"""
-    problem: str | None = None
-    """用不了的原因（選單上停用並寫出）；能用時是 None。"""
-    refusal: LocalNotReady | None = field(default=None, compare=False)
-    """用不了卻被選來轉錄時拋的錯（:meth:`DeviceMenu.pick`）；能用時是 None。"""
+    unavailable: Unavailable | None = None
+    """用不了時的原因與被選來轉錄時拋的錯；能用時是 None。"""
     gpu: Gpu | None = None
     """PyTorch 看得到的顯卡時，偵測到的那張卡（顯卡記憶體的提示照它的記憶體算，轉錄環境記它的名稱）；CPU 與 Windows 的
     顯示卡清單列出的顯卡是 None。"""
@@ -58,7 +65,12 @@ class DeviceOption:
 
     @property
     def available(self) -> bool:
-        return self.problem is None
+        return self.unavailable is None
+
+    @property
+    def problem(self) -> str | None:
+        """用不了的原因（選單上停用並寫出）；能用時是 None。"""
+        return None if self.unavailable is None else self.unavailable.problem
 
     @property
     def kind(self) -> str:
@@ -92,8 +104,8 @@ class DeviceMenu:
             # 原始的識別（例如 GPU-<UUID>）不放進給使用者看的訊息，寫進日誌
             logger.info(f"這台電腦沒有所選的裝置：{device}")
             raise LocalNotReady("unsupported_device", "這台電腦沒有所選的裝置，請重新選擇裝置")
-        if option.refusal is not None:
-            raise _copy(option.refusal)
+        if option.unavailable is not None:
+            raise _copy(option.unavailable.refusal)
         return option
 
 
@@ -121,9 +133,7 @@ def menu_for(gpus: Sequence[Gpu] | GpuUnavailable, cpu: Cpu, displays: Sequence[
     machine_problem = gpus if isinstance(gpus, GpuUnavailable) else (None if first is not None else NO_GPU)
     usable = sorted((card for card in cards if card.supported), key=lambda card: (-round(card.vram_gb), card.index))
     gpu_options = [_gpu_option(card) for card in usable]
-    cpu_problem = _cpu_unusable(machine_problem, cpu, model)
-    cpu_option = (DeviceOption(CPU_ID, f"CPU｜{cpu.name}", CPU, cpu=cpu) if cpu_problem is None
-                  else DeviceOption(CPU_ID, f"CPU｜{cpu.name}", CPU, *cpu_problem, cpu=cpu))
+    cpu_option = DeviceOption(CPU_ID, f"CPU｜{cpu.name}", CPU, _cpu_unusable(machine_problem, cpu, model), cpu=cpu)
     unsupported = [_gpu_option(card, problem=UNSUPPORTED_CARD) for card in cards if not card.supported]
     unseen_problem = machine_problem.card_problem if machine_problem is not None else CARD_NOT_SEEN
     options = (*gpu_options, cpu_option, *unsupported, *_display_options(displays, cards, unseen_problem))
@@ -158,10 +168,10 @@ def _unsupported(card: Gpu) -> GpuUnavailable:
 
 def _gpu_option(card: Gpu, problem: str | None = None) -> DeviceOption:
     """PyTorch 看得到的一張顯卡那一列：轉錄用 torch 的編號（``cuda:N``）；``problem`` 是停用時寫的原因。"""
-    refusal = None if problem is None else LocalNotReady(
-        "unsupported_gpu", f"{problem}（{card.name}），請改選其他裝置或改用 Gemini")
+    unavailable = None if problem is None else Unavailable(problem, LocalNotReady(
+        "unsupported_gpu", f"{problem}（{card.name}），請改選其他裝置或改用 Gemini"))
     return DeviceOption(f"GPU-{card.uuid}", f"顯卡｜{card.name}（{round(card.vram_gb)} GB）", gpu_device(card.index),
-                        problem, refusal, gpu=card)
+                        unavailable, gpu=card)
 
 
 NOT_NVIDIA = "不支援：本機只能用 NVIDIA 顯卡"
@@ -200,22 +210,21 @@ def _same_card(adapter: DisplayAdapter, card: Gpu) -> bool:
 def _display_option(number: int, adapter: DisplayAdapter, problem: str) -> DeviceOption:
     refusal = LocalNotReady("unsupported_device",
                             f"所選的顯卡（{adapter.name}）不能用來轉錄（{problem}），請改選其他裝置或改用 Gemini")
-    return DeviceOption(f"display-{number}", f"顯卡｜{adapter.name}", None, problem, refusal)
+    return DeviceOption(f"display-{number}", f"顯卡｜{adapter.name}", None, Unavailable(problem, refusal))
 
 
-def _cpu_unusable(gpu_problem: GpuUnavailable | None, cpu: Cpu, model: str) -> tuple[str, LocalNotReady] | None:
+def _cpu_unusable(gpu_problem: GpuUnavailable | None, cpu: Cpu, model: str) -> Unavailable | None:
     """CPU 用不了時：選單上寫的原因，以及被選來轉錄時拋的錯；用得了時是 None。"""
     if gpu_problem is not None and not gpu_problem.torch_loaded:
         # PyTorch 本身載入失敗：CPU 也跑不了，原因與下一步和顯卡的相同
-        return gpu_problem.problem, LocalNotReady(gpu_problem.reason, gpu_problem.message)
+        return Unavailable(gpu_problem.problem, LocalNotReady(gpu_problem.reason, gpu_problem.message))
     if model != MOSS_ALIGN:
         # 另外兩個隱藏的模型照舊只在顯卡上跑（Q14）：Qwen3-ASR 與 VibeVoice 的階段寫死顯卡
         problem = f"這個模型（{model}）只能用顯卡轉錄"
-        return problem, LocalNotReady("unsupported_device", f"{problem}，不能選 CPU")
+        return Unavailable(problem, LocalNotReady("unsupported_device", f"{problem}，不能選 CPU"))
     if not cpu.has_enough_memory:
-        return (f"記憶體不夠：{_memory_needed(cpu)}",
-                LocalNotReady("not_enough_memory",
-                              f"記憶體不夠用 CPU 轉錄（{_memory_needed(cpu)}），請改選其他裝置或改用 Gemini"))
+        return Unavailable(f"記憶體不夠：{_memory_needed(cpu)}", LocalNotReady(
+            "not_enough_memory", f"記憶體不夠用 CPU 轉錄（{_memory_needed(cpu)}），請改選其他裝置或改用 Gemini"))
     return None
 
 
