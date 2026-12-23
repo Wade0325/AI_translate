@@ -76,6 +76,18 @@ def report_pid_and_wait(job: dict, child: Any) -> None:
     time.sleep(job.get("seconds", 120))
 
 
+def report_pid_and_return(job: dict, child: Any) -> Any:
+    """回報「pid <這個行程的 pid>」，接著馬上回傳 ``job["result"]``（子行程送出結果就結束）。"""
+    child.progress.report(f"pid {os.getpid()}")
+    return job["result"]
+
+
+def report_pid_and_exit(job: dict, child: Any) -> None:
+    """回報「pid <這個行程的 pid>」，接著不傳回結果、立刻以 ``job["code"]`` 結束。"""
+    child.progress.report(f"pid {os.getpid()}")
+    os._exit(job["code"])
+
+
 def report_pid_and_hold_the_gil(job: dict, child: Any) -> None:
     """回報「pid <這個行程的 pid>」，再卡在一個不放開 GIL 的 C 呼叫裡（``re`` 的災難性回溯，2^40 步）：這個行程裡
     別的 Python 執行緒都動不了，像 C 擴充的長時間運算。"""

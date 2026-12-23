@@ -83,6 +83,19 @@ class TestEndingWithoutAResult:
 
         assert describe(caught.value) == Failure(ErrorCode.INTERNAL, "跑 MOSS 的行程沒有傳回結果就結束了（結束代碼 3）")
 
+    def test_the_exit_code_is_given_when_it_ends_while_the_server_handles_a_message(self):
+        # 伺服器在處理進度（或寫 log、看取消、量記憶體）時子行程結束、管線裡已經沒有訊息：Windows 上下一次 poll() 一進去
+        # 就拋 BrokenPipeError，不像在 poll() 等待時結束那樣走到 recv() 的 EOFError。伺服器等子行程真的不在了才從
+        # report 返回，每次都走到這條路
+        def report(text: str) -> None:
+            assert wait_until_gone(pid_of(text))
+
+        with pytest.raises(TaskFailedError) as caught:
+            model_process.run(fake_model_work.report_pid_and_exit, {"code": 3},
+                              ProgressAndCancel(report=report, cancel_requested=lambda: False), name="MOSS")
+
+        assert describe(caught.value) == Failure(ErrorCode.INTERNAL, "跑 MOSS 的行程沒有傳回結果就結束了（結束代碼 3）")
+
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows 的結束代碼")
     def test_windows_running_out_of_memory_is_not_enough_memory(self):
         with pytest.raises(TaskFailedError) as caught:
@@ -194,6 +207,20 @@ class TestClosingTheApp:
         assert not thread.is_alive()
         assert describe(errors[0]).code == ErrorCode.INTERRUPTED
         assert not is_running(pid_of(reports[0]))
+
+    def test_closing_while_the_server_handles_a_message_is_interrupted_too(self):
+        # app 關閉時伺服器剛好在處理子行程的訊息：被結束的子行程已經不在、管線裡也沒有訊息了，照樣記成中斷
+        processes = model_process.ModelProcesses()
+
+        def report(text: str) -> None:
+            processes.stop_all()
+            assert wait_until_gone(pid_of(text))
+
+        with pytest.raises(TaskFailedError) as caught:
+            processes.run(fake_model_work.report_pid_and_wait, {},
+                          ProgressAndCancel(report=report, cancel_requested=lambda: False), name="MOSS")
+
+        assert describe(caught.value).code == ErrorCode.INTERRUPTED
 
     def test_no_model_starts_after_closing(self):
         processes = model_process.ModelProcesses()
@@ -365,6 +392,16 @@ class TestPinning:
 
     def test_without_a_plan_to_pin_the_model_may_use_every_processor(self):
         assert len(model_process.run(fake_model_work.affinity, {}, progress(), name="MOSS")) == os.cpu_count()
+
+
+def test_a_result_sent_while_the_server_handles_a_message_still_arrives():
+    # 子行程送出結果就結束，伺服器那時還在處理前一則進度：管線裡的結果照樣收得到（子行程已經不在也一樣）
+    def report(text: str) -> None:
+        assert wait_until_gone(pid_of(text))
+
+    assert model_process.run(fake_model_work.report_pid_and_return, {"result": {"segments": 7}},
+                             ProgressAndCancel(report=report, cancel_requested=lambda: False),
+                             name="MOSS") == {"segments": 7}
 
 
 def test_the_model_runs_with_the_planned_number_of_threads():
