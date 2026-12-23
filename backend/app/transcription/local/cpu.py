@@ -52,6 +52,12 @@ def available_memory_is_low(available_gb: float | None) -> bool:
     return available_gb is not None and available_gb < CPU_LOW_AVAILABLE_MEMORY_GB
 
 
+def rounded_down(gb: float) -> float:
+    """寫給人看的記憶體（GB）：取到小數一位、無條件捨去。和門檻並列時不會進位到門檻：12.96 寫成 12.9，不會寫成 13.0
+    卻低於 13 GB。"""
+    return math.floor(gb * 10) / 10
+
+
 @dataclass(frozen=True)
 class Cpu:
     """偵測到的 CPU。"""
@@ -63,9 +69,9 @@ class Cpu:
 
     @property
     def shown_memory_gb(self) -> float | None:
-        """寫給使用者看的記憶體總量（GB）：取到小數一位、無條件捨去，12.96 寫成 12.9，不會寫成門檻的 13.0 卻停用；查不到
-        時是 None。"""
-        return None if self.memory_gb is None else math.floor(self.memory_gb * 10) / 10
+        """寫給使用者看的記憶體總量（GB，:func:`rounded_down`）：12.96 寫成 12.9，不會寫成門檻的 13.0 卻停用；查不到時是
+        None。"""
+        return None if self.memory_gb is None else rounded_down(self.memory_gb)
 
     @property
     def has_enough_memory(self) -> bool:

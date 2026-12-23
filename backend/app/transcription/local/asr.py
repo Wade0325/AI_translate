@@ -213,8 +213,9 @@ def _notice_if_memory_is_low(progress: ProgressAndCancel, device: Device) -> boo
     available = cpu.memory().available_gb
     if not cpu.available_memory_is_low(available):
         return False
-    logger.info(f"可用的記憶體 {available:.1f} GB，低於 {cpu.CPU_LOW_AVAILABLE_MEMORY_GB} GB：提示其他程式佔用了很多記憶體，"
-                "照樣轉")
+    assert available is not None  # 查不到時不算不夠
+    logger.info(f"可用的記憶體 {cpu.rounded_down(available):.1f} GB，低於 {cpu.CPU_LOW_AVAILABLE_MEMORY_GB} GB："
+                "提示其他程式佔用了很多記憶體，照樣轉")
     progress.notice(LOW_MEMORY_NOTICE)
     return True
 

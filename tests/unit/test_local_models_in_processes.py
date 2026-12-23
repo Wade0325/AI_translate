@@ -204,6 +204,19 @@ class TestLowMemoryNotice:
         # 這一段結束就拿掉：分段轉錄的下一段、對齊各段的說話者都不帶
         assert screen.notice is None
 
+    def test_the_log_does_not_round_the_available_memory_up_to_the_threshold(self, monkeypatch, audio):
+        # 可用 6.47 GB：四捨五入會寫成「可用的記憶體 6.5 GB，低於 6.5 GB」，自相矛盾
+        fake.install(monkeypatch, gpus=0)
+        run_here(monkeypatch)
+        available(monkeypatch, 6.47)
+        logged = []
+        monkeypatch.setattr(asr.logger, "info", logged.append)
+
+        transcribe_on(Screen(), audio)
+
+        assert [line for line in logged if line.startswith("可用的記憶體")] == [
+            "可用的記憶體 6.4 GB，低於 6.5 GB：提示其他程式佔用了很多記憶體，照樣轉"]
+
     @pytest.mark.parametrize("gb", [8.0, 6.5, None], ids=["enough", "exactly-6.5", "unknown"])
     def test_with_enough_memory_or_when_it_cannot_be_read_there_is_no_notice(self, monkeypatch, audio, gb):
         fake.install(monkeypatch, gpus=0)
