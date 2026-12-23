@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from app.transcription.local.cpu import without_trademarks
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -69,7 +70,6 @@ class Reported(NamedTuple):
 
 
 _PCI_VENDOR = re.compile(r"^PCI\\VEN_([0-9A-F]{4})", re.IGNORECASE)
-_TRADEMARK = re.compile(r"\((?:R|TM)\)", re.IGNORECASE)
 
 
 def adapters_from(reported: Iterable[Reported]) -> tuple[DisplayAdapter, ...]:
@@ -79,7 +79,7 @@ def adapters_from(reported: Iterable[Reported]) -> tuple[DisplayAdapter, ...]:
         vendor = _vendor(device.hardware_ids)
         if vendor is None:
             continue
-        model = " ".join(_TRADEMARK.sub("", device.description).split())
+        model = " ".join(without_trademarks(device.description).split())
         name = f"{VENDOR_NAMES[vendor]} 顯卡" if device.service == BASIC_DISPLAY_SERVICE or not model else model
         pci = None if device.bus is None or device.address is None else PciLocation(device.bus, device.address >> 16)
         found.append(DisplayAdapter(name, vendor, pci))

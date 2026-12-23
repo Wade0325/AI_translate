@@ -190,8 +190,14 @@ _CPU_WORD = re.compile(r"\bCPU\b")
 def clean_name(reported: str) -> str:
     """作業系統回報的 CPU 名稱只留型號：「12th Gen Intel(R) Core(TM) i7-12700K」→「Intel Core i7-12700K」。
     拿掉商標符號、世代、時脈與多餘的「CPU」；什麼都沒有時寫「CPU」。"""
-    name = _CPU_WORD.sub("", _GENERATION.sub("", _TRADEMARK.sub("", _CLOCK.sub("", reported))))
+    name = _CPU_WORD.sub("", _GENERATION.sub("", without_trademarks(_CLOCK.sub("", reported))))
     return " ".join(name.split()) or "CPU"
+
+
+def without_trademarks(reported: str) -> str:
+    """Windows 回報的硬體名稱拿掉商標符號 (R)、(TM)：「Intel(R) UHD Graphics 770」→「Intel UHD Graphics 770」。CPU 的型號
+    與 Windows 的顯示卡清單（:mod:`app.transcription.local.displays`）共用；空白由呼叫端整理。"""
+    return _TRADEMARK.sub("", reported)
 
 
 def _reported_name() -> str:
