@@ -1223,14 +1223,17 @@ test('用顯卡轉錄時配置不到這台電腦的記憶體：原因與下一�
 const LOW_MEMORY = '其他程式佔用了很多記憶體，轉錄可能很慢，關掉一些程式會快一點'
 const CPU_ONLY = { 'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }) }
 
-/** 用 CPU 轉錄時的處理中訊息；notice 是每段開始前可用的記憶體不夠時伺服器帶的提示（#409）。 */
-function cpuProgress(request, status_text, notice) {
+/**
+ * 用 CPU 轉錄時的處理中訊息。伺服器的處理中廣播一律帶 progress_notice：notice 是每段開始前可用的記憶體不夠時的提示，
+ * 沒有時是 null（#409）。
+ */
+function cpuProgress(request, status_text, notice = null) {
     const { processing } = transcriptionMessages(request)
-    return { ...processing, status_text, ...(notice ? { progress_notice: notice } : {}) }
+    return { ...processing, status_text, progress_notice: notice }
 }
 
 test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示，不被下一則進度蓋掉；下一段夠了就不再顯示（#409、#402 Q20）', async ({ page, mockBackend }) => {
-    const step = [gate(), gate()]
+    const step = [gate(), gate(), gate()]
     await mockBackend({
         routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: async (request, send) => {
@@ -1238,8 +1241,9 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
             await step[0].opened
             send(cpuProgress(request, '本機模型：MOSS 轉錄中 2/5 分鐘...', LOW_MEMORY))
             await step[1].opened
-            // 下一段開始前可用的記憶體夠了
-            send(cpuProgress(request, '本機模型：MOSS 轉錄與說話者分離中...'))
+            // 這一段結束、下一段開始：可用的記憶體夠了，伺服器帶 null 拿掉提示
+            send(cpuProgress(request, '本機模型：準備音訊...'))
+            await step[2].opened
             send(transcriptionMessages(request).completed)
         },
     })
@@ -1254,8 +1258,11 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
     await expect(page.getByText('本機模型：MOSS 轉錄中 2/5 分鐘...')).toBeVisible()
     await expect(notice).toHaveText(LOW_MEMORY)
     step[1].open()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    // 任務還在處理中，提示已經拿掉（完成的檔案卡本來就不顯示提示，要在完成之前看）
+    await expect(page.getByText('本機模型：準備音訊...')).toBeVisible()
     await expect(notice).toHaveCount(0)
+    step[2].open()
+    await expect(page.getByText('轉錄完成')).toBeVisible()
 })
 
 test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409）', async ({ page, mockBackend }) => {
