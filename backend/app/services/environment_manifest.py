@@ -133,7 +133,7 @@ def _device(model: str, device: Optional[str]) -> Dict[str, Any]:
     （例如 ``576.02``），問不到時是 None；換了驅動，同一段音檔可能轉出不同的結果（docs/adr/0009），所以和顯卡一起記。
 
     CPU：``gpu`` 是 None，``cpu`` 記型號、執行緒數、精度與單次長度：換了其中一樣，同一段音檔都可能轉出不同的結果，
-    CPU 的基準（docs/adr/0009）要分得出來。
+    比較 CPU 和顯卡、或比較兩次用 CPU 的評測時要分得出來。
 
     挑不出裝置時（沒有 torch、torch 載入失敗、選的裝置用不了）只記 ``gpu`` 是 None：任務接著會失敗，轉錄環境照樣記
     其他項目。

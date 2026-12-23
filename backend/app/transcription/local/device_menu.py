@@ -131,7 +131,7 @@ def menu_for(gpus: Sequence[Gpu] | GpuUnavailable, cpu: Cpu, displays: Sequence[
 
     ``standalone`` 是免安裝模式。Docker 模式照舊只用顯卡、不顯示裝置選單（#402 Q14）：CPU 從來不是預設，主機的
     GPU worker 沒有顯卡時照舊說明原因。但明確選了 CPU 時照用：評測指令（``python -m tools.eval transcribe``）用
-    預設的設定跑，``app_mode`` 預設是 docker，不這樣的話評測選不了 CPU（#413 的 CPU 基準）。
+    預設的設定跑，``app_mode`` 預設是 docker，不這樣的話評測選不了 CPU，要比較 CPU 和顯卡時就跑不了。
     """
     model = normalize_model(model)
     cards = () if isinstance(gpus, GpuUnavailable) else tuple(gpus)

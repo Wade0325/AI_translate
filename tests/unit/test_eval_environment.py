@@ -194,7 +194,7 @@ def test_the_same_cpu_environment_is_the_same():
     {"name": "Intel Core i5-1135G7"}, {"threads": 8}, {"dtype": "bfloat16"}, {"single_pass_seconds": 600.0},
 ], ids=["another cpu", "threads", "precision", "single pass"])
 def test_two_cpu_environments_are_told_apart(change):
-    # CPU 的型號、執行緒數、精度、切法換了一樣，同一段音檔都可能轉出不同的結果（docs/adr/0009 的 CPU 基準）
+    # CPU 的型號、執行緒數、精度、切法換了一樣，同一段音檔都可能轉出不同的結果：比較兩次用 CPU 的評測時要分得出來
     comparison = compare(on_the_cpu(BASE_COMMIT), on_the_cpu(HEAD_COMMIT, **change))
 
     assert not comparison.ok
