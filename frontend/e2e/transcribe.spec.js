@@ -815,6 +815,115 @@ test('選的本機模型缺模型權重時，停用 Start 並指向設定頁', a
     await expect(page).toHaveURL(/\/settings$/)
 })
 
+/**
+ * 免安裝模式的設定頁本機卡片（GET /setting/local-models/status）：有一張顯卡的電腦；downloaded 是預設模型的模型權重下載完了
+ * 沒有。
+ */
+const weightsStatus = (downloaded) => ({
+    standalone: true, devices: [GPU_DEVICE, CPU_DEVICE], default_device: GPU_DEVICE.id, local_problem: null,
+    hf_home: 'data/models/hf_cache', default_model: 'moss-align', required_size_gb: 3.7, optional_size_gb: 20.8,
+    models: [{
+        repo_id: 'OpenMOSS-Team/MOSS-Transcribe-Diarize', downloaded, required: true, used_by: ['moss-align'],
+        license: 'apache-2.0', model_card_url: 'https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize',
+    }],
+    all_downloaded: downloaded, optional_downloaded: true,
+    download: {
+        state: downloaded ? 'completed' : 'idle', target: null, repo_index: 0, repo_count: 1, current_repo: null,
+        downloaded_bytes: null, total_bytes: null, error: null,
+    },
+})
+
+const readinessRequests = (backend) => backend.requests.filter((r) => r.path === '/setting/local-models/readiness')
+
+test('缺模型權重：到設定頁下載完，從側欄回到轉錄頁（不重新整理），訊息消失、可以按 Start', async ({ page, mockBackend }) => {
+    const message = '本機模型權重尚未下載完成，請至 Settings 頁面下載（缺少: OpenMOSS-Team/MOSS-Transcribe-Diarize）'
+    const machine = { downloaded: false }
+    const backend = await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': () => (machine.downloaded
+                ? readiness({}) : readiness({ ready: false, reason: 'missing_weights', message })),
+            'GET /setting/local-models/status': () => weightsStatus(machine.downloaded),
+            // 假後端一按就下載完
+            'POST /setting/local-models/download': () => {
+                machine.downloaded = true
+                return { started: true, repos: ['OpenMOSS-Team/MOSS-Transcribe-Diarize'] }
+            },
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await expect(page.getByText(message)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+    await page.getByRole('link', { name: '到設定頁下載' }).click()
+    await page.getByRole('button', { name: /下載模型權重/ }).click()
+    await expect(page.getByRole('button', { name: /下載模型權重/ })).toHaveCount(0)
+    await page.getByRole('link', { name: 'New Transcription' }).click()
+
+    await expect(page.getByText(message)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    // 每次進到轉錄頁問一次
+    expect(readinessRequests(backend)).toHaveLength(2)
+})
+
+test('回到轉錄頁重問時，回答之前照舊列出裝置，選好的裝置不變', async ({ page, mockBackend }) => {
+    const later = gate()
+    const intel = {
+        id: 'display-1', kind: 'gpu', label: '顯卡｜Intel UHD Graphics 770', available: false,
+        unavailable_reason: '不支援：本機只能用 NVIDIA 顯卡', vram_notice: null,
+    }
+    let asked = 0
+    const backend = await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': async () => {
+                asked += 1
+                if (asked === 1) return readiness({})
+                // 第二次的回答晚一點才到，而且多列一張停用的內顯：看得出新的回答到了
+                await later.opened
+                return readiness({ devices: [GPU_DEVICE, CPU_DEVICE, intel] })
+            },
+        },
+    })
+    await page.goto('/transcribe')
+    const device = page.getByLabel('裝置')
+    await device.selectOption('cpu')
+
+    await page.getByRole('link', { name: 'Settings' }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await page.getByRole('link', { name: 'New Transcription' }).click()
+
+    // 重問還沒回來：照舊的回答列出裝置，不閃掉
+    await expect.poll(() => asked).toBe(2)
+    await expect(device).toHaveValue('cpu')
+    await expect(device.getByRole('option')).toHaveText([GPU_DEVICE.label, CPU_DEVICE.label])
+
+    later.open()
+    await expect(device.getByRole('option')).toHaveCount(3)
+    await expect(device).toHaveValue('cpu')
+    expect(readinessRequests(backend)).toHaveLength(2)
+})
+
+test('第一次問不到（伺服器還沒準備好）時，回到轉錄頁會再問', async ({ page, mockBackend }) => {
+    let asked = 0
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': () => {
+                asked += 1
+                return asked === 1 ? reply(503, { detail: '伺服器還沒準備好' }) : readiness({})
+            },
+        },
+    })
+    await page.goto('/transcribe')
+    await expect.poll(() => asked).toBe(1)
+    await expect(page.getByLabel('裝置')).toHaveCount(0)
+
+    await page.getByRole('link', { name: 'Settings' }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await page.getByRole('link', { name: 'New Transcription' }).click()
+
+    await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
+})
+
 test('顯卡記憶體低於最低需求只提示，照樣可以按 Start；改選 CPU 時不提示（#11 Q2、#406）', async ({ page, mockBackend }) => {
     const notice = '顯卡記憶體 8 GB 沒有測過（建議 16 GB、至少 12 GB）。長音檔會切成約 26 分鐘一段，各段的說話者編號比較容易對不上'
     const small = { ...GPU_DEVICE, label: '顯卡｜NVIDIA GeForce RTX 4060（8 GB）', vram_notice: notice }

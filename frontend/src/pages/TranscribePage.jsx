@@ -54,6 +54,7 @@ export default function TranscribePage() {
         model,
         setModel,
         localReadiness,
+        checkLocalReadiness,
         device,
         chooseDevice,
         supports,
@@ -86,6 +87,14 @@ export default function TranscribePage() {
     // 能轉錄時列出裝置選單（#406），顯卡記憶體的提示跟著所選的那張顯卡
     const readiness = readinessView(localReadiness, device)
     const devices = deviceOptions(localReadiness)
+    // 每次進到轉錄頁、換模型時重問：在設定頁下載完模型權重，回來就看得到（答案留在 context，重問的期間照舊顯示）。
+    // 開發模式的 StrictMode 把掛載時的 effect 跑兩次，同一次進頁只問一次
+    const checkedWith = useRef(null)
+    useEffect(() => {
+        if (checkedWith.current === checkLocalReadiness) return
+        checkedWith.current = checkLocalReadiness
+        checkLocalReadiness()
+    }, [checkLocalReadiness])
 
     const [currentPage, setCurrentPage] = useState(1)
     const [isTextModalVisible, setIsTextModalVisible] = useState(false)

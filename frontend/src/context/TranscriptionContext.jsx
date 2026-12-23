@@ -93,9 +93,10 @@ export const TranscriptionProvider = ({ children }) => {
     setSelection((current) => withModel(current, nextModel));
   }, []);
 
-  // 選本機時先問這台電腦能不能轉錄（#11），以及有哪些裝置（#406）
+  // 選本機時先問這台電腦能不能轉錄（#11），以及有哪些裝置（#406）。什麼時候問由轉錄頁決定（每次進到轉錄頁、換模型時），
+  // 答案留在這裡，換頁不清掉（hooks/useLocalReadiness.js）
   const local = checksTranscribingMachine(providerList, provider);
-  const localReadiness = useLocalReadiness(local ? model : null);
+  const [localReadiness, checkLocalReadiness] = useLocalReadiness(local ? model : null);
   // 本機的裝置：使用者改選才記住（沒改過是 null），每次照裝置清單解出實際用的，記住的跑不了時改回偵測的結果
   // （#402 Q17，utils/localDevices.js）。Docker 模式沒有裝置選單，送出時不帶裝置
   const [chosenDevice, setChosenDevice] = useState(loadLastDevice);
@@ -305,6 +306,7 @@ export const TranscriptionProvider = ({ children }) => {
     model,
     setModel,
     localReadiness,
+    checkLocalReadiness,
     device,
     chooseDevice,
     supports,
