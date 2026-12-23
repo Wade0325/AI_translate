@@ -460,6 +460,20 @@ class TestSingleFileTask:
         assert texts.index("假供應商：上傳中") < texts.index("假供應商：轉錄中") < len(texts) - 1
         assert messages[texts.index("假供應商：轉錄中")]["status_code"] == TaskStatus.PROCESSING
 
+    def test_a_notice_rides_along_with_every_progress_until_the_provider_takes_it_away(self, api, fake):
+        # 進度只顯示最新一則：只報一次的提示會被下一則蓋掉。轉接器設的提示（例如用 CPU、可用的記憶體不夠時，#409）
+        # 跟著之後的每一則處理中的廣播，這一段結束、轉接器拿掉之後就不帶
+        fake.notice = "其他程式佔用了很多記憶體"
+        fake.reports = ["假供應商：上傳中", "假供應商：轉錄中"]
+        messages = transcribe(api, "uid-notice")
+
+        texts = [m["status_text"] for m in messages]
+        first, last = texts.index("假供應商：上傳中"), texts.index("假供應商：轉錄中")
+        assert [m.get("progress_notice") for m in messages[first:last + 1]] == ["其他程式佔用了很多記憶體"] * 2
+        # 轉接器設提示之前與拿掉之後的廣播（包括完成的那一則）沒有這個欄位，和沒有提示的任務一樣
+        assert not any("progress_notice" in m for m in (*messages[:first], *messages[last + 1:]))
+        assert messages[-1]["status_code"] == TaskStatus.COMPLETED
+
 
 # ─── 去靜音：語音視圖（#111） ───────────────────────────────────────────────
 

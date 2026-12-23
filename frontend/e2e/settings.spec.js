@@ -412,11 +412,11 @@ test('沒有可用的顯卡時，本機卡片寫用 CPU，可以下載模型權�
 })
 
 test('顯卡和 CPU 都用不了時，本機卡片寫原因，也不能下載模型權重（#11 Q4、#406）', async ({ page, mockBackend }) => {
-    const problem = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），記憶體也不夠用 CPU 轉錄（需要約 16 GB，這台電腦有 8 GB），本機轉錄不能用，可以改用 Gemini'
+    const problem = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），記憶體也不夠用 CPU 轉錄（需要約 16 GB，Windows 看得到的只有 7.8 GB），本機轉錄不能用，可以改用 Gemini'
     await mockBackend({
         routes: {
             'GET /setting/local-models/status': localStatus({
-                devices: [{ ...LAPTOP_CPU, available: false, unavailable_reason: '記憶體不夠：需要約 16 GB，這台電腦有 8 GB' }],
+                devices: [{ ...LAPTOP_CPU, available: false, unavailable_reason: '記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB' }],
                 default_device: null, local_problem: problem,
                 models: localStatus({}).models.map((m) => ({ ...m, downloaded: false })),
                 all_downloaded: false,

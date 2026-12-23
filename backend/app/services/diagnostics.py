@@ -127,8 +127,8 @@ def local_transcription() -> Iterator[Line]:
 
 
 def _cpu(cpu: Cpu, menu: weights.DeviceMenu) -> str:
-    """CPU 的型號與記憶體總量；用不了時附上原因（和裝置選單停用時寫的相同）。"""
-    memory = "記憶體查不到" if cpu.nominal_memory_gb is None else f"記憶體 {cpu.nominal_memory_gb} GB"
+    """CPU 的型號與 Windows 看得到的記憶體總量（門檻看的就是它，#409）；用不了時附上原因（和裝置選單停用時寫的相同）。"""
+    memory = "記憶體查不到" if cpu.shown_memory_gb is None else f"Windows 看得到的記憶體 {cpu.shown_memory_gb:.1f} GB"
     problem = next((option.problem for option in menu.options if option.id == weights.CPU_ID and option.problem),
                    None)
     return f"{cpu.name}，{memory}" + (f"（{problem}）" if problem else "")

@@ -106,7 +106,7 @@ def test_when_the_cpu_cannot_take_over_every_page_gives_the_same_reason(client, 
     said = what_each_page_says(client)
 
     assert said["reason"] == reason
-    assert said["readiness"].startswith(f"{problem}，記憶體也不夠用 CPU 轉錄（需要約 16 GB，這台電腦有 8 GB），"
+    assert said["readiness"].startswith(f"{problem}，記憶體也不夠用 CPU 轉錄（需要約 16 GB，Windows 看得到的只有 8.0 GB），"
                                         "本機轉錄不能用，")
     assert said["settings"] == said["test"] == said["readiness"]
     assert said["transcription_page_device"] is said["settings_device"] is None

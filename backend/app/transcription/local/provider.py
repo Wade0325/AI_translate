@@ -52,7 +52,7 @@ def _single_pass_limit_seconds(model: str) -> float:
 
 
 def _single_pass_seconds_on(model: str, device: Device) -> float:
-    """在 ``device`` 上的單次長度：CPU 每台電腦都用同一個固定的長度（#402 Q6，暫定值見
+    """在 ``device`` 上的單次長度：CPU 每台電腦都用同一個固定的長度，5 分鐘（#402 Q6、Q28，見
     :data:`app.transcription.local.cpu.CPU_SINGLE_PASS_SECONDS`）；顯卡上的 MOSS 再依那張顯卡的顯存收斂（會 import torch）。"""
     if not device.is_gpu:
         return CPU_SINGLE_PASS_SECONDS

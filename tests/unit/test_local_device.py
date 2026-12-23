@@ -251,7 +251,7 @@ class TestTheAdapterUsesTheChosenDevice:
 
         capabilities = local_provider(weights.MOSS_ALIGN, device="cpu").capabilities()
 
-        # 暫定 5 分鐘（#409 定案）：每台用 CPU 的電腦切法都一樣（#402 Q6）
+        # 5 分鐘（#404 的實測、#402 Q28）：每台用 CPU 的電腦切法都一樣（Q6）
         assert capabilities[weights.MOSS_ALIGN].single_pass_seconds == 300
 
     def test_without_a_choice_it_uses_what_was_detected(self, monkeypatch, audio):

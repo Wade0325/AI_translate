@@ -8,13 +8,20 @@ import { connectionRestored } from './connectionLoss';
  * 照任務紀錄補上的結果（utils/cancelOutcome.js）都經過這裡，檔案卡完成、失敗、已取消時的欄位只在這裡寫。
  *
  * 收到任務的狀態就代表又和任務接上了：連線中斷的記號（utils/connectionLoss.js）一律清掉。
+ *
+ * 處理中的提示（progress_notice，例如本機用 CPU、可用的記憶體不夠時，#409）：狀態文字只留最新一則，提示另外記成
+ * progressNotice，檔案卡寫在卡片下方。伺服器在提示有效的期間每一則處理中廣播都帶著它，所以沒帶的訊息（包括完成、
+ * 失敗、已取消）一律拿掉。
  */
 export function applyFileResult(file, data) {
+  // eslint-disable-next-line no-unused-vars -- 拿掉上一則的提示，這一則帶了才放回去
+  const { progressNotice, ...rest } = connectionRestored(file);
   const next = {
-    ...connectionRestored(file),
+    ...rest,
     statusText: data.status_text,
     task_uuid: data.task_uuid,
   };
+  if (data.progress_notice) next.progressNotice = data.progress_notice;
   if (data.status_code === TASK_STATUS.COMPLETED) {
     next.status = 'completed';
     next.percent = 100;
