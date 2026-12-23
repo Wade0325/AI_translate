@@ -15,7 +15,7 @@ from app.core.config import get_settings
 from app.transcription.local import cpu as cpu_detection
 from app.transcription.local import displays as display_detection
 from app.transcription.local import weights
-from app.transcription.local.cpu import CPU_MEMORY_REQUIREMENT_GB, Cpu
+from app.transcription.local.cpu import CPU_NOMINAL_MEMORY_GB, Cpu
 from app.transcription.local.device import CPU, Device
 from app.transcription.local.device import gpu as gpu_device
 from app.transcription.local.displays import DisplayAdapter
@@ -240,7 +240,7 @@ def _memory_needed(cpu: Cpu) -> str:
     Windows 看得到的總量，不寫實際裝了多少：內顯在 BIOS 保留很多記憶體的 16 GB 電腦，使用者才看得懂為什麼不能用。"""
     shown = cpu.shown_memory_gb
     assert shown is not None  # 查不到記憶體時不擋，走不到這裡
-    return f"需要約 {CPU_MEMORY_REQUIREMENT_GB} GB，Windows 看得到的只有 {shown:.1f} GB"
+    return f"需要約 {CPU_NOMINAL_MEMORY_GB} GB，Windows 看得到的只有 {shown:.1f} GB"
 
 
 def _nothing_usable(gpu: GpuUnavailable, cpu: Cpu, cpu_is_a_default: bool) -> LocalNotReady:

@@ -163,7 +163,7 @@ class Screen:
         self.notice: str | None = None
         self.reports: list[tuple[str, str | None]] = []
         self.progress = ProgressAndCancel(report=lambda text: self.reports.append((text, self.notice)),
-                                          cancel_requested=lambda: False, notice=self._set_notice)
+                                          cancel_requested=lambda: False, set_notice=self._set_notice)
 
     def _set_notice(self, text: str | None) -> None:
         self.notice = text

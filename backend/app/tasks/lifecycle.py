@@ -182,7 +182,7 @@ class TaskLifecycle:
         # 開始時記下的轉錄環境與提示詞（:meth:`_start`）；接回的任務沒有
         self._started: Optional[dict] = None
         self._records = TranscriptionLogRepository()
-        # 轉接器設的提示（:meth:`ProgressAndCancel.notice`）：處理中的廣播都帶著它，直到拿掉
+        # 轉接器設的提示（:meth:`ProgressAndCancel.set_notice`）：處理中的廣播都帶著它，直到拿掉
         self._notice: Optional[str] = None
         self._progress = ProgressAndCancel(self._report, self._cancel_requested, self._set_notice)
 

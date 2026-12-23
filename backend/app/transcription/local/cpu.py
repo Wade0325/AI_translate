@@ -37,9 +37,9 @@ CPU_MIN_VISIBLE_MEMORY_GB = 13.0
 4 GB 的 16 GB 電腦（約 12 GB）停用。看實際裝了多少的話，後者會被放行，其實不夠用。強制對齊的行程在 MOSS 的行程結束
 之後才起，最多 5.1 GB，比 MOSS 小。"""
 
-CPU_MEMORY_REQUIREMENT_GB = 16
-"""CPU 停用時告訴使用者大約要多少記憶體（GB）：給人看的規格（標示 16 GB 的電腦），和 README 的系統需求一樣。真正的
-門檻是 :data:`CPU_MIN_VISIBLE_MEMORY_GB`。"""
+CPU_NOMINAL_MEMORY_GB = 16
+"""CPU 停用時告訴使用者大約要多少記憶體（GB）：電腦上標示的記憶體大小（標示 16 GB 的電腦），和 README 的系統需求一樣，
+只寫給人看。真正的門檻是 Windows 看得到的 :data:`CPU_MIN_VISIBLE_MEMORY_GB`。"""
 
 CPU_LOW_AVAILABLE_MEMORY_GB = 6.5
 """每段開始前可用的記憶體（:attr:`Memory.available_gb`）低於這個數字時，進度提示其他程式佔用了很多記憶體，照樣轉
