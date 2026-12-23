@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from app.core.error_codes import ErrorCode, describe
-from app.transcription.local import weights
+from app.transcription.local import device_menu, weights
 from tests.support.fake_torch import DLL_LOAD_FAILED, torch_import_fails
 from tools.portable import start
 
@@ -53,7 +53,7 @@ class TestMissing:
         assert gpu.message == f"{MISSING}，本機轉錄不能用，{INSTALL}"
         assert gpu.detail.startswith("OSError:")
         with pytest.raises(weights.LocalNotReady) as caught:
-            weights.ensure_local_ready()
+            device_menu.ensure_local_ready()
         assert describe(caught.value).code == ErrorCode.LOCAL_TORCH_LOAD_FAILED
 
     @pytest.mark.parametrize("dll", weights.VC_RUNTIME_DLLS)

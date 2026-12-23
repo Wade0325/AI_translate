@@ -1,6 +1,6 @@
 """本機模型要用的套件匯入不了時，分清楚是沒裝還是裝了卻載入失敗（#311）。
 
-測試範圍：:mod:`app.transcription.local.packages` 與經過它的就緒檢查（``weights.ensure_local_ready``）、
+測試範圍：:mod:`app.transcription.local.packages` 與經過它的就緒檢查（``device_menu.ensure_local_ready``）、
 本機轉接器、``moss.transcribe`` 和錯誤碼。
 
 套件用寫在暫存資料夾的真模組模擬，照真的匯入流程失敗。``lazylib`` 照 transformers 5.13.0 的延遲載入
@@ -17,7 +17,7 @@ import pytest
 
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode, describe
-from app.transcription.local import cpu, packages, weights
+from app.transcription.local import cpu, device_menu, packages, weights
 from app.transcription.local.provider import LocalProvider
 
 TORCHVISION_ERROR = "operator torchvision::nms does not exist"
@@ -82,7 +82,7 @@ def default_model_uses(monkeypatch, package: packages.Package) -> None:
 
 def not_ready(model: str = weights.MOSS_ALIGN) -> weights.LocalNotReady:
     with pytest.raises(weights.LocalNotReady) as caught:
-        weights.ensure_local_ready(model)
+        device_menu.ensure_local_ready(model)
     return caught.value
 
 
@@ -220,13 +220,13 @@ class TestOrder:
 
     def test_importable_packages_are_ready(self, usable_machine):
         # conftest 把每個模型要用的套件記成匯入得了
-        assert weights.ensure_local_ready(weights.MOSS_ALIGN).label == "顯卡｜RTX 4080（16 GB）"
+        assert device_menu.ensure_local_ready(weights.MOSS_ALIGN).label == "顯卡｜RTX 4080（16 GB）"
 
     def test_only_the_selected_models_packages(self, monkeypatch, usable_machine):
         missing = packages.Package("no-vibevoice", "no_vibevoice_311", ())
         monkeypatch.setitem(packages.MODEL_PACKAGES, weights.VIBEVOICE_QWEN, (missing,))
 
-        weights.ensure_local_ready(weights.MOSS_ALIGN)
+        device_menu.ensure_local_ready(weights.MOSS_ALIGN)
         assert not_ready(weights.VIBEVOICE_QWEN).reason == "missing_package"
 
 

@@ -1,4 +1,4 @@
-"""裝置選單怎麼列、預選哪一個、什麼時候停用（#406、#407）：照偵測的結果決定的純函式 :func:`weights.menu_for`。
+"""裝置選單怎麼列、預選哪一個、什麼時候停用（#406、#407）：照偵測的結果決定的純函式 :func:`device_menu.menu_for`。
 
 偵測本身（torch、Windows 的登錄檔與記憶體）不在這裡測：顯卡的偵測見 tests/unit/test_gpu_detection.py。
 """
@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from app.transcription.local import cpu, weights
+from app.transcription.local import cpu, device_menu, weights
 from app.transcription.local.cpu import Cpu
 from app.transcription.local.device import Device
 from app.transcription.local.displays import DisplayAdapter
@@ -31,11 +31,11 @@ WINDOWS_4080 = DisplayAdapter("NVIDIA GeForce RTX 4080 SUPER", "nvidia", pci_bus
 GTX_1060 = DisplayAdapter("NVIDIA GeForce GTX 1060 6GB", "nvidia", pci_bus=2, pci_device=0)
 
 
-def menu_for(gpus, cpu, *, displays=(), model=weights.MOSS_ALIGN, standalone=True) -> weights.DeviceMenu:
-    return weights.menu_for(gpus, cpu, displays, model=model, standalone=standalone)
+def menu_for(gpus, cpu, *, displays=(), model=weights.MOSS_ALIGN, standalone=True) -> device_menu.DeviceMenu:
+    return device_menu.menu_for(gpus, cpu, displays, model=model, standalone=standalone)
 
 
-def rows(menu: weights.DeviceMenu) -> list[tuple[str, str, bool]]:
+def rows(menu: device_menu.DeviceMenu) -> list[tuple[str, str, bool]]:
     return [(option.id, option.label, option.available) for option in menu.options]
 
 
@@ -231,7 +231,7 @@ class TestWithoutAGpu:
             ("cpu", "記憶體不夠：需要約 16 GB，Windows 看得到的只有 12.9 GB")]
 
 
-def not_ready(menu: weights.DeviceMenu, device: str | None = None) -> weights.LocalNotReady:
+def not_ready(menu: device_menu.DeviceMenu, device: str | None = None) -> weights.LocalNotReady:
     with pytest.raises(weights.LocalNotReady) as caught:
         menu.pick(device)
     return caught.value
@@ -334,7 +334,7 @@ class TestPickingTheChosenDevice:
 
     def test_a_device_this_computer_does_not_have_is_refused(self, monkeypatch):
         logged = []
-        monkeypatch.setattr(weights.logger, "info", logged.append)
+        monkeypatch.setattr(device_menu.logger, "info", logged.append)
 
         error = not_ready(menu_for((RTX_4080,), DESKTOP), "GPU-00000000-0000-0000-0000-000000000000")
 

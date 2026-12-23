@@ -1,7 +1,7 @@
 """PyTorch 看得到哪些顯卡（#407：每張卡各自判斷），以及用不了顯卡時分清原因（#262）：沒有 NVIDIA 顯卡、驅動太舊、
 CUDA 初始化失敗、PyTorch 載入失敗。
 
-從 :func:`weights.detect_gpus` 與轉錄前的檢查（:func:`weights.ensure_local_ready`）觀察，torch 換成
+從 :func:`weights.detect_gpus` 與轉錄前的檢查（:func:`device_menu.ensure_local_ready`）觀察，torch 換成
 tests/support/fake_torch.py 的假 torch。
 """
 import platform
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.error_codes import ErrorCode, describe
-from app.transcription.local import weights
+from app.transcription.local import device_menu, weights
 from tests.support.fake_torch import (
     CARD_UUID,
     DLL_LOAD_FAILED,
@@ -46,7 +46,7 @@ def machine(monkeypatch):
 
 def not_ready() -> weights.LocalNotReady:
     with pytest.raises(weights.LocalNotReady) as caught:
-        weights.ensure_local_ready()
+        device_menu.ensure_local_ready()
     return caught.value
 
 
@@ -56,7 +56,7 @@ class TestUsableGpu:
 
         assert weights.detect_gpus() == (weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID,
                                                      index=0, pci_bus=1, pci_device=0),)
-        device = weights.ensure_local_ready()
+        device = device_menu.ensure_local_ready()
 
         # 識別用 torch 的 UUID：插拔別的顯卡、改 CUDA_VISIBLE_DEVICES 都不變（#406）
         assert (device.id, device.label) == (f"GPU-{CARD_UUID}", "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）")

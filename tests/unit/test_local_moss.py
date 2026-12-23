@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.exceptions import TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel
-from app.transcription.local import asr, moss, weights
+from app.transcription.local import asr, device_menu, moss, weights
 from app.transcription.local.device import FIRST_GPU
 from app.transcription.local.provider import LocalProvider, local_provider, vram_notice
 
@@ -582,9 +582,9 @@ class TestWeights:
         monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("GPU", 16.0, True),))
         monkeypatch.setattr(weights, "repo_is_ready",
                             lambda repo: repo != weights.ASR_MODEL_ID)
-        weights.ensure_local_ready(weights.MOSS_ALIGN)  # 預設模型不需要 Qwen3-ASR
+        device_menu.ensure_local_ready(weights.MOSS_ALIGN)  # 預設模型不需要 Qwen3-ASR
         with pytest.raises(ValueError, match="Qwen3-ASR-1.7B"):
-            weights.ensure_local_ready(weights.MOSS_QWEN)
+            device_menu.ensure_local_ready(weights.MOSS_QWEN)
 
     @staticmethod
     def _snapshot(folder, present=None):
@@ -714,14 +714,14 @@ class TestWeights:
     def test_ensure_local_ready_requires_gpu(self, monkeypatch):
         monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
         with pytest.raises(ValueError, match="NVIDIA 顯卡"):
-            weights.ensure_local_ready()
+            device_menu.ensure_local_ready()
 
     def test_ensure_local_ready_rejects_a_card_torch_does_not_support(self, monkeypatch):
         monkeypatch.setattr(weights, "detect_gpus",
                             lambda: (weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False),))
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: True)
         with pytest.raises(ValueError, match="PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980）"):
-            weights.ensure_local_ready()
+            device_menu.ensure_local_ready()
 
 
 
@@ -927,7 +927,7 @@ class TestLocalCapabilities:
         assert caps["moss-qwen3-asr"].single_pass_seconds == 4200.0
 
     def test_adapter_narrows_moss_single_pass_by_vram(self, monkeypatch):
-        monkeypatch.setattr(weights, "ensure_local_ready", lambda model, device=None: weights.DeviceOption(
+        monkeypatch.setattr(device_menu, "ensure_local_ready", lambda model, device=None: device_menu.DeviceOption(
             "GPU-test", "顯卡｜GPU（8 GB）", FIRST_GPU))
 
         caps = local_provider("moss-align").capabilities()

@@ -38,7 +38,7 @@ from typing import Any
 from .cli import REPO_ROOT, UsageError, _git, _refuse_writing_references, default_lab_dir
 
 CPU_DEVICE = "cpu"
-"""--device 選 CPU 時的值，和轉錄頁的裝置選單相同（``app.transcription.local.weights.CPU_ID``）。"""
+"""--device 選 CPU 時的值，和轉錄頁的裝置選單相同（``app.transcription.local.device_menu.CPU_ID``）。"""
 
 FIRST_STAGE = "建立供應商轉接器"
 """開始時記下的階段：轉錄任務在第一則進度訊息之前建立供應商轉接器，本機轉接器在這裡確認權重。"""

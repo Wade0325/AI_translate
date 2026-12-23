@@ -22,7 +22,7 @@ from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.transcription.local import cpu as cpu_detection
 from app.transcription.local import displays as display_detection
-from app.transcription.local import packages, weights
+from app.transcription.local import device_menu, packages, weights
 from app.transcription.local.cpu import Cpu
 from app.transcription.local.provider import vram_notice
 from app.services.environment_manifest import PACKAGES, package
@@ -97,7 +97,7 @@ def local_transcription() -> Iterator[Line]:
 
     驅動和顯卡分開問：PyTorch 用不了顯卡時，nvidia-smi 可能照樣找得到卡。用不了的原因和轉錄頁、
     設定頁是同一份判斷（:func:`weights.detect_gpus`，#262），另外附上 PyTorch 的原始錯誤。裝置和轉錄頁的裝置選單
-    是同一份清單、同樣的文字（:func:`weights.menu_for`，#406、#407），停用的附上原因。
+    是同一份清單、同樣的文字（:func:`device_menu.menu_for`，#406、#407），停用的附上原因。
     """
     yield "NVIDIA 驅動", weights.nvidia_driver_version() or "找不到 nvidia-smi"
     gpus = weights.detect_gpus()
@@ -106,7 +106,7 @@ def local_transcription() -> Iterator[Line]:
         if gpus.detail:
             yield "PyTorch 的錯誤", gpus.detail
     cpu = cpu_detection.detect()
-    menu = weights.menu_for(gpus, cpu, display_detection.detect(), model=None,
+    menu = device_menu.menu_for(gpus, cpu, display_detection.detect(), model=None,
                             standalone=get_settings().is_standalone)
     for option in menu.options:
         yield "裝置", option.label + (f"（{option.problem}）" if option.problem else "")
@@ -126,10 +126,10 @@ def local_transcription() -> Iterator[Line]:
         yield label, "已下載" if not missing else "缺少 " + "、".join(missing)
 
 
-def _cpu(cpu: Cpu, menu: weights.DeviceMenu) -> str:
+def _cpu(cpu: Cpu, menu: device_menu.DeviceMenu) -> str:
     """CPU 的型號與 Windows 看得到的記憶體總量（門檻看的就是它，#409）；用不了時附上原因（和裝置選單停用時寫的相同）。"""
     memory = "記憶體查不到" if cpu.shown_memory_gb is None else f"Windows 看得到的記憶體 {cpu.shown_memory_gb:.1f} GB"
-    problem = next((option.problem for option in menu.options if option.id == weights.CPU_ID and option.problem),
+    problem = next((option.problem for option in menu.options if option.id == device_menu.CPU_ID and option.problem),
                    None)
     return f"{cpu.name}，{memory}" + (f"（{problem}）" if problem else "")
 

@@ -127,7 +127,7 @@ def package(name: str) -> Dict[str, Optional[str]]:
 
 
 def _device(model: str, device: Optional[str]) -> Dict[str, Any]:
-    """這次用的裝置（:meth:`app.transcription.local.weights.DeviceMenu.pick`，和轉接器同一套判斷）。
+    """這次用的裝置（:meth:`app.transcription.local.device_menu.DeviceMenu.pick`，和轉接器同一套判斷）。
 
     顯卡：``gpu`` 記名稱、顯存（GB）、NVIDIA 驅動的版本與 ``CUDA_VISIBLE_DEVICES``。驅動是 nvidia-smi 回報的版本
     （例如 ``576.02``），問不到時是 None；換了驅動，同一段音檔可能轉出不同的結果（docs/adr/0009），所以和顯卡一起記。
@@ -138,10 +138,10 @@ def _device(model: str, device: Optional[str]) -> Dict[str, Any]:
     挑不出裝置時（沒有 torch、torch 載入失敗、選的裝置用不了）只記 ``gpu`` 是 None：任務接著會失敗，轉錄環境照樣記
     其他項目。
     """
-    from app.transcription.local import weights
+    from app.transcription.local import device_menu
 
     try:
-        option = weights.device_menu(model).pick(device)
+        option = device_menu.detect(model).pick(device)
     except Exception:  # 沒有 torch、DLL 載入失敗、選的裝置用不了……：不讓整份轉錄環境記不下
         return {"gpu": None}
     if option.gpu is not None:
