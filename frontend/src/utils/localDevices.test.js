@@ -75,15 +75,15 @@ describe('裝置選單的選項（Q23）', () => {
 });
 
 describe('選 CPU 時的說明（#410、#402 Q11、Q17）', () => {
-  it('沒有可用顯卡的電腦：寫出這台電腦沒有可用的 NVIDIA 顯卡、本機用 CPU，以及大約要多久', () => {
+  it('沒有可用顯卡的電腦：寫出這台電腦沒有可用的 NVIDIA 顯卡、本機用 CPU 轉錄，比顯卡慢很多', () => {
     expect(cpuNotice(readiness([CPU], 'cpu'), 'cpu', false)).toEqual([
-      '這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：4 核的筆電大約要錄音長度的 1.5～2 倍時間。',
+      '這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多。',
     ]);
   });
 
   it('有能用的顯卡、改選 CPU：第一句改成 CPU 比顯卡慢很多', () => {
     expect(cpuNotice(DESKTOP, 'cpu', false)).toEqual([
-      'CPU 比顯卡慢很多：4 核的筆電大約要錄音長度的 1.5～2 倍時間。',
+      'CPU 比顯卡慢很多。',
     ]);
   });
 
@@ -91,7 +91,7 @@ describe('選 CPU 時的說明（#410、#402 Q11、Q17）', () => {
     const laptop = readiness([CPU], 'cpu');
 
     expect(cpuNotice(laptop, 'cpu', true)).toEqual([
-      '這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：4 核的筆電大約要錄音長度的 1.5～2 倍時間。',
+      '這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多。',
       '正在用電池：CPU 轉錄很耗電，也會變慢，建議接上電源。',
     ]);
     expect(cpuNotice(laptop, 'cpu', false)).toHaveLength(1);

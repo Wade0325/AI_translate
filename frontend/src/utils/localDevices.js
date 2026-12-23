@@ -42,12 +42,6 @@ export const deviceOptions = (readiness) =>
 export const deviceNotice = (readiness, deviceId) =>
   devicesOf(readiness).find((device) => device.id === deviceId)?.vram_notice ?? null;
 
-/**
- * 選 CPU 時寫的速度參考值（#402 Q11）：固定的參考值，不猜這台電腦有多快。#404 的實測、單次長度與 #414 的筆電驗收
- * 之後可能會改，只寫在這裡。
- */
-export const CPU_SPEED = '4 核的筆電大約要錄音長度的 1.5～2 倍時間';
-
 /** 正在用電池時加的一句（#402 Q11）。 */
 const ON_BATTERY = '正在用電池：CPU 轉錄很耗電，也會變慢，建議接上電源。';
 
@@ -63,8 +57,8 @@ export const usesCpu = (readiness, deviceId) =>
 export function cpuNotice(readiness, deviceId, onBattery) {
   if (!usesCpu(readiness, deviceId)) return null;
   const hasUsableGpu = devicesOf(readiness).some((device) => device.kind === 'gpu' && device.available);
-  const speed = hasUsableGpu
-    ? `CPU 比顯卡慢很多：${CPU_SPEED}。`
-    : `這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：${CPU_SPEED}。`;
-  return onBattery ? [speed, ON_BATTERY] : [speed];
+  const slower = hasUsableGpu
+    ? 'CPU 比顯卡慢很多。'
+    : '這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多。';
+  return onBattery ? [slower, ON_BATTERY] : [slower];
 }

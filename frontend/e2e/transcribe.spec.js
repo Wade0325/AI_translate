@@ -1171,9 +1171,9 @@ test('Docker 模式的任務因為顯卡不支援而失敗：下一步不提「�
     await expect(notice.getByText(/選單/)).toHaveCount(0)
 })
 
-// 選 CPU 時的說明（#410、#402 Q11）：完整的句子在 src/utils/localDevices.test.js；速度的參考值之後可能會改，這裡只比開頭
-const CPU_IS_SLOWER = /^CPU 比顯卡慢很多：/
-const NO_GPU_USES_CPU = /^這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：/
+// 選 CPU 時的說明（#410、#402 Q11）：比整句。只說比顯卡慢很多，不寫要花多久（維護者決定）
+const CPU_IS_SLOWER = /^CPU 比顯卡慢很多。$/
+const NO_GPU_USES_CPU = /^這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多。$/
 
 test('有顯卡的電腦改選 CPU：寫出 CPU 比顯卡慢很多，不放「改用 Gemini」；選回顯卡就不顯示（#410、#402 Q11）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: { 'GET /setting/local-models/readiness': readiness({}) } })
