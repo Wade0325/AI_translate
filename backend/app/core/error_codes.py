@@ -70,7 +70,8 @@ class ErrorCode(StrEnum):
     LOCAL_OUT_OF_MEMORY = "LOCAL_OUT_OF_MEMORY"
     """顯卡記憶體不夠（CUDA out of memory）。"""
     LOCAL_NOT_ENOUGH_MEMORY = "LOCAL_NOT_ENOUGH_MEMORY"
-    """記憶體不夠用 CPU 轉錄（#406）：選了 CPU、記憶體總量卻低於門檻，或用 CPU 轉錄時配置不到記憶體。"""
+    """這台電腦的記憶體不夠（#406）：選了 CPU、記憶體總量卻低於門檻，或轉錄時配置不到這台電腦的記憶體。後者不限用 CPU：
+    用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡。"""
     # ── 音檔與轉錄結果 ──
     AUDIO_UNREADABLE = "AUDIO_UNREADABLE"
     """讀不出、切不開音檔，或供應商處理不了上傳的音檔。"""
@@ -170,7 +171,7 @@ def _known(error: BaseException) -> Optional[Failure]:
     if isinstance(error, GeminiFileRejectedError):
         return Failure(ErrorCode.AUDIO_UNREADABLE, str(error))
     return (_gemini_api_error(error) or _network_error(error) or _out_of_memory(error)
-            or _cpu_out_of_memory(error) or _app_error(error))
+            or _out_of_system_memory(error) or _app_error(error))
 
 
 def _gemini_api_error(error: BaseException) -> Optional[Failure]:
@@ -227,9 +228,10 @@ def _out_of_memory(error: BaseException) -> Optional[Failure]:
     return None
 
 
-def _cpu_out_of_memory(error: BaseException) -> Optional[Failure]:
-    """用 CPU 轉錄時配置不到記憶體（#406）：torch 在 CPU 上的訊息是「DefaultCPUAllocator: not enough memory」
-    （c10/core/impl/alloc_cpu.cpp），不含 out of memory；Python 自己配置不到時是 MemoryError。以前都落到 INTERNAL。"""
+def _out_of_system_memory(error: BaseException) -> Optional[Failure]:
+    """配置不到這台電腦的記憶體（#406），不限用 CPU：用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡。torch 的訊息是
+    「DefaultCPUAllocator: not enough memory」（c10/core/impl/alloc_cpu.cpp），不含 out of memory；Python 自己配置不到時是
+    MemoryError。以前都落到 INTERNAL。"""
     if isinstance(error, MemoryError) or "DefaultCPUAllocator: not enough memory" in str(error):
         return Failure(ErrorCode.LOCAL_NOT_ENOUGH_MEMORY, _clean(str(error)) or type(error).__name__)
     return None

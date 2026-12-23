@@ -169,13 +169,14 @@ def test_gpu_out_of_memory():
 
 
 @pytest.mark.parametrize("error", [
-    # torch 2.8 在 CPU 上配置不到記憶體時的原文（c10/core/impl/alloc_cpu.cpp），不含 out of memory
+    # torch 2.8 配置不到這台電腦的記憶體時的原文（c10/core/impl/alloc_cpu.cpp），不含 out of memory。用顯卡時也會：MOSS
+    # 先載入這台電腦的記憶體，再搬到顯卡
     RuntimeError("[enforce fail at alloc_cpu.cpp:121] data. DefaultCPUAllocator: not enough memory: "
                  "you tried to allocate 1073741824 bytes."),
     MemoryError(),  # Python 自己配置不到記憶體
 ], ids=["torch", "python"])
-def test_cpu_out_of_memory_is_not_an_internal_error(error):
-    # 程式地圖的陷阱 7：以前落到 INTERNAL（「發生了非預期的錯誤」）。寫的是記憶體，不是顯卡記憶體
+def test_running_out_of_the_computers_memory_is_not_an_internal_error(error):
+    # 程式地圖的陷阱 7：以前落到 INTERNAL（「發生了非預期的錯誤」）。寫的是這台電腦的記憶體，不是顯卡記憶體
     assert describe(error).code == ErrorCode.LOCAL_NOT_ENOUGH_MEMORY
 
 

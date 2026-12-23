@@ -1173,6 +1173,30 @@ test('用顯卡轉到一半，顯卡記憶體被別的程式佔走：下一步�
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
 })
 
+test('用顯卡轉錄時配置不到這台電腦的記憶體：原因與下一步不說是用 CPU 的問題（#402 Q9）', async ({ page, mockBackend }) => {
+    // 用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡
+    const detail = 'DefaultCPUAllocator: not enough memory: you tried to allocate 2147483648 bytes.'
+    await mockBackend({
+        routes: { 'GET /setting/local-models/readiness': readiness({}), 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send({
+                task_uuid: 'task-1', status_code: 'FAILED', status_text: `任務失敗: ${detail}`,
+                file_uid: request.file_uid, error_code: 'LOCAL_NOT_ENOUGH_MEMORY', error_message: detail,
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    const notice = page.getByTestId('failure-notice')
+    await expect(notice.getByText('這台電腦的記憶體不夠')).toBeVisible()
+    await expect(notice.getByText(
+        '關掉其他程式再重新轉錄。選 CPU 時，這台電腦的記憶體總量不夠的話（細節寫在下面），請改用顯卡或 Gemini。')).toBeVisible()
+    await expect(notice.getByText(/用 CPU 轉錄/)).toHaveCount(0)
+})
+
 const LOW_MEMORY = '其他程式佔用了很多記憶體，轉錄可能很慢，關掉一些程式會快一點'
 const CPU_ONLY = { 'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }) }
 
@@ -1246,7 +1270,7 @@ test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的�
     await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 
     failing.open()
-    await expect(page.getByTestId('failure-notice').getByText('記憶體不夠用 CPU 轉錄')).toBeVisible()
+    await expect(page.getByTestId('failure-notice').getByText('這台電腦的記憶體不夠')).toBeVisible()
     await expect(page.getByTestId('progress-notice')).toHaveCount(0)
 })
 
