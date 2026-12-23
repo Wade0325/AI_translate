@@ -654,7 +654,9 @@ class DeviceMenu:
             return self.default
         option = next((option for option in self.options if option.id == device), None)
         if option is None:
-            raise LocalNotReady("unsupported_device", f"這台電腦沒有所選的裝置（{device}），請重新選擇裝置")
+            # 原始的識別（例如 GPU-<UUID>）不放進給使用者看的訊息，寫進日誌
+            logger.info(f"這台電腦沒有所選的裝置：{device}")
+            raise LocalNotReady("unsupported_device", "這台電腦沒有所選的裝置，請重新選擇裝置")
         if option.refusal is not None:
             raise _copy(option.refusal)
         return option

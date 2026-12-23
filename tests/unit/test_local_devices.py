@@ -332,11 +332,15 @@ class TestPickingTheChosenDevice:
             "not_enough_memory",
             "記憶體不夠用 CPU 轉錄（需要約 16 GB，Windows 看得到的只有 7.8 GB），請改選其他裝置或改用 Gemini")
 
-    def test_a_device_this_computer_does_not_have_is_refused(self):
+    def test_a_device_this_computer_does_not_have_is_refused(self, monkeypatch):
+        logged = []
+        monkeypatch.setattr(weights.logger, "info", logged.append)
+
         error = not_ready(menu_for((RTX_4080,), DESKTOP), "GPU-00000000-0000-0000-0000-000000000000")
 
-        assert error.reason == "unsupported_device"
-        assert "GPU-00000000-0000-0000-0000-000000000000" in str(error)
+        # 給使用者看的訊息不放原始的識別，識別寫進日誌
+        assert (error.reason, str(error)) == ("unsupported_device", "這台電腦沒有所選的裝置，請重新選擇裝置")
+        assert [line for line in logged if "GPU-00000000-0000-0000-0000-000000000000" in line]
 
 
 class TestCpuName:
