@@ -20,8 +20,6 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
-from app.transcription.local import cpu as cpu_detection
-from app.transcription.local import displays as display_detection
 from app.transcription.local import device_menu, packages, weights
 from app.transcription.local.cpu import Cpu
 from app.transcription.local.provider import vram_notice
@@ -95,26 +93,23 @@ def local_transcription() -> Iterator[Line]:
     """本機轉錄要的東西：驅動、PyTorch 用不了顯卡的原因、裝置選單的每一列與顯卡記憶體的提示、CPU、預設的裝置、
     本機模型的套件與模型權重（只在免安裝模式問）。
 
-    驅動和顯卡分開問：PyTorch 用不了顯卡時，nvidia-smi 可能照樣找得到卡。用不了的原因和轉錄頁、
-    設定頁是同一份判斷（:func:`weights.detect_gpus`，#262），另外附上 PyTorch 的原始錯誤。裝置和轉錄頁的裝置選單
-    是同一份清單、同樣的文字（:func:`device_menu.menu_for`，#406、#407），停用的附上原因。
+    驅動和顯卡分開問：PyTorch 用不了顯卡時，nvidia-smi 可能照樣找得到卡。裝置和轉錄頁的裝置選單是同一次偵測、同一份
+    清單與同樣的文字（:func:`device_menu.detect`，#406、#407），停用的附上原因；PyTorch 用不了顯卡的原因也是同一份判斷
+    （:func:`weights.detect_gpus`，#262），另外附上 PyTorch 的原始錯誤。
     """
     yield "NVIDIA 驅動", weights.nvidia_driver_version() or "找不到 nvidia-smi"
-    gpus = weights.detect_gpus()
-    if isinstance(gpus, weights.GpuUnavailable):
-        yield "顯卡", gpus.problem
-        if gpus.detail:
-            yield "PyTorch 的錯誤", gpus.detail
-    cpu = cpu_detection.detect()
-    menu = device_menu.menu_for(gpus, cpu, display_detection.detect(), model=None,
-                            standalone=get_settings().is_standalone)
+    menu = device_menu.detect(None)
+    if menu.gpu_problem is not None:
+        yield "顯卡", menu.gpu_problem.problem
+        if menu.gpu_problem.detail:
+            yield "PyTorch 的錯誤", menu.gpu_problem.detail
     for option in menu.options:
         yield "裝置", option.label + (f"（{option.problem}）" if option.problem else "")
         # 跑不了的卡沒有記憶體的提示（和轉錄頁相同）
         notice = vram_notice(None, option.gpu) if option.gpu is not None and option.available else None
         if notice:
             yield "顯卡記憶體", notice
-    yield "CPU", _cpu(cpu)
+    yield "CPU", _cpu(menu.cpu)
     yield "預設裝置", menu.default.label if menu.default is not None else "沒有能用的裝置"
     if menu.default is not None:
         yield from local_packages()

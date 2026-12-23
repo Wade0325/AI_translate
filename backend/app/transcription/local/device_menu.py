@@ -87,6 +87,13 @@ class DeviceMenu:
     torch 的 0 號，見 :func:`menu_for`）；都用不了時是 None。"""
     problem: LocalNotReady | None = field(default=None, compare=False)
     """沒有預設時，本機不能轉錄的原因與下一步；有預設時是 None。"""
+    gpu_problem: GpuUnavailable | None = None
+    """偵測顯卡時，PyTorch 用不了顯卡的原因（:func:`weights.detect_gpus`）；看得到顯卡時是 None。診斷資訊寫它與原始錯誤。"""
+
+    @property
+    def cpu(self) -> Cpu:
+        """偵測到的 CPU：CPU 那一列一定在選單上。"""
+        return next(option.cpu for option in self.options if option.cpu is not None)
 
     def pick(self, device: str | None = None) -> DeviceOption:
         """轉錄要用的裝置：``device`` 是使用者選的識別（:attr:`DeviceOption.id`），None 是沒選、用偵測的結果。
@@ -144,15 +151,16 @@ def menu_for(gpus: Sequence[Gpu] | GpuUnavailable, cpu: Cpu, displays: Sequence[
         # Docker 模式（Q14）與兩個隱藏的模型照舊只看 torch 的 0 號：隱藏的模型的 VibeVoice 寫死 0 號、Qwen3-ASR 用
         # device_map="auto"，換到別張會兩張卡混用
         default = next((option for option in gpu_options if option.gpu == first), None)
+    gpu_problem = gpus if isinstance(gpus, GpuUnavailable) else None
     if default is not None:
-        return DeviceMenu(options, default)
+        return DeviceMenu(options, default, gpu_problem=gpu_problem)
     # 沒有能用的裝置，或照舊只看的那一張用不了：原因照舊是顯卡的
     if machine_problem is not None:
         problem = machine_problem
     else:
         assert first is not None  # 看得到顯卡才沒有整台電腦的原因
         problem = _unsupported(first)
-    return DeviceMenu(options, None, _nothing_usable(problem, cpu, cpu_is_a_default))
+    return DeviceMenu(options, None, _nothing_usable(problem, cpu, cpu_is_a_default), gpu_problem)
 
 
 UNSUPPORTED_CARD = "目前的 PyTorch 不支援這張顯卡"
