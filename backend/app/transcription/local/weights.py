@@ -278,6 +278,9 @@ class GpuUnavailable:
     """PyTorch 回報的原始錯誤（見 :func:`error_summary`），寫進診斷資訊與日誌，不上轉錄頁。"""
     torch_loaded: bool = True
     """PyTorch 本身載入得了，只是用不了顯卡；載入失敗時是 False，CPU 也跑不了（#406）。"""
+    fix_enables_only_the_cpu: bool = False
+    """照 :attr:`next_step` 修好之後只有 CPU 能用：PyTorch 載入失敗、缺 Microsoft Visual C++ 可轉散發套件，又沒有 NVIDIA
+    驅動（#406）。CPU 的記憶體也不夠時修了也沒用，:func:`_nothing_usable` 不叫使用者去修。"""
     card_problem: str = CARD_NOT_SEEN
     """Windows 的顯示卡清單上的 NVIDIA 顯卡在裝置選單上停用時寫的原因與怎麼修（#402 Q1、#407），例如「NVIDIA 顯卡驅動太舊
     （目前 472.12，需要 572.61 以上），更新驅動後重新開啟 Mimiji」。不寫「改用 Gemini」：選單上就有 CPU。"""
@@ -427,14 +430,17 @@ def _torch_load_failed(error: BaseException) -> GpuUnavailable:
     detail = error_summary(error)
     vc_runtime = _vc_runtime_problem()
     problem = f"PyTorch 載入失敗：{vc_runtime}" if vc_runtime else "PyTorch 載入失敗"
-    if vc_runtime and not _has_nvidia_driver():
-        # 沒有 NVIDIA 驅動的電腦，裝好 VC++ 可轉散發套件就能用 CPU 轉錄（#406；以前說本機不能用、先說顯卡，#304）
+    only_the_cpu = bool(vc_runtime) and not _has_nvidia_driver()
+    if only_the_cpu:
+        # 沒有 NVIDIA 驅動的電腦，裝好 VC++ 可轉散發套件就能用 CPU 轉錄（#406；以前說本機不能用、先說顯卡，#304）。CPU 的
+        # 記憶體也不夠時不這樣寫，見 _nothing_usable
         next_step = f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，就能用 CPU 轉錄；或改用 Gemini"
     elif vc_runtime:
         next_step = f"從 {VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，或改用 Gemini"
     else:
         next_step = "重新開機後再試；還是一樣的話，請回報問題並附上診斷資訊，或改用 Gemini"
-    return GpuUnavailable("torch_load_failed", problem, next_step, detail, torch_loaded=False, card_problem=problem)
+    return GpuUnavailable("torch_load_failed", problem, next_step, detail, torch_loaded=False,
+                          fix_enables_only_the_cpu=only_the_cpu, card_problem=problem)
 
 
 def _vc_runtime_problem() -> str | None:
@@ -779,10 +785,14 @@ def _memory_needed(cpu: Cpu) -> str:
 
 
 def _nothing_usable(gpu: GpuUnavailable, cpu: Cpu, cpu_is_a_default: bool) -> LocalNotReady:
-    """沒有預設的裝置：原因照舊是顯卡的（錯誤碼不變）；CPU 本來可以接手、卻因為記憶體不夠才不行時，訊息另外寫出來。"""
-    if cpu_is_a_default and gpu.torch_loaded and not cpu.has_enough_memory:
+    """沒有預設的裝置：原因照舊是顯卡的（錯誤碼不變）；CPU 本來可以接手、卻因為記憶體不夠才不行時，訊息另外寫出來。
+
+    PyTorch 載入失敗、照下一步修好也只有 CPU 能用時（:attr:`GpuUnavailable.fix_enables_only_the_cpu`），記憶體不夠的 CPU
+    修了也沒用：同樣寫出兩個原因，下一步改用 Gemini。"""
+    if cpu_is_a_default and not cpu.has_enough_memory and (gpu.torch_loaded or gpu.fix_enables_only_the_cpu):
+        next_step = gpu.next_step if gpu.torch_loaded else "可以改用 Gemini"
         return LocalNotReady(gpu.reason, (
-            f"{gpu.problem}，記憶體也不夠用 CPU 轉錄（{_memory_needed(cpu)}），本機轉錄不能用，{gpu.next_step}"))
+            f"{gpu.problem}，記憶體也不夠用 CPU 轉錄（{_memory_needed(cpu)}），本機轉錄不能用，{next_step}"))
     return LocalNotReady(gpu.reason, gpu.message)
 
 
