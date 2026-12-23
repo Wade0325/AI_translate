@@ -1273,6 +1273,39 @@ test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409�
     expect(await notice.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
 })
 
+test('帶著記憶體的提示時連線斷了：接回之後提示還在，不必等下一則進度（#409、#402 Q20）', async ({ page, mockBackend }) => {
+    const disconnecting = gate()
+    const reconnected = gate()
+    await mockBackend({
+        routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send, close) => {
+            send(cpuProgress(request, '本機模型：MOSS 轉錄中 1/5 分鐘...', LOW_MEMORY))
+            await disconnecting.opened
+            close()
+        },
+        // 接回時伺服器先回任務還在處理中（不帶提示）；MOSS 的下一則進度可能要等好幾分鐘
+        reattach: async (task, send) => {
+            await reconnected.opened
+            send({
+                client_id: task.file_uid, file_uid: task.file_uid, task_uuid: task.task_uuid,
+                status_code: 'PROCESSING', status_text: '重新連上了，任務還在處理中...',
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await page.getByRole('button', { name: 'Start' }).click()
+    await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
+
+    disconnecting.open()
+    await expect(page.getByTestId('connection-notice')).toBeVisible()
+    reconnected.open()
+
+    await expect(page.getByText('重新連上了，任務還在處理中...')).toBeVisible()
+    await expect(page.getByTestId('connection-notice')).toHaveCount(0)
+    await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
+})
+
 test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的原因（#409）', async ({ page, mockBackend }) => {
     const detail = 'DefaultCPUAllocator: not enough memory: you tried to allocate 1073741824 bytes.'
     const failing = gate()

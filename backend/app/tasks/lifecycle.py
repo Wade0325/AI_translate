@@ -547,9 +547,10 @@ class TaskLifecycle:
 
     # ── 進度與廣播 ────────────────────────────────────────────────
     def _report(self, text: str) -> None:
-        # 提示放在另一個欄位（progress_notice），畫面寫在檔案卡下方；只跟著處理中的廣播，結束的宣告不帶
-        notice = {"progress_notice": self._notice} if self._notice else None
-        self._publish(text, TaskStatus.PROCESSING, extra=notice)
+        # 提示放在另一個欄位（progress_notice），畫面寫在檔案卡下方。處理中的廣播一律帶這個欄位，沒有提示時是 None：
+        # 畫面收到沒帶的訊息（例如連線中斷後接回時的第一則）時不動提示，要靠 None 才拿掉。結束的宣告不帶，畫面在任務
+        # 結束時一律拿掉
+        self._publish(text, TaskStatus.PROCESSING, extra={"progress_notice": self._notice})
 
     def _set_notice(self, text: Optional[str]) -> None:
         self._notice = text

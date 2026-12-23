@@ -15,10 +15,16 @@ describe('處理中的提示（progress_notice）', () => {
     expect(card).toMatchObject({ statusText: '本機模型：MOSS 轉錄中 2/5 分鐘...', progressNotice: NOTICE });
   });
 
-  it('下一則廣播不帶了（下一段記憶體夠了）：拿掉', () => {
+  it('伺服器說沒有了（下一段記憶體夠了，廣播帶 null）：拿掉', () => {
     const noticed = applyFileResult(running, processing({ status_text: '本機模型：強制對齊中 10/20...', progress_notice: NOTICE }));
-    expect(applyFileResult(noticed, processing({ status_text: '音檔較長（9.0 分鐘），分段轉錄...' })))
+    expect(applyFileResult(noticed, processing({ status_text: '音檔較長（9.0 分鐘），分段轉錄...', progress_notice: null })))
       .not.toHaveProperty('progressNotice');
+  });
+
+  it('訊息沒帶這個欄位（連線中斷後接回的第一則）：留著，不必等下一則進度', () => {
+    const noticed = applyFileResult(running, processing({ status_text: '本機模型：MOSS 轉錄中 2/5 分鐘...', progress_notice: NOTICE }));
+    expect(applyFileResult(noticed, processing({ status_text: '重新連上了，任務還在處理中...' })))
+      .toMatchObject({ statusText: '重新連上了，任務還在處理中...', progressNotice: NOTICE });
   });
 
   it.each([
