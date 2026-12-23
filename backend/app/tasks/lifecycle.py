@@ -547,10 +547,7 @@ class TaskLifecycle:
 
     # ── 進度與廣播 ────────────────────────────────────────────────
     def _report(self, text: str) -> None:
-        # 提示放在另一個欄位（progress_notice），畫面寫在檔案卡下方。處理中的廣播一律帶這個欄位，沒有提示時是 None：
-        # 畫面收到沒帶的訊息（例如連線中斷後接回時的第一則）時不動提示，要靠 None 才拿掉。結束的宣告不帶，畫面在任務
-        # 結束時一律拿掉
-        self._publish(text, TaskStatus.PROCESSING, extra={"progress_notice": self._notice})
+        self._publish(text, TaskStatus.PROCESSING, notice=self._notice)
 
     def _set_notice(self, text: Optional[str]) -> None:
         self._notice = text
@@ -562,15 +559,18 @@ class TaskLifecycle:
         self._publish(outcome.text, outcome.status, outcome.broadcast_result, outcome.failure)
 
     def _publish(self, text: str, status: TaskStatus, result: Optional[dict] = None,
-                 failure: Optional[Failure] = None, extra: Optional[dict] = None) -> None:
-        """狀態廣播；失敗時另外帶錯誤碼與細節（``error_code``、``error_message``，和任務紀錄同名）。``extra`` 是另外
-        併進訊息的欄位（處理中的提示）。"""
+                 failure: Optional[Failure] = None, *, notice: Optional[str] = None) -> None:
+        """狀態廣播；失敗時另外帶錯誤碼與細節（``error_code``、``error_message``，和任務紀錄同名）。
+
+        ``notice`` 是處理中的提示，放在另一個欄位（``progress_notice``），畫面寫在檔案卡下方。處理中的廣播一律帶這個
+        欄位，沒有提示時是 None：畫面收到沒帶的訊息（例如連線中斷後接回時的第一則）時不動提示，要靠 None 才拿掉。
+        結束的宣告不帶，畫面在任務結束時一律拿掉。"""
         task = self._task
-        fields = {"batch_id": task.batch_id} if task.batch_id else {}
+        fields: Dict[str, Any] = {"batch_id": task.batch_id} if task.batch_id else {}
         if failure is not None:
             fields.update(failure.fields())
-        if extra:
-            fields.update(extra)
+        if status == TaskStatus.PROCESSING:
+            fields["progress_notice"] = notice
         publish_status(
             task.client_id,
             self._task_uuid,
