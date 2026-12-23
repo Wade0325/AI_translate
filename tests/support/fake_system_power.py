@@ -17,6 +17,22 @@ from typing import Callable, List, Optional
 from tests.support.waiting import TIMEOUT
 
 
+class ManualTimers:
+    """取消不了、由測試呼叫的計時器（:class:`app.runtime.keep_awake.KeepAwake` 的 ``later``）：依序記下排定的函式。
+
+    寬限時間的計時器在別的執行緒呼叫：新的任務開始、取消計時器時，它可能已經在呼叫的路上（``threading.Timer.cancel``
+    擋不住），所以這裡取消什麼都不做，由測試決定什麼時候呼叫哪一個。也用來在測試結束前把排定的撤銷做完。
+    """
+
+    def __init__(self) -> None:
+        self.started: List[Callable[[], None]] = []
+        """依序排定的函式。"""
+
+    def later(self, seconds: float, fn: Callable[[], None]) -> Callable[[], None]:
+        self.started.append(fn)
+        return lambda: None
+
+
 class _Timer:
     def __init__(self, fn: Callable[[], None]):
         self.fn = fn

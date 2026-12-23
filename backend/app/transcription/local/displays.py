@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from app.transcription.local.cpu import without_trademarks
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -33,6 +34,15 @@ BASIC_DISPLAY_SERVICE = "BasicDisplay"
 
 
 @dataclass(frozen=True)
+class PciLocation:
+    """一張顯卡在 PCI 上的位置：匯流排與裝置的編號。PyTorch 看得到的 NVIDIA 顯卡（``pci_bus_id``、``pci_device_id``）和
+    Windows 的顯示卡清單（``SPDRP_BUSNUMBER``、``SPDRP_ADDRESS``）照它對出同一張卡。"""
+
+    bus: int
+    device: int
+
+
+@dataclass(frozen=True)
 class DisplayAdapter:
     """使用者的一張顯卡：Windows 的顯示卡清單上，PCI 上的 NVIDIA、Intel 或 AMD 顯示卡。"""
 
@@ -40,10 +50,8 @@ class DisplayAdapter:
     """型號，例如「Intel UHD Graphics 770」；沒裝驅動、看不出型號時寫廠商，例如「NVIDIA 顯卡」。"""
     vendor: str
     """``nvidia``、``intel`` 或 ``amd``。"""
-    pci_bus: int | None = None
-    """PCI 匯流排的編號：和 PyTorch 看得到的 NVIDIA 顯卡（``pci_bus_id``）對出同一張卡。"""
-    pci_device: int | None = None
-    """PCI 裝置的編號（``pci_device_id``）。"""
+    pci: PciLocation | None = None
+    """PCI 上的位置：和 PyTorch 看得到的 NVIDIA 顯卡對出同一張卡；匯流排或位址有一個查不到時是 None。"""
 
 
 class Reported(NamedTuple):
@@ -62,7 +70,6 @@ class Reported(NamedTuple):
 
 
 _PCI_VENDOR = re.compile(r"^PCI\\VEN_([0-9A-F]{4})", re.IGNORECASE)
-_TRADEMARK = re.compile(r"\((?:R|TM)\)", re.IGNORECASE)
 
 
 def adapters_from(reported: Iterable[Reported]) -> tuple[DisplayAdapter, ...]:
@@ -72,9 +79,10 @@ def adapters_from(reported: Iterable[Reported]) -> tuple[DisplayAdapter, ...]:
         vendor = _vendor(device.hardware_ids)
         if vendor is None:
             continue
-        model = " ".join(_TRADEMARK.sub("", device.description).split())
+        model = " ".join(without_trademarks(device.description).split())
         name = f"{VENDOR_NAMES[vendor]} 顯卡" if device.service == BASIC_DISPLAY_SERVICE or not model else model
-        found.append(DisplayAdapter(name, vendor, device.bus, None if device.address is None else device.address >> 16))
+        pci = None if device.bus is None or device.address is None else PciLocation(device.bus, device.address >> 16)
+        found.append(DisplayAdapter(name, vendor, pci))
     return tuple(found)
 
 

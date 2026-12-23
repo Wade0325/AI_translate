@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from app.transcription.local import displays
-from app.transcription.local.displays import DisplayAdapter, Reported
+from app.transcription.local.displays import DisplayAdapter, PciLocation, Reported
 
 REAL_DETECT = displays.detect
 """真的讀：tests/conftest.py 的 ``no_display_adapters`` 在每個測試把 ``displays.detect`` 換成空的，這裡在換之前先留著。"""
@@ -28,9 +28,9 @@ class TestTheUsersCards:
                           service="amdkmdag", bus=4, address=0)
 
         assert displays.adapters_from([RTX_4080, UHD_770, radeon]) == (
-            DisplayAdapter("NVIDIA GeForce RTX 4080 SUPER", "nvidia", pci_bus=1, pci_device=0),
-            DisplayAdapter("Intel UHD Graphics 770", "intel", pci_bus=0, pci_device=2),
-            DisplayAdapter("AMD Radeon Graphics", "amd", pci_bus=4, pci_device=0))
+            DisplayAdapter("NVIDIA GeForce RTX 4080 SUPER", "nvidia", pci=PciLocation(1, 0)),
+            DisplayAdapter("Intel UHD Graphics 770", "intel", pci=PciLocation(0, 2)),
+            DisplayAdapter("AMD Radeon Graphics", "amd", pci=PciLocation(4, 0)))
 
     def test_virtual_display_adapters_are_not_the_users_cards(self):
         virtual = [
@@ -46,14 +46,14 @@ class TestTheUsersCards:
         ]
 
         assert displays.adapters_from([*virtual, UHD_770]) == (
-            DisplayAdapter("Intel UHD Graphics 770", "intel", pci_bus=0, pci_device=2),)
+            DisplayAdapter("Intel UHD Graphics 770", "intel", pci=PciLocation(0, 2)),)
 
     def test_a_card_without_its_driver_is_named_by_its_maker(self):
         # 沒裝 NVIDIA 驅動時，Windows 用 Microsoft 基本顯示卡驅動顯示這張卡，型號讀不到
         no_driver = Reported("Microsoft Basic Display Adapter", ("PCI\\VEN_10DE&DEV_1C03&SUBSYS_85AE1043&REV_A1",),
                              service="BasicDisplay", bus=1, address=0)
 
-        assert displays.adapters_from([no_driver]) == (DisplayAdapter("NVIDIA 顯卡", "nvidia", pci_bus=1, pci_device=0),)
+        assert displays.adapters_from([no_driver]) == (DisplayAdapter("NVIDIA 顯卡", "nvidia", pci=PciLocation(1, 0)),)
 
 
 class TestReading:

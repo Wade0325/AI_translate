@@ -25,9 +25,9 @@ CPU_SINGLE_PASS_SECONDS = 300.0
 """用 CPU 時的單次長度（秒）：5 分鐘。每台電腦都一樣，維護者電腦上的 CPU 基準才代表筆電使用者（#402 Q6、Q28）。
 
 16 GB 的電腦 5 分鐘與 10 分鐘一段都放得下，但段越長越慢：逐字生成每個 token 都要讀過整份權重與到目前為止的 KV cache，
-段越長每個 token 越慢、token 也越多。分段轉錄把錄音對半切到不超過單次長度，1 小時的錄音是 16 段 3.75 分鐘對 8 段
-7.5 分鐘，單次 10 分鐘整檔推算慢 29～38%。記憶體總量的門檻也比較低（13 GB 對 14 GB），內顯保留比較多記憶體的 16 GB
-電腦不會被擋下。代價是接段多一倍，錯字率與說話者差多少在 #413 的 CPU 基準看。"""
+段越長每個 token 越慢、token 也越多。分段轉錄把錄音一直切成兩段，直到每段不超過單次長度：1 小時的錄音是 16 段
+3.75 分鐘對 8 段 7.5 分鐘，單次 10 分鐘整檔推算慢 29～38%。記憶體總量的門檻也比較低（13 GB 對 14 GB），內顯保留 2 GB
+記憶體的 16 GB 電腦（Windows 看得到約 13.9 GB）不會被擋下。代價是接段多一倍，錯字率與說話者差多少在 #413 的 CPU 基準看。"""
 
 CPU_MIN_VISIBLE_MEMORY_GB = 13.0
 """Windows 看得到的記憶體總量（:attr:`Memory.total_gb`）低於這個數字時 CPU 停用（Q2、Q7）。
@@ -37,19 +37,20 @@ CPU_MIN_VISIBLE_MEMORY_GB = 13.0
 4 GB 的 16 GB 電腦（約 12 GB）停用。看實際裝了多少的話，後者會被放行，其實不夠用。強制對齊的行程在 MOSS 的行程結束
 之後才起，最多 5.1 GB，比 MOSS 小。"""
 
-CPU_MEMORY_REQUIREMENT_GB = 16
-"""CPU 停用時告訴使用者大約要多少記憶體（GB）：給人看的規格（標示 16 GB 的電腦），和 README 的系統需求一樣。真正的
-門檻是 :data:`CPU_MIN_VISIBLE_MEMORY_GB`。"""
+CPU_NOMINAL_MEMORY_GB = 16
+"""CPU 停用時告訴使用者大約要多少記憶體（GB）：電腦上標示的記憶體大小（標示 16 GB 的電腦），和 README 的系統需求一樣，
+只寫給人看。真正的門檻是 Windows 看得到的 :data:`CPU_MIN_VISIBLE_MEMORY_GB`。"""
 
 CPU_LOW_AVAILABLE_MEMORY_GB = 6.5
-"""每段開始前可用的記憶體（:attr:`Memory.available_gb`）低於這個數字時，進度提示其他程式佔用了很多記憶體，照樣轉
+"""每段開始前可用的記憶體（:attr:`Memory.available_gb`）低於這個數字時（:attr:`Memory.available_is_low`），進度提示其他程式佔用了很多記憶體，照樣轉
 （Q20）。放得下 MOSS 的行程 5 分鐘一段的峰值（6.27～6.35 GB，說話的密度差兩倍多也一樣）：那時 MOSS 的行程還沒起，
 伺服器與瀏覽器已經算在用掉的裡面。強制對齊的行程比較小，不另外看。"""
 
 
-def available_memory_is_low(available_gb: float | None) -> bool:
-    """每段開始前可用的記憶體不夠：低於 :data:`CPU_LOW_AVAILABLE_MEMORY_GB`；查不到時不算（不知道的不提示）。"""
-    return available_gb is not None and available_gb < CPU_LOW_AVAILABLE_MEMORY_GB
+def rounded_down(gb: float) -> float:
+    """寫給人看的記憶體（GB）：取到小數一位、無條件捨去。和門檻並列時不會進位到門檻：12.96 寫成 12.9，不會寫成 13.0
+    卻低於 13 GB。"""
+    return math.floor(gb * 10) / 10
 
 
 @dataclass(frozen=True)
@@ -63,9 +64,9 @@ class Cpu:
 
     @property
     def shown_memory_gb(self) -> float | None:
-        """寫給使用者看的記憶體總量（GB）：取到小數一位、無條件捨去，12.96 寫成 12.9，不會寫成門檻的 13.0 卻停用；查不到
-        時是 None。"""
-        return None if self.memory_gb is None else math.floor(self.memory_gb * 10) / 10
+        """寫給使用者看的記憶體總量（GB，:func:`rounded_down`）：12.96 寫成 12.9，不會寫成門檻的 13.0 卻停用；查不到時是
+        None。"""
+        return None if self.memory_gb is None else rounded_down(self.memory_gb)
 
     @property
     def has_enough_memory(self) -> bool:
@@ -184,8 +185,14 @@ _CPU_WORD = re.compile(r"\bCPU\b")
 def clean_name(reported: str) -> str:
     """作業系統回報的 CPU 名稱只留型號：「12th Gen Intel(R) Core(TM) i7-12700K」→「Intel Core i7-12700K」。
     拿掉商標符號、世代、時脈與多餘的「CPU」；什麼都沒有時寫「CPU」。"""
-    name = _CPU_WORD.sub("", _GENERATION.sub("", _TRADEMARK.sub("", _CLOCK.sub("", reported))))
+    name = _CPU_WORD.sub("", _GENERATION.sub("", without_trademarks(_CLOCK.sub("", reported))))
     return " ".join(name.split()) or "CPU"
+
+
+def without_trademarks(reported: str) -> str:
+    """Windows 回報的硬體名稱拿掉商標符號 (R)、(TM)：「Intel(R) UHD Graphics 770」→「Intel UHD Graphics 770」。CPU 的型號
+    與 Windows 的顯示卡清單（:mod:`app.transcription.local.displays`）共用；空白由呼叫端整理。"""
+    return _TRADEMARK.sub("", reported)
 
 
 def _reported_name() -> str:
@@ -217,6 +224,11 @@ class Memory:
     """Windows 看得到的總量（``ullTotalPhys``）：扣掉內顯等硬體保留的部分，標示 16 GB 的電腦約 15.7；查不到時是 None。"""
     available_gb: float | None
     """現在可用的量（``ullAvailPhys``）；查不到時是 None。"""
+
+    @property
+    def available_is_low(self) -> bool:
+        """每段開始前可用的記憶體不夠：低於 :data:`CPU_LOW_AVAILABLE_MEMORY_GB`；查不到時不算（不知道的不提示）。"""
+        return self.available_gb is not None and self.available_gb < CPU_LOW_AVAILABLE_MEMORY_GB
 
 
 def memory() -> Memory:

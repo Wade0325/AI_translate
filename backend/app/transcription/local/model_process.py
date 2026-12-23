@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import multiprocessing
 import os
@@ -101,7 +102,7 @@ class ModelProcesses:
         watch = _Watch(name, process.pid)
         succeeded = False
         try:
-            _put_in_the_job(process.pid)
+            _put_in_the_job_object(process.pid)
             result = self._wait(process, receiver, progress, name, watch)
             succeeded = True
             return result
@@ -262,18 +263,30 @@ def _windows_only() -> NoReturn:
     raise OSError("只有 Windows 有這個系統呼叫")
 
 
+@functools.cache
 def _kernel32() -> Any:
+    """這個模組用到的 kernel32 函式（Windows）：參數與回傳的型別在這裡一次宣告完，伺服器與子行程都用它。"""
     if sys.platform != "win32":
         _windows_only()
     import ctypes
     from ctypes import wintypes
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
-    kernel32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+    signatures = {
+        "OpenProcess": ([wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
+        "CloseHandle": ([wintypes.HANDLE], wintypes.BOOL),
+        "K32GetProcessMemoryInfo": ([wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD], wintypes.BOOL),
+        "CreateJobObjectW": ([ctypes.c_void_p, wintypes.LPCWSTR], wintypes.HANDLE),
+        "SetInformationJobObject": ([wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD], wintypes.BOOL),
+        "AssignProcessToJobObject": ([wintypes.HANDLE, wintypes.HANDLE], wintypes.BOOL),
+        "GetCurrentProcess": ([], wintypes.HANDLE),
+        "SetPriorityClass": ([wintypes.HANDLE, wintypes.DWORD], wintypes.BOOL),
+        "SetProcessAffinityMask": ([wintypes.HANDLE, ctypes.c_size_t], wintypes.BOOL),
+    }
+    for name, (argtypes, restype) in signatures.items():
+        function = getattr(kernel32, name)
+        function.argtypes = argtypes
+        function.restype = restype
     return kernel32
 
 
@@ -340,32 +353,27 @@ def _peaks(handle: int) -> tuple[int, int]:
     return counters.PeakWorkingSetSize, counters.PeakPagefileUsage
 
 
-_job: int | None = None
-_job_lock = threading.Lock()
+_job_object: int | None = None
+"""這個行程的 Kill-on-close Job Object 的 handle（Windows）；還沒建立時是 None。"""
+_job_object_lock = threading.Lock()
 
 
-def _put_in_the_job(pid: int) -> None:
+def _put_in_the_job_object(pid: int) -> None:
     """Windows：把子行程放進這個行程的 Job Object。伺服器的行程不管怎麼結束（包括被直接結束），Windows 都關掉
-    這個 job 的 handle，裡面的子行程跟著結束（Kill-on-close）；子行程卡在不放開 GIL 的呼叫裡、自己看著伺服器的
-    執行緒動不了時，也收得掉。放不進去時（例如伺服器所在的 job 不准再套一層）寫 log，照樣跑：子行程自己看著伺服器。"""
+    這個 Job Object 的 handle，裡面的子行程跟著結束（Kill-on-close）；子行程卡在不放開 GIL 的呼叫裡、自己看著伺服器的
+    執行緒動不了時，也收得掉。放不進去時（例如伺服器所在的 Job Object 不准再套一層）寫 log，照樣跑：子行程自己看著伺服器。"""
     if sys.platform != "win32":
         return
     import ctypes
-    from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32 = _kernel32()
     try:
-        job = _kill_on_close_job(kernel32)
+        job_object = _kill_on_close_job_object()
         process = kernel32.OpenProcess(0x0100 | 0x0001, False, pid)  # PROCESS_SET_QUOTA | PROCESS_TERMINATE
         if not process:
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            if not kernel32.AssignProcessToJobObject(job, process):
+            if not kernel32.AssignProcessToJobObject(job_object, process):
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             kernel32.CloseHandle(process)
@@ -373,7 +381,7 @@ def _put_in_the_job(pid: int) -> None:
         logger.warning(f"跑模型的行程放不進 Job Object，伺服器被直接結束時靠它自己看著伺服器結束: {error}")
 
 
-def _kill_on_close_job(kernel32: Any) -> int:
+def _kill_on_close_job_object() -> int:
     """這個行程的 Kill-on-close Job Object，第一次用時建立。handle 不關：伺服器的行程結束時 Windows 關掉它，裡面的
     子行程跟著結束。另外開 ``DIE_ON_UNHANDLED_EXCEPTION``：子行程當掉時直接結束，不跳出 Windows 的錯誤對話框、等人
     按掉才結束（那樣伺服器會一直等）。"""
@@ -382,10 +390,10 @@ def _kill_on_close_job(kernel32: Any) -> int:
     import ctypes
     from ctypes import wintypes
 
-    global _job
-    with _job_lock:
-        if _job is not None:
-            return _job
+    global _job_object
+    with _job_object_lock:
+        if _job_object is not None:
+            return _job_object
 
         class BasicLimit(ctypes.Structure):
             _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
@@ -399,24 +407,21 @@ def _kill_on_close_job(kernel32: Any) -> int:
                         ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
                         ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
-        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
-        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        kernel32.SetInformationJobObject.restype = wintypes.BOOL
-        job = kernel32.CreateJobObjectW(None, None)
-        if not job:
+        kernel32 = _kernel32()
+        job_object = kernel32.CreateJobObjectW(None, None)
+        if not job_object:
             raise ctypes.WinError(ctypes.get_last_error())
         info = ExtendedLimit()
         # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
         info.BasicLimitInformation.LimitFlags = 0x2000 | 0x0400
         extended_limit_information = 9  # JobObjectExtendedLimitInformation
-        if not kernel32.SetInformationJobObject(job, extended_limit_information, ctypes.byref(info),
+        if not kernel32.SetInformationJobObject(job_object, extended_limit_information, ctypes.byref(info),
                                                 ctypes.sizeof(info)):
             error = ctypes.get_last_error()
-            kernel32.CloseHandle(job)
+            kernel32.CloseHandle(job_object)
             raise ctypes.WinError(error)
-        _job = job
-        return job
+        _job_object = job_object
+        return job_object
 
 
 _EXIT_REASONS = {
@@ -505,12 +510,8 @@ def _set_priority(priority_class: int) -> None:
     if sys.platform != "win32":
         return
     import ctypes
-    from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel32.SetPriorityClass.restype = wintypes.BOOL
+    kernel32 = _kernel32()
     if not kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), priority_class):
         logger.warning(f"跑模型的行程改不了優先順序（0x{priority_class:X}）: {ctypes.WinError(ctypes.get_last_error())}")
 
@@ -521,12 +522,8 @@ def _pin(processors: tuple[int, ...] | None) -> None:
     if processors is None or sys.platform != "win32":
         return
     import ctypes
-    from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.SetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
-    kernel32.SetProcessAffinityMask.restype = wintypes.BOOL
+    kernel32 = _kernel32()
     mask = sum(1 << number for number in processors)
     if not kernel32.SetProcessAffinityMask(kernel32.GetCurrentProcess(), mask):
         logger.warning(f"跑模型的行程綁不到邏輯處理器 {list(processors)}: {ctypes.WinError(ctypes.get_last_error())}")

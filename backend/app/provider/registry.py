@@ -60,8 +60,9 @@ class UnsupportedInputError(UnsupportedModelError):
     """請求填了模型不吃的輸入（提示詞、使用者文稿）。"""
 
 
-# 順序就是畫面的順序，第一個是轉錄頁預設的供應商：本機（ADR-0003）。沒有 GPU 的電腦也一樣
-# 預設本機，轉錄頁說明原因、讓使用者自己改用 Gemini，不自動改選會上傳音檔的供應商（#11 Q1）
+# 順序就是畫面的順序，第一個是轉錄頁預設的供應商：本機（ADR-0003）。沒有可用的 NVIDIA 顯卡的電腦用 CPU 轉錄
+# （ADR-0013）；顯卡和 CPU 都用不了時也一樣預設本機，轉錄頁說明原因、讓使用者自己改用 Gemini，不自動改選會上傳
+# 音檔的供應商（#11 Q1）
 _factories: dict[str, ProviderFactory] = {"local": local_provider,
                                           "google": GeminiProvider}
 _lock = threading.Lock()
@@ -90,7 +91,7 @@ def _factory(provider: str) -> ProviderFactory:
 @dataclass(frozen=True)
 class ListedModel:
     """清單上的一個模型與它不建立轉接器就知道的模型能力。``single_pass_seconds`` 是上限：
-    實際轉錄時，轉接器在執行的機器上可能切得更短（本機依顯卡容量收斂）。"""
+    實際轉錄時，轉接器在執行的機器上可能切得更短（本機用顯卡時依顯卡容量收斂，用 CPU 時固定 5 分鐘）。"""
     model: str
     label: str
     capabilities: ModelCapabilities

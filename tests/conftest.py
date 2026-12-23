@@ -322,14 +322,14 @@ def no_display_adapters(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def gpu_asked_afresh():
-    """每個測試重新問顯卡：任務記轉錄環境時，同一個行程只問一次顯卡（#343），前一個測試換上的假 torch
-    問到的顯卡不留給下一個測試。"""
+def driver_version_asked_afresh():
+    """每個測試重新問 NVIDIA 驅動的版本：任務記轉錄環境時，同一個行程只問一次驅動（#343），前一個測試換上的假
+    nvidia-smi 問到的版本不留給下一個測試。"""
     from app.services import environment_manifest
 
-    environment_manifest.forget_gpu()
+    environment_manifest.forget_driver_version()
     yield
-    environment_manifest.forget_gpu()
+    environment_manifest.forget_driver_version()
 
 
 @pytest.fixture(autouse=True)

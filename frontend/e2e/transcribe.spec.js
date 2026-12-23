@@ -815,6 +815,115 @@ test('選的本機模型缺模型權重時，停用 Start 並指向設定頁', a
     await expect(page).toHaveURL(/\/settings$/)
 })
 
+/**
+ * 免安裝模式的設定頁本機卡片（GET /setting/local-models/status）：有一張顯卡的電腦；downloaded 是預設模型的模型權重下載完了
+ * 沒有。
+ */
+const weightsStatus = (downloaded) => ({
+    standalone: true, devices: [GPU_DEVICE, CPU_DEVICE], default_device: GPU_DEVICE.id, local_problem: null,
+    hf_home: 'data/models/hf_cache', default_model: 'moss-align', required_size_gb: 3.7, optional_size_gb: 20.8,
+    models: [{
+        repo_id: 'OpenMOSS-Team/MOSS-Transcribe-Diarize', downloaded, required: true, used_by: ['moss-align'],
+        license: 'apache-2.0', model_card_url: 'https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize',
+    }],
+    all_downloaded: downloaded, optional_downloaded: true,
+    download: {
+        state: downloaded ? 'completed' : 'idle', target: null, repo_index: 0, repo_count: 1, current_repo: null,
+        downloaded_bytes: null, total_bytes: null, error: null,
+    },
+})
+
+const readinessRequests = (backend) => backend.requests.filter((r) => r.path === '/setting/local-models/readiness')
+
+test('缺模型權重：到設定頁下載完，從側欄回到轉錄頁（不重新整理），訊息消失、可以按 Start', async ({ page, mockBackend }) => {
+    const message = '本機模型權重尚未下載完成，請至 Settings 頁面下載（缺少: OpenMOSS-Team/MOSS-Transcribe-Diarize）'
+    const machine = { downloaded: false }
+    const backend = await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': () => (machine.downloaded
+                ? readiness({}) : readiness({ ready: false, reason: 'missing_weights', message })),
+            'GET /setting/local-models/status': () => weightsStatus(machine.downloaded),
+            // 假後端一按就下載完
+            'POST /setting/local-models/download': () => {
+                machine.downloaded = true
+                return { started: true, repos: ['OpenMOSS-Team/MOSS-Transcribe-Diarize'] }
+            },
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await expect(page.getByText(message)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled()
+
+    await page.getByRole('link', { name: '到設定頁下載' }).click()
+    await page.getByRole('button', { name: /下載模型權重/ }).click()
+    await expect(page.getByRole('button', { name: /下載模型權重/ })).toHaveCount(0)
+    await page.getByRole('link', { name: 'New Transcription' }).click()
+
+    await expect(page.getByText(message)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    // 每次進到轉錄頁問一次
+    expect(readinessRequests(backend)).toHaveLength(2)
+})
+
+test('回到轉錄頁重問時，回答之前照舊列出裝置，選好的裝置不變', async ({ page, mockBackend }) => {
+    const later = gate()
+    const intel = {
+        id: 'display-1', kind: 'gpu', label: '顯卡｜Intel UHD Graphics 770', available: false,
+        unavailable_reason: '不支援：本機只能用 NVIDIA 顯卡', vram_notice: null,
+    }
+    let asked = 0
+    const backend = await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': async () => {
+                asked += 1
+                if (asked === 1) return readiness({})
+                // 第二次的回答晚一點才到，而且多列一張停用的內顯：看得出新的回答到了
+                await later.opened
+                return readiness({ devices: [GPU_DEVICE, CPU_DEVICE, intel] })
+            },
+        },
+    })
+    await page.goto('/transcribe')
+    const device = page.getByLabel('裝置')
+    await device.selectOption('cpu')
+
+    await page.getByRole('link', { name: 'Settings' }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await page.getByRole('link', { name: 'New Transcription' }).click()
+
+    // 重問還沒回來：照舊的回答列出裝置，不閃掉
+    await expect.poll(() => asked).toBe(2)
+    await expect(device).toHaveValue('cpu')
+    await expect(device.getByRole('option')).toHaveText([GPU_DEVICE.label, CPU_DEVICE.label])
+
+    later.open()
+    await expect(device.getByRole('option')).toHaveCount(3)
+    await expect(device).toHaveValue('cpu')
+    expect(readinessRequests(backend)).toHaveLength(2)
+})
+
+test('第一次問不到（伺服器還沒準備好）時，回到轉錄頁會再問', async ({ page, mockBackend }) => {
+    let asked = 0
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': () => {
+                asked += 1
+                return asked === 1 ? reply(503, { detail: '伺服器還沒準備好' }) : readiness({})
+            },
+        },
+    })
+    await page.goto('/transcribe')
+    await expect.poll(() => asked).toBe(1)
+    await expect(page.getByLabel('裝置')).toHaveCount(0)
+
+    await page.getByRole('link', { name: 'Settings' }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await page.getByRole('link', { name: 'New Transcription' }).click()
+
+    await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
+})
+
 test('顯卡記憶體低於最低需求只提示，照樣可以按 Start；改選 CPU 時不提示（#11 Q2、#406）', async ({ page, mockBackend }) => {
     const notice = '顯卡記憶體 8 GB 沒有測過（建議 16 GB、至少 12 GB）。長音檔會切成約 26 分鐘一段，各段的說話者編號比較容易對不上'
     const small = { ...GPU_DEVICE, label: '顯卡｜NVIDIA GeForce RTX 4060（8 GB）', vram_notice: notice }
@@ -949,6 +1058,29 @@ test('Docker 模式不列裝置選單，送出的請求不帶裝置（#402 Q14�
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: null })])
 })
 
+test('Docker 模式的任務因為顯卡不支援而失敗：下一步不叫使用者到沒有的「裝置」選單改選（#402 Q14）', async ({ page, mockBackend }) => {
+    const detail = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），本機轉錄不能用，可以改用 Gemini'
+    await mockBackend({
+        routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send({
+                task_uuid: 'task-1', status_code: 'FAILED', status_text: `任務失敗: ${detail}`,
+                file_uid: request.file_uid, error_code: 'LOCAL_UNSUPPORTED_GPU', error_message: detail,
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await expect(page.getByLabel('裝置')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    const notice = page.getByTestId('failure-notice')
+    await expect(notice.getByText('目前的版本不支援這張顯卡')).toBeVisible()
+    await expect(notice.getByText(
+        '原因寫在下面的細節。轉錄頁的「裝置」選單裡有別的能用的裝置時，可以改選它（CPU 比較慢）；沒有的話，請改用 Gemini 轉錄。'))
+        .toBeVisible()
+})
+
 // 選 CPU 時的說明（#410、#402 Q11）：完整的句子在 src/utils/localDevices.test.js；速度的參考值之後可能會改，這裡只比開頭
 const CPU_IS_SLOWER = /^CPU 比顯卡慢很多：/
 const NO_GPU_USES_CPU = /^這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：/
@@ -1064,17 +1196,44 @@ test('用顯卡轉到一半，顯卡記憶體被別的程式佔走：下一步�
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
 })
 
+test('用顯卡轉錄時配置不到這台電腦的記憶體：原因與下一步不說是用 CPU 的問題（#402 Q9）', async ({ page, mockBackend }) => {
+    // 用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡
+    const detail = 'DefaultCPUAllocator: not enough memory: you tried to allocate 2147483648 bytes.'
+    await mockBackend({
+        routes: { 'GET /setting/local-models/readiness': readiness({}), 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send({
+                task_uuid: 'task-1', status_code: 'FAILED', status_text: `任務失敗: ${detail}`,
+                file_uid: request.file_uid, error_code: 'LOCAL_NOT_ENOUGH_MEMORY', error_message: detail,
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    const notice = page.getByTestId('failure-notice')
+    await expect(notice.getByText('這台電腦的記憶體不夠')).toBeVisible()
+    await expect(notice.getByText(
+        '關掉其他程式再重新轉錄。選 CPU 時，這台電腦的記憶體總量不夠的話（細節寫在下面），請改用顯卡或 Gemini。')).toBeVisible()
+    await expect(notice.getByText(/用 CPU 轉錄/)).toHaveCount(0)
+})
+
 const LOW_MEMORY = '其他程式佔用了很多記憶體，轉錄可能很慢，關掉一些程式會快一點'
 const CPU_ONLY = { 'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }) }
 
-/** 用 CPU 轉錄時的處理中訊息；notice 是每段開始前可用的記憶體不夠時伺服器帶的提示（#409）。 */
-function cpuProgress(request, status_text, notice) {
+/**
+ * 用 CPU 轉錄時的處理中訊息。伺服器的處理中廣播一律帶 progress_notice：notice 是每段開始前可用的記憶體不夠時的提示，
+ * 沒有時是 null（#409）。
+ */
+function cpuProgress(request, status_text, notice = null) {
     const { processing } = transcriptionMessages(request)
-    return { ...processing, status_text, ...(notice ? { progress_notice: notice } : {}) }
+    return { ...processing, status_text, progress_notice: notice }
 }
 
 test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示，不被下一則進度蓋掉；下一段夠了就不再顯示（#409、#402 Q20）', async ({ page, mockBackend }) => {
-    const step = [gate(), gate()]
+    const step = [gate(), gate(), gate()]
     await mockBackend({
         routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: async (request, send) => {
@@ -1082,8 +1241,9 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
             await step[0].opened
             send(cpuProgress(request, '本機模型：MOSS 轉錄中 2/5 分鐘...', LOW_MEMORY))
             await step[1].opened
-            // 下一段開始前可用的記憶體夠了
-            send(cpuProgress(request, '本機模型：MOSS 轉錄與說話者分離中...'))
+            // 這一段結束、下一段開始：可用的記憶體夠了，伺服器帶 null 拿掉提示
+            send(cpuProgress(request, '本機模型：準備音訊...'))
+            await step[2].opened
             send(transcriptionMessages(request).completed)
         },
     })
@@ -1098,8 +1258,11 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
     await expect(page.getByText('本機模型：MOSS 轉錄中 2/5 分鐘...')).toBeVisible()
     await expect(notice).toHaveText(LOW_MEMORY)
     step[1].open()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    // 任務還在處理中，提示已經拿掉（完成的檔案卡本來就不顯示提示，要在完成之前看）
+    await expect(page.getByText('本機模型：準備音訊...')).toBeVisible()
     await expect(notice).toHaveCount(0)
+    step[2].open()
+    await expect(page.getByText('轉錄完成')).toBeVisible()
 })
 
 test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409）', async ({ page, mockBackend }) => {
@@ -1115,6 +1278,39 @@ test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409�
     const notice = page.getByTestId('progress-notice')
     await expect(notice).toHaveText(LOW_MEMORY)
     expect(await notice.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+})
+
+test('帶著記憶體的提示時連線斷了：接回之後提示還在，不必等下一則進度（#409、#402 Q20）', async ({ page, mockBackend }) => {
+    const disconnecting = gate()
+    const reconnected = gate()
+    await mockBackend({
+        routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send, close) => {
+            send(cpuProgress(request, '本機模型：MOSS 轉錄中 1/5 分鐘...', LOW_MEMORY))
+            await disconnecting.opened
+            close()
+        },
+        // 接回時伺服器先回任務還在處理中（不帶提示）；MOSS 的下一則進度可能要等好幾分鐘
+        reattach: async (task, send) => {
+            await reconnected.opened
+            send({
+                client_id: task.file_uid, file_uid: task.file_uid, task_uuid: task.task_uuid,
+                status_code: 'PROCESSING', status_text: '重新連上了，任務還在處理中...',
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await page.getByRole('button', { name: 'Start' }).click()
+    await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
+
+    disconnecting.open()
+    await expect(page.getByTestId('connection-notice')).toBeVisible()
+    reconnected.open()
+
+    await expect(page.getByText('重新連上了，任務還在處理中...')).toBeVisible()
+    await expect(page.getByTestId('connection-notice')).toHaveCount(0)
+    await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 })
 
 test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的原因（#409）', async ({ page, mockBackend }) => {
@@ -1137,7 +1333,7 @@ test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的�
     await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 
     failing.open()
-    await expect(page.getByTestId('failure-notice').getByText('記憶體不夠用 CPU 轉錄')).toBeVisible()
+    await expect(page.getByTestId('failure-notice').getByText('這台電腦的記憶體不夠')).toBeVisible()
     await expect(page.getByTestId('progress-notice')).toHaveCount(0)
 })
 

@@ -13,6 +13,7 @@ import pytest
 
 from app.runtime.keep_awake import WINDOWS, KeepAwake, system_keep_display_on, system_stay_awake
 from app.utils import power_status
+from tests.support.fake_system_power import ManualTimers
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="要 Windows：電源要求")
 
@@ -113,23 +114,12 @@ def test_withdrawing_the_display_request_leaves_no_request_behind():
     assert not execution_state() & ~before & ES_DISPLAY_REQUIRED
 
 
-class Grace:
-    """寬限時間的計時器：記下來，由測試結束。"""
-
-    def __init__(self):
-        self.pending = []
-
-    def later(self, seconds, fn):
-        self.pending.append(fn)
-        return lambda: None
-
-
 @windows_only
 def test_the_app_asks_only_for_the_system_unless_this_is_a_modern_standby_laptop_on_battery():
     # 維護者的桌機不是新式待命：照 #402 Q10，螢幕照樣會關。正式的系統電源，讀的是這台電腦真的電源狀態
     if power_status.modern_standby() and power_status.on_battery():
         pytest.skip("新式待命的筆電正在用電池：照 #402 Q29 連螢幕也要求")
-    grace = Grace()
+    grace = ManualTimers()
     keep_awake = KeepAwake(WINDOWS, later=grace.later)
     before = state_before(ES_DISPLAY_REQUIRED)
     release = keep_awake.hold()
@@ -137,7 +127,7 @@ def test_the_app_asks_only_for_the_system_unless_this_is_a_modern_standby_laptop
         held = execution_state()
     finally:
         release()
-        for end in grace.pending:
+        for end in grace.started:
             end()
 
     assert held & ES_SYSTEM_REQUIRED

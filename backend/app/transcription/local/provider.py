@@ -22,7 +22,7 @@ from app.provider.base import (
     ProviderInfo,
     TranscribeRequest,
 )
-from app.transcription.local import weights
+from app.transcription.local import device_menu, weights
 from app.transcription.local.cpu import CPU_SINGLE_PASS_SECONDS
 from app.transcription.local.device import Device
 from app.services.transcription.models import TranscriptionTaskResult
@@ -112,7 +112,7 @@ class LocalProvider:
     def __init__(self, model: str, api_key: str = "", device: str | None = None):
         # 先確認選的裝置用得了、所選模型的套件與權重齊備，缺什麼直接以明確訊息失敗（ValueError），
         # 不在任務裡默默下載好幾 GB。device 是使用者選的裝置，None 是沒選、照偵測的結果
-        option = weights.ensure_local_ready(model, device)
+        option = device_menu.ensure_local_ready(model, device)
         assert option.runs_on is not None  # 挑得出來的都是能用的裝置
         # 本機的模型用哪個裝置、什麼精度跑，由轉接器決定、傳給 MOSS 與強制對齊
         self._device = option.runs_on
@@ -157,7 +157,7 @@ class _LocalProviderFactory:
         """設定頁的「測試」：和轉錄前的檢查相同，查這個行程看得到的裝置與這個模型的模型權重，
         不載入模型，寫出會用哪個裝置。``device`` 是轉錄頁選的裝置，設定頁不帶（照偵測的結果）。
         查的是轉錄那台機器（``checks_transcribing_machine``），哪個行程能問由呼叫端依執行模式決定。"""
-        option = weights.ensure_local_ready(model, device)
+        option = device_menu.ensure_local_ready(model, device)
         return f"本機已就緒：{option.label}，{MODEL_LABELS.get(model, model)} 的模型權重都已下載"
 
 

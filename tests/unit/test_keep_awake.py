@@ -8,23 +8,12 @@ tests/integration/test_keep_awake.py 與 Docker 模式的 test_docker_mode_dispa
 （``threading.Timer.cancel`` 擋不住），所以這裡的假計時器取消不了，由測試決定什麼時候呼叫。
 """
 from app.runtime.keep_awake import KeepAwake
-from tests.support.fake_system_power import FakeSystemPower
-
-
-class LateTimers:
-    """取消來不及的計時器：依序記下，由測試呼叫。"""
-
-    def __init__(self):
-        self.started = []
-
-    def later(self, seconds, fn):
-        self.started.append(fn)
-        return lambda: None
+from tests.support.fake_system_power import FakeSystemPower, ManualTimers
 
 
 def test_a_grace_timer_that_fires_late_does_not_cut_a_newer_grace_period_short():
     power = FakeSystemPower()
-    timers = LateTimers()
+    timers = ManualTimers()
     keep_awake = KeepAwake(power, later=timers.later)
 
     keep_awake.hold()()  # 第一個任務結束：寬限時間開始

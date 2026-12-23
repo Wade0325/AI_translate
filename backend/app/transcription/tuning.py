@@ -19,8 +19,8 @@ class TranscriptionTuning(BaseSettings):
     # 適用 Gemini 與 Local 的 vibevoice-qwen3-asr；MOSS 模型改看下一個設定
     long_audio_split_threshold_seconds: float = 900.0
     # Local 的 MOSS 模型（moss-align / moss-qwen3-asr）的切段門檻：MOSS 單次可吃約
-    # 90 分鐘、整檔一次分離說話者編號才會一致；實際值再依顯卡容量與上下文上限下修
-    # （見 transcription/local/moss.py）；0 = 停用切段
+    # 90 分鐘、整檔一次分離說話者編號才會一致；用顯卡時實際值再依顯卡容量與上下文上限下修
+    # （見 transcription/local/moss.py），用 CPU 時固定 5 分鐘（ADR 0013）；0 = 停用切段
     local_moss_single_pass_max_seconds: float = 4200.0
     # 掉尾（#257）：一段送去轉錄的音檔，最後一個片段結束之後扣掉去靜音找到的靜音，還有這麼多秒的
     # 聲音，就在任務上記下可能掉尾的起點，畫面寫「從 mm:ss 起可能沒有轉錄到」。去靜音只看音量，片尾

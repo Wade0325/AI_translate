@@ -37,9 +37,6 @@ from typing import Any
 
 from .cli import REPO_ROOT, UsageError, _git, _refuse_writing_references, default_lab_dir
 
-CPU_DEVICE = "cpu"
-"""--device 選 CPU 時的值，和轉錄頁的裝置選單相同（``app.transcription.local.weights.CPU_ID``）。"""
-
 FIRST_STAGE = "建立供應商轉接器"
 """開始時記下的階段：轉錄任務在第一則進度訊息之前建立供應商轉接器，本機轉接器在這裡確認權重。"""
 
@@ -68,10 +65,11 @@ def cmd_transcribe(args) -> int:
 
     _import_backend()
     from app.provider.base import LOCAL_QUEUE
+    from app.transcription.local.device_menu import CPU_ID
 
     provider, model, capabilities = _resolve_model(args.provider, args.model)
     # 選 CPU 時不必停掉其他用顯卡的工作，也不必藏起其他顯卡（#406）
-    if capabilities.queue == LOCAL_QUEUE and args.device != CPU_DEVICE:
+    if capabilities.queue == LOCAL_QUEUE and args.device != CPU_ID:
         # 只留一張顯卡：沒選時是第一張；--device 選了一張（GPU-<UUID>）時是那一張，CUDA 認得這個寫法（#407）。留下的那張在
         # 這個行程裡是 torch 的 0 號，峰值顯存（_peak_vram_gb）讀目前的裝置就是它。使用者自己設了照用
         devices = os.environ.setdefault("CUDA_VISIBLE_DEVICES", args.device or "0")
@@ -168,6 +166,7 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
     from app.provider.registry import model_capabilities
     from app.runtime import keep_awake
     from app.transcription.local import model_process
+    from app.transcription.local.device_menu import CPU_ID
 
     task_id = f"eval-{uuid.uuid4().hex[:12]}"
     params = TranscriptionTaskParams(
@@ -204,7 +203,7 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
                 release()
     seconds = time.perf_counter() - start
     # 選 CPU 時沒有用到顯卡：PyTorch 照樣看得到顯卡，問了只會拿到 0
-    on_the_gpu = device != CPU_DEVICE
+    on_the_gpu = device != CPU_ID
     run: dict[str, Any] = {
         "success": error is None,
         "error": error,

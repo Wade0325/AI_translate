@@ -12,7 +12,7 @@ from app.core.error_codes import ErrorCode, TaskFailedError
 from app.exceptions import TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel
 from app.transcription.local import asr, cpu, model_process, weights
-from app.transcription.local.device import CPU, FIRST_GPU
+from app.transcription.local.device import CPU, gpu
 from tests.support import fake_local_models as fake
 from tests.support.run_here import RunHere
 from tests.support.synthetic_audio import synthetic_audio
@@ -70,7 +70,7 @@ class TestEachModelInItsOwnProcess:
         fake.install(monkeypatch, gpus=1)
         here = run_here(monkeypatch)
 
-        transcribe(audio, device=FIRST_GPU)
+        transcribe(audio, device=gpu(0))
 
         assert here.names == []
 
@@ -163,7 +163,7 @@ class Screen:
         self.notice: str | None = None
         self.reports: list[tuple[str, str | None]] = []
         self.progress = ProgressAndCancel(report=lambda text: self.reports.append((text, self.notice)),
-                                          cancel_requested=lambda: False, notice=self._set_notice)
+                                          cancel_requested=lambda: False, set_notice=self._set_notice)
 
     def _set_notice(self, text: str | None) -> None:
         self.notice = text
@@ -204,6 +204,19 @@ class TestLowMemoryNotice:
         # 這一段結束就拿掉：分段轉錄的下一段、對齊各段的說話者都不帶
         assert screen.notice is None
 
+    def test_the_log_does_not_round_the_available_memory_up_to_the_threshold(self, monkeypatch, audio):
+        # 可用 6.47 GB：四捨五入會寫成「可用的記憶體 6.5 GB，低於 6.5 GB」，自相矛盾
+        fake.install(monkeypatch, gpus=0)
+        run_here(monkeypatch)
+        available(monkeypatch, 6.47)
+        logged = []
+        monkeypatch.setattr(asr.logger, "info", logged.append)
+
+        transcribe_on(Screen(), audio)
+
+        assert [line for line in logged if line.startswith("可用的記憶體")] == [
+            "可用的記憶體 6.4 GB，低於 6.5 GB：提示其他程式佔用了很多記憶體，照樣轉"]
+
     @pytest.mark.parametrize("gb", [8.0, 6.5, None], ids=["enough", "exactly-6.5", "unknown"])
     def test_with_enough_memory_or_when_it_cannot_be_read_there_is_no_notice(self, monkeypatch, audio, gb):
         fake.install(monkeypatch, gpus=0)
@@ -221,7 +234,7 @@ class TestLowMemoryNotice:
         available(monkeypatch, 4.0)
         screen = Screen()
 
-        transcribe_on(screen, audio, device=FIRST_GPU)
+        transcribe_on(screen, audio, device=gpu(0))
 
         assert [notice for _, notice in screen.reports] == [None] * len(screen.reports)
 

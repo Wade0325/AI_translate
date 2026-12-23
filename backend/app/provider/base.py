@@ -23,7 +23,7 @@ from app.exceptions import TranscriptionCancelledError
 from app.services.transcription.models import TranscriptionTaskResult
 
 LOCAL_QUEUE = "local_asr"
-"""GPU 佇列：Docker 模式由主機端 GPU worker 消化，免安裝模式是序列化的執行緒池。"""
+"""本機的佇列（用顯卡或 CPU 轉錄，一次跑一個）：Docker 模式由主機端 GPU worker 消化，免安裝模式是序列化的執行緒池。"""
 DEFAULT_QUEUE = "celery"
 
 CANCEL_CHECK_SECONDS = 0.2
@@ -38,7 +38,7 @@ class ModelCapabilities:
     """單次能處理的長度（秒）；更長的音檔要分段轉錄。0 = 不分段。
 
     不建立轉接器就列出來的（registry、模型能力端點）是上限；轉接器回報的是在執行的
-    機器上的值，可能更短（本機依顯卡容量收斂）。"""
+    機器上的值，可能更短（本機用顯卡時依顯卡容量收斂，用 CPU 時固定 5 分鐘）。"""
     queue: str
     """工作佇列：``LOCAL_QUEUE`` 或 ``DEFAULT_QUEUE``。"""
     can_terminate: bool
@@ -123,24 +123,24 @@ class ProgressAndCancel:
     :meth:`raise_if_cancelled`，本機轉接器另用 :meth:`cancel_requested` 產生停止生成的條件。
     沒有檢查點的轉接器照樣跑完時，任務生命週期仍把任務記為已取消、不採用結果。
 
-    畫面只顯示最新一則進度，只報一次的提示會被下一則蓋掉；要一直看得到的提示用 :meth:`notice`。
+    畫面只顯示最新一則進度，只報一次的提示會被下一則蓋掉；要一直看得到的提示用 :meth:`set_notice`。
     """
 
     def __init__(self, report: Callable[[str], None], cancel_requested: Callable[[], bool],
-                 notice: Optional[Callable[[Optional[str]], None]] = None):
+                 set_notice: Optional[Callable[[Optional[str]], None]] = None):
         self._report = report
         self._cancel_requested = cancel_requested
-        self._notice = notice
+        self._set_notice = set_notice
 
     def report(self, text: str) -> None:
         """回報一則進度文字。"""
         self._report(text)
 
-    def notice(self, text: Optional[str]) -> None:
+    def set_notice(self, text: Optional[str]) -> None:
         """設一則提示：從下一則進度起，每則進度都帶著它，直到換掉或拿掉（``None``）。例如本機用 CPU、可用的記憶體
-        不夠時，那一段轉錄的整段期間都提示（#409）。建立時沒給 ``notice`` 的（例如評測工具）不記。"""
-        if self._notice is not None:
-            self._notice(text)
+        不夠時，那一段轉錄的整段期間都提示（#409）。建立時沒給 ``set_notice`` 的（例如評測工具）不記。"""
+        if self._set_notice is not None:
+            self._set_notice(text)
 
     def cancel_requested(self) -> bool:
         """使用者是否已要求取消這個任務。"""

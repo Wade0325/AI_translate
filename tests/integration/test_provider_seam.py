@@ -470,9 +470,14 @@ class TestSingleFileTask:
         texts = [m["status_text"] for m in messages]
         first, last = texts.index("假供應商：上傳中"), texts.index("假供應商：轉錄中")
         assert [m.get("progress_notice") for m in messages[first:last + 1]] == ["其他程式佔用了很多記憶體"] * 2
-        # 轉接器設提示之前與拿掉之後的廣播（包括完成的那一則）沒有這個欄位，和沒有提示的任務一樣
-        assert not any("progress_notice" in m for m in (*messages[:first], *messages[last + 1:]))
+        # 轉接器設提示之前與拿掉之後，任務的處理中廣播明確寫沒有提示（None）：畫面收到沒帶這個欄位的訊息（例如連線
+        # 中斷後接回時的第一則）時提示照樣留著，要靠這個才拿得掉
+        others = [m for m in (*messages[:first], *messages[last + 1:])
+                  if m["status_code"] == TaskStatus.PROCESSING and m["status_text"] != QUEUED_TEXT]
+        assert others and all(m["progress_notice"] is None for m in others)
+        # 結束的宣告不帶：畫面在完成、失敗、取消時一律拿掉
         assert messages[-1]["status_code"] == TaskStatus.COMPLETED
+        assert "progress_notice" not in messages[-1]
 
 
 # ─── 去靜音：語音視圖（#111） ───────────────────────────────────────────────

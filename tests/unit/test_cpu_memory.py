@@ -35,11 +35,11 @@ class TestAvailableMemoryBeforeEachChunk:
     用掉的裡面，所以只要放得下 MOSS 的峰值。"""
 
     def test_less_than_6_5_gb_is_low(self):
-        assert cpu.available_memory_is_low(6.4)
+        assert cpu.Memory(15.7, 6.4).available_is_low
 
     def test_exactly_6_5_gb_is_enough(self):
-        assert not cpu.available_memory_is_low(6.5)
+        assert not cpu.Memory(15.7, 6.5).available_is_low
 
     def test_when_it_cannot_be_read_it_is_not_low(self):
         # 不知道的不提示
-        assert not cpu.available_memory_is_low(None)
+        assert not cpu.Memory(15.7, None).available_is_low

@@ -6,6 +6,7 @@ CPU（#406）。
   GET /api/v1/setting/local-models/status     設定頁的本機卡片
   POST /api/v1/setting/test                   設定頁的「測試」
   GET /api/v1/diagnostics                     複製診斷資訊
+  registry.open_provider                      任務開始轉錄時建立本機轉接器（失敗時任務的細節）
 
 torch 換成 tests/support/fake_torch.py 的假 torch，走真的 :func:`weights.detect_gpus`。
 """
@@ -14,6 +15,8 @@ import platform
 import pytest
 
 from app.core.config import get_settings
+from app.core.error_codes import describe
+from app.provider import registry
 from app.transcription.local import cpu, packages, weights
 from tests.support.fake_torch import (
     CARD_UUID,
@@ -49,6 +52,15 @@ def too_little_memory_for_the_cpu(monkeypatch):
     monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Intel Core i5-8250U", memory_gb=8.0))
 
 
+def task_failure() -> str | None:
+    """任務開始轉錄、建立本機轉接器時失敗的細節（任務紀錄與畫面寫的）；建立得了時是 None。"""
+    try:
+        registry.open_provider("local", "moss-align")
+    except weights.LocalNotReady as error:
+        return describe(error).detail
+    return None
+
+
 def what_each_page_says(client) -> dict:
     readiness = client.get(READINESS_URL).json()
     status = client.get(STATUS_URL).json()
@@ -61,6 +73,7 @@ def what_each_page_says(client) -> dict:
         "settings": status["local_problem"],
         "settings_device": status["default_device"],
         "test": test["message"],
+        "task": task_failure(),
         # PyTorch 用不了顯卡的原因（「顯卡：」）在裝置的每一列（「裝置：」）前面
         "diagnostics": next(line for line in lines if line.startswith(("- 顯卡：", "- 裝置："))),
         "diagnostics_device": next(line for line in lines if line.startswith("- 預設裝置：")),
@@ -146,7 +159,35 @@ def test_missing_visual_cpp_runtime_reads_the_same_everywhere(client, monkeypatc
     assert said["readiness"].startswith(f"{problem}，本機轉錄不能用，")
     assert weights.VC_REDIST_URL in said["readiness"]
     assert ("就能用 CPU 轉錄" in said["readiness"]) is not nvidia
-    assert said["settings"] == said["test"] == said["readiness"]
+    assert said["settings"] == said["test"] == said["task"] == said["readiness"]
+    assert said["diagnostics"] == f"- 顯卡：{problem}"
+
+
+@pytest.mark.parametrize("nvidia", [True, False], ids=["nvidia_driver", "no_nvidia_driver"])
+def test_missing_visual_cpp_runtime_with_too_little_memory_for_the_cpu(client, monkeypatch, tmp_path, nvidia):
+    # 沒有 NVIDIA 驅動的電腦裝好 VC++ 可轉散發套件也只有 CPU 能用，記憶體又不夠用 CPU：裝了也沒用，不叫使用者去裝，
+    # 照記憶體不夠的寫法寫出兩個原因。有 NVIDIA 驅動的電腦裝好就能用顯卡，照舊
+    system32 = tmp_path / "System32"
+    system32.mkdir()
+    if nvidia:
+        (system32 / "nvcuda.dll").write_bytes(b"")
+    monkeypatch.setattr(weights, "_vc_runtime_problem", _real_vc_runtime_problem)
+    monkeypatch.setattr(weights, "_system32", lambda: system32)
+    torch_import_fails(monkeypatch, DLL_LOAD_FAILED)
+    too_little_memory_for_the_cpu(monkeypatch)
+    problem = "PyTorch 載入失敗：這台電腦沒有 Microsoft Visual C++ 可轉散發套件"
+
+    said = what_each_page_says(client)
+
+    assert said["reason"] == "torch_load_failed"
+    if nvidia:
+        assert said["readiness"] == (f"{problem}，本機轉錄不能用，從 {weights.VC_REDIST_URL} 下載安裝後重新開啟 Mimiji，"
+                                     "或改用 Gemini")
+    else:
+        assert said["readiness"] == (f"{problem}，記憶體也不夠用 CPU 轉錄（需要約 16 GB，Windows 看得到的只有 8.0 GB），"
+                                     "本機轉錄不能用，可以改用 Gemini")
+    assert said["settings"] == said["test"] == said["task"] == said["readiness"]
+    assert said["transcription_page_device"] is said["settings_device"] is None
     assert said["diagnostics"] == f"- 顯卡：{problem}"
 
 

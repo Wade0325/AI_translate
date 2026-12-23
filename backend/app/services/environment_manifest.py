@@ -17,12 +17,15 @@ import functools
 import json
 import os
 from importlib import metadata
-from typing import Any, Dict, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence
 
 from app.core import version
 from app.core.config import get_settings
 from app.provider.base import LOCAL_QUEUE
 from app.provider.registry import model_capabilities
+
+if TYPE_CHECKING:
+    from app.transcription.local.device_menu import DeviceOption
 
 PACKAGES = ("torch", "transformers", "moss-transcribe-diarize")
 """轉錄結果會隨版本改變的套件（以安裝時的名稱）。"""
@@ -35,15 +38,31 @@ def describe(provider: str, model: str, device: Optional[str] = None) -> Dict[st
     Raises:
         UnsupportedModelError: 供應商不存在，或模型不屬於它。
     """
-    return _describe(provider, model, device)
+    capabilities = model_capabilities(provider, model)
+    settings = get_settings()
+    return {
+        "packages": {name: package(name) for name in PACKAGES},
+        **(_device(model, device) if capabilities.queue == LOCAL_QUEUE else {"gpu": None}),
+        "model_revisions": model_revisions(model),
+        "settings": {
+            "remove_silence": capabilities.remove_silence,
+            "speech_ratio_skip_threshold": settings.vad_speech_ratio_skip_threshold,
+            # 模型能力列出的上限；本機轉接器實際轉錄時可能切得更短（用顯卡時依顯卡容量收斂，用 CPU 時固定 5 分鐘，
+            # 記在 cpu.single_pass_seconds）
+            "single_pass_seconds": capabilities.single_pass_seconds,
+            "long_audio_split_threshold_seconds": settings.long_audio_split_threshold_seconds,
+            "local_moss_single_pass_max_seconds": settings.local_moss_single_pass_max_seconds,
+            "split_retry_min_seconds": settings.transcription_max_duration_seconds,
+        },
+    }
 
 
 def for_task(provider: str, model: str, device: Optional[str] = None) -> Dict[str, Any]:
     """任務開始轉錄時記進任務紀錄的轉錄環境（#343）：:func:`describe` 的內容，加上 app 版本、供應商與
     模型名稱。雲端的模型沒有可以釘住的 revision，``model_revisions`` 是空的，靠模型名稱分辨。
 
-    裝置只有本機的任務（在 GPU 佇列上轉錄的模型）記，其他的 ``gpu`` 是 None：Gemini 的任務不 import torch、
-    不初始化 CUDA。同一個行程只問一次驅動，之後的任務沿用（nvidia-smi 是子行程，見 :func:`forget_gpu`）。
+    裝置只有本機的任務（在本機的佇列上轉錄的模型）記，其他的 ``gpu`` 是 None：Gemini 的任務不 import torch、
+    不初始化 CUDA。同一個行程只問一次驅動，之後的任務沿用（nvidia-smi 是子行程，見 :func:`forget_driver_version`）。
 
     Raises:
         UnsupportedModelError: 供應商不存在，或模型不屬於它。
@@ -52,7 +71,7 @@ def for_task(provider: str, model: str, device: Optional[str] = None) -> Dict[st
         "app_version": version.APP_VERSION,
         "provider": provider,
         "model": model,
-        **_describe(provider, model, device),
+        **describe(provider, model, device),
     }
 
 
@@ -85,28 +104,9 @@ def _driver_of_this_process() -> Optional[str]:
     return weights.nvidia_driver_version()
 
 
-def forget_gpu() -> None:
-    """忘掉這個行程問過的驅動，下一個本機的任務重新問。只給測試用：每個測試換一個假的 torch 與 nvidia-smi。"""
+def forget_driver_version() -> None:
+    """忘掉這個行程問過的 NVIDIA 驅動版本，下一個本機的任務重新問。只給測試用：每個測試換一個假的 nvidia-smi。"""
     _driver_of_this_process.cache_clear()
-
-
-def _describe(provider: str, model: str, device: Optional[str]) -> Dict[str, Any]:
-    capabilities = model_capabilities(provider, model)
-    settings = get_settings()
-    return {
-        "packages": {name: package(name) for name in PACKAGES},
-        **(_device(model, device) if capabilities.queue == LOCAL_QUEUE else {"gpu": None}),
-        "model_revisions": model_revisions(model),
-        "settings": {
-            "remove_silence": capabilities.remove_silence,
-            "speech_ratio_skip_threshold": settings.vad_speech_ratio_skip_threshold,
-            # 模型能力列出的上限；本機轉接器實際轉錄時可能依顯卡容量切得更短
-            "single_pass_seconds": capabilities.single_pass_seconds,
-            "long_audio_split_threshold_seconds": settings.long_audio_split_threshold_seconds,
-            "local_moss_single_pass_max_seconds": settings.local_moss_single_pass_max_seconds,
-            "split_retry_min_seconds": settings.transcription_max_duration_seconds,
-        },
-    }
 
 
 def package(name: str) -> Dict[str, Optional[str]]:
@@ -127,7 +127,7 @@ def package(name: str) -> Dict[str, Optional[str]]:
 
 
 def _device(model: str, device: Optional[str]) -> Dict[str, Any]:
-    """這次用的裝置（:meth:`app.transcription.local.weights.DeviceMenu.pick`，和轉接器同一套判斷）。
+    """這次用的裝置（:meth:`app.transcription.local.device_menu.DeviceMenu.pick`，和轉接器同一套判斷）。
 
     顯卡：``gpu`` 記名稱、顯存（GB）、NVIDIA 驅動的版本與 ``CUDA_VISIBLE_DEVICES``。驅動是 nvidia-smi 回報的版本
     （例如 ``576.02``），問不到時是 None；換了驅動，同一段音檔可能轉出不同的結果（docs/adr/0009），所以和顯卡一起記。
@@ -138,10 +138,10 @@ def _device(model: str, device: Optional[str]) -> Dict[str, Any]:
     挑不出裝置時（沒有 torch、torch 載入失敗、選的裝置用不了）只記 ``gpu`` 是 None：任務接著會失敗，轉錄環境照樣記
     其他項目。
     """
-    from app.transcription.local import weights
+    from app.transcription.local import device_menu
 
     try:
-        option = weights.device_menu(model).pick(device)
+        option = device_menu.detect(model).pick(device)
     except Exception:  # 沒有 torch、DLL 載入失敗、選的裝置用不了……：不讓整份轉錄環境記不下
         return {"gpu": None}
     if option.gpu is not None:
@@ -150,10 +150,12 @@ def _device(model: str, device: Optional[str]) -> Dict[str, Any]:
     return {"gpu": None, "cpu": _cpu(option)}
 
 
-def _cpu(option: Any) -> Dict[str, Any]:
+def _cpu(option: DeviceOption) -> Dict[str, Any]:
     from app.transcription.local.cpu import CPU_SINGLE_PASS_SECONDS, transcription_plan
 
-    return {"name": option.cpu.name if option.cpu is not None else option.label,
+    # 挑得出來、又不是 PyTorch 看得到的顯卡的，只有 CPU 那一列（Windows 的顯示卡清單列出的顯卡選了會被拒）
+    assert option.cpu is not None and option.runs_on is not None
+    return {"name": option.cpu.name,
             # 跑模型的行程開的執行緒數（#408）：它照同一個函式設定。不讀這個行程的 torch：伺服器的行程裡 Silero 把
             # 它設成 1 條，評測工具是 torch 的預設
             "threads": transcription_plan().threads,

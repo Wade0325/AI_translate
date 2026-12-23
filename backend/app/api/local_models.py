@@ -22,7 +22,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 
 from app.core.config import get_settings
-from app.transcription.local import weights
+from app.transcription.local import device_menu, weights
 from app.transcription.local.provider import vram_notice
 from app.utils import power_status
 from app.utils.logger import setup_logger
@@ -165,7 +165,7 @@ def _target_repos(model: Optional[str]) -> tuple[str, ...]:
         raise HTTPException(status_code=400, detail=f"不支援的本機模型: {model}") from None
 
 
-def _devices(model: Optional[str], menu: weights.DeviceMenu) -> dict:
+def _devices(model: Optional[str], menu: device_menu.DeviceMenu) -> dict:
     """裝置選單（#406、#407）：每一列與偵測的預設，照畫面的順序（能用的顯卡 → CPU → 停用的）。畫面照 ``id`` 記住使用者
     選的，選的用不了時改回 ``default_device``（#402 Q17，前端的 utils/localDevices.js）。停用的列寫原因
     （``unavailable_reason``）；能用的顯卡的記憶體低於最低需求時，那張顯卡附上提示（``vram_notice``，只提示、不擋，
@@ -193,7 +193,7 @@ def local_models_status():
     裝置選單見 :func:`_devices`；``local_problem`` 是顯卡和 CPU 都用不了時本機不能轉錄的原因與下一步，
     可以直接顯示給使用者。
     """
-    menu = weights.device_menu(None)
+    menu = device_menu.detect(None)
     models = [
         {
             "repo_id": repo,
@@ -237,7 +237,7 @@ def local_readiness(
     if not get_settings().is_standalone:
         return {"checked": False, "ready": None, "reason": None, "message": None,
                 "devices": [], "default_device": None}
-    menu = weights.device_menu(model)
+    menu = device_menu.detect(model)
     try:
         menu.pick()
         weights.ensure_installed(model)
