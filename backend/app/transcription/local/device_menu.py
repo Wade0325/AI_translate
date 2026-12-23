@@ -162,8 +162,7 @@ UNSUPPORTED_CARD = "目前的 PyTorch 不支援這張顯卡"
 
 def _unsupported(card: Gpu) -> GpuUnavailable:
     """這版 torch 跑不動 ``card`` 時，本機轉錄不能用的原因與下一步（沒有別的裝置能用時，見 :func:`menu_for`）。"""
-    # 不在清單裡的通常是太舊的卡，也可能是比這版 torch 新一代的卡，所以不說「太舊」
-    return GpuUnavailable("unsupported_gpu", f"目前的 PyTorch 不支援這張顯卡（{card.name}）", "可以改用 Gemini")
+    return GpuUnavailable("unsupported_gpu", f"{UNSUPPORTED_CARD}（{card.name}）", "可以改用 Gemini")
 
 
 def _gpu_option(card: Gpu, problem: str | None = None) -> DeviceOption:
