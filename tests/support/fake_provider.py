@@ -140,6 +140,8 @@ class FakeProvider:
         # 模型清單拿掉了這個模型（例如升級之後）：查模型能力時列不出它，建立轉接器照樣可以
         self.withdrawn = False
         self.opened = 0
+        # 每次建立轉接器收到的裝置（本機的裝置，#406）：None 是沒帶
+        self.devices: List[Optional[str]] = []
         # 建立轉接器時拋的錯，例如金鑰無效時的 ValueError
         self.open_error: Optional[Exception] = None
         self.calls: List[Path] = []
@@ -154,6 +156,9 @@ class FakeProvider:
         self.cancelled = 0
         # 每一段轉錄經進度與取消物件回報的進度文字
         self.reports: List[str] = []
+        # 每一段轉錄開始時設的提示（ProgressAndCancel.set_notice，像本機用 CPU、可用的記憶體不夠時，#409）：這一段的進度
+        # 都帶著它，這一段結束時拿掉；None 是不設
+        self.notice: Optional[str] = None
         # 每一段轉錄回報的用量（輸入、輸出 token）與實際用到的處理模式；失敗的回應照樣帶用量，
         # 和 Gemini 的回應被阻擋時一樣照樣收費
         self.usage: Tuple[int, int] = (0, 0)
@@ -200,13 +205,14 @@ class FakeProvider:
     def capabilities(self):
         return {} if self.withdrawn else {self.model: self.model_capabilities}
 
-    def __call__(self, model: str, api_key: str) -> "FakeProvider":
+    def __call__(self, model: str, api_key: str, *, device: Optional[str] = None) -> "FakeProvider":
         self.opened += 1
+        self.devices.append(device)
         if self.open_error is not None:
             raise self.open_error
         return self
 
-    def check_ready(self, model: str, api_key: str) -> str:
+    def check_ready(self, model: str, api_key: str, *, device: Optional[str] = None) -> str:
         self.checked_keys.append(api_key)
         if self.not_ready is not None:
             raise self.not_ready
@@ -218,6 +224,15 @@ class FakeProvider:
     ) -> TranscriptionTaskResult:
         self._received(audio_path)
         self.prompts.append(request.prompt)
+        if self.notice is None:
+            return self._transcribed(audio_path, progress)
+        progress.set_notice(self.notice)
+        try:
+            return self._transcribed(audio_path, progress)
+        finally:
+            progress.set_notice(None)
+
+    def _transcribed(self, audio_path: Path, progress: ProgressAndCancel) -> TranscriptionTaskResult:
         self.started.set()
         for text in self.reports:
             progress.report(text)

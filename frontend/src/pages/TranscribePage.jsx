@@ -4,6 +4,7 @@ import { Card, Typography, Button, Input, Modal, Pagination, Space, Dropdown, Po
 import { ReasonText, ReasonTooltip } from "@/components/disabled-reason"
 import { UploadNotice } from "@/components/UploadNotice"
 import { LocalReadinessNotice } from "@/components/transcribe/local-readiness-notice"
+import { CpuNotice } from "@/components/transcribe/cpu-notice"
 import { UploadZone } from "@/components/transcribe/upload-zone"
 import { GlobalDefaults } from "@/components/transcribe/global-defaults"
 import { FileConfigCard } from "@/components/transcribe/file-config-card"
@@ -12,9 +13,9 @@ import VadTestModal from "@/components/transcribe/VadTestModal"
 import { useTranscription } from "@/context/TranscriptionContext"
 import { useModelManager } from "@/components/ModelManager"
 import { PROVIDER_LIST_FAILED } from "@/hooks/useProviderList"
-import { useLocalReadiness } from "@/hooks/useLocalReadiness"
-import { alternativeProvider, checksTranscribingMachine, modelOptions, processingModeNote, providerOptions, providerPromptDisabledReason, requiresApiKey, uploadNotice } from "@/utils/providerList"
+import { alternativeProvider, modelOptions, processingModeNote, providerOptions, providerPromptDisabledReason, requiresApiKey, uploadNotice } from "@/utils/providerList"
 import { readinessView } from "@/utils/localReadiness"
+import { deviceOptions } from "@/utils/localDevices"
 import { filePrompt, followsGlobalPrompt, globalSettingsPatch, promptToSend } from "@/utils/transcribeRequest"
 import { api } from "@/services/api"
 import { DownloadOutlined } from "@ant-design/icons"
@@ -35,6 +36,12 @@ const selectStyle = {
     fontSize: 12,
 }
 
+// 原生的選單照最長的選項撐寬：裝置選單停用的那幾列接著寫原因（例如 Intel 顯卡，#407），比顯卡的名稱長很多。所以寬度跟著
+// 選著的那一項（field-sizing: content，#402）：沒有顯卡的筆電選著 CPU 時選單很窄，1280 寬時同一列放得下其他選單與按鈕；
+// 打開時每一列照樣寫全。不支援的瀏覽器照最長的選項撐寬，最寬 360 px。視窗窄時跟著所在那一欄縮窄，不超出卡片（那一欄的
+// minWidth）
+const deviceSelectStyle = { ...selectStyle, maxWidth: 360, textOverflow: "ellipsis", fieldSizing: "content" }
+
 export default function TranscribePage() {
     const {
         fileList,
@@ -48,6 +55,10 @@ export default function TranscribePage() {
         selectProvider,
         model,
         setModel,
+        localReadiness,
+        checkLocalReadiness,
+        device,
+        chooseDevice,
         supports,
         estimatesCost,
         disabledReasons,
@@ -74,9 +85,18 @@ export default function TranscribePage() {
 
     const { handleEditProvider, handleEditProviderParams, handleTestProvider } = useModelManager()
     const modeNote = processingModeNote(supports)
-    // 選本機時先問這台電腦能不能轉錄：不能就寫出原因、停用 Start，由使用者自己改用 Gemini（#11）
-    const localReadiness = useLocalReadiness(checksTranscribingMachine(providerList, provider) ? model : null)
-    const readiness = readinessView(localReadiness)
+    // 選本機時先問這台電腦能不能轉錄：不能就寫出原因、停用 Start，由使用者自己改用 Gemini（#11）。
+    // 能轉錄時列出裝置選單（#406），顯卡記憶體的提示跟著所選的那張顯卡
+    const readiness = readinessView(localReadiness, device)
+    const devices = deviceOptions(localReadiness)
+    // 每次進到轉錄頁、換模型時重問：在設定頁下載完模型權重，回來就看得到（答案留在 context，重問的期間照舊顯示）。
+    // 開發模式的 StrictMode 把掛載時的 effect 跑兩次，同一次進頁只問一次
+    const checkedWith = useRef(null)
+    useEffect(() => {
+        if (checkedWith.current === checkLocalReadiness) return
+        checkedWith.current = checkLocalReadiness
+        checkLocalReadiness()
+    }, [checkLocalReadiness])
 
     const [currentPage, setCurrentPage] = useState(1)
     const [isTextModalVisible, setIsTextModalVisible] = useState(false)
@@ -287,6 +307,29 @@ export default function TranscribePage() {
                             </Space>
                         )}
                     </div>
+                    {/* 本機的裝置（#406）：這台電腦的顯卡與 CPU，用不了的停用並寫原因；Docker 模式不列（#402 Q14） */}
+                    {devices.length > 0 && (
+                        <>
+                            <div style={{ height: 32, width: 1, background: "#3a3a5c" }} />
+                            {/* minWidth 0：視窗窄時這一欄可以比選單本來的寬度窄，選單跟著這一欄縮窄，不超出卡片 */}
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                                <Text style={{ fontSize: 11, color: "#8888a8" }}>裝置</Text>
+                                <select
+                                    aria-label="裝置"
+                                    value={device ?? ""}
+                                    onChange={(e) => chooseDevice(e.target.value)}
+                                    style={deviceSelectStyle}
+                                >
+                                    {device === null && <option value="">沒有能用的裝置</option>}
+                                    {devices.map((option) => (
+                                        <option key={option.value} value={option.value} disabled={option.disabled}>
+                                            {option.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        </>
+                    )}
                     <div style={{ height: 32, width: 1, background: "#3a3a5c" }} />
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                         <Text style={{ fontSize: 11, color: "#8888a8" }}>處理模式</Text>
@@ -336,8 +379,8 @@ export default function TranscribePage() {
                                 編輯參數
                             </Button>
                         </ReasonTooltip>
-                        {/* 測模型選單上選的模型：本機要查的是這個模型的權重 */}
-                        <Button size="small" disabled={!provider} onClick={() => handleTestProvider(provider, model)}>
+                        {/* 測模型選單上選的模型：本機要查的是這個模型的權重與選的裝置 */}
+                        <Button size="small" disabled={!provider} onClick={() => handleTestProvider(provider, model, device)}>
                             測試 API
                         </Button>
                     </Space>
@@ -351,6 +394,8 @@ export default function TranscribePage() {
                         />
                     </div>
                 )}
+                {/* 選 CPU 時說明比顯卡慢很多，正在用電池時建議接上電源（#410） */}
+                <CpuNotice readiness={localReadiness} device={device} />
                 {/* 選了會把音檔送出本機的供應商（Gemini）時，送出前就看得到（#231 Q6） */}
                 {uploadNotice(providerList, provider) && (
                     <div style={{ marginTop: 8 }}>
@@ -437,6 +482,8 @@ export default function TranscribePage() {
                             tailLossFrom: file.tailLossFrom ?? null,
                             // 送出之後連線斷了時的狀況（utils/connectionLoss.js），接回之後清掉
                             connection: file.connection ?? null,
+                            // 處理中的提示（utils/fileResult.js，例如可用的記憶體不夠時，#409）；沒有時是 null
+                            progressNotice: file.progressNotice ?? null,
                             userSuppliedText: file.userSuppliedText,
                         }}
                         globalConfig={globalConfig}

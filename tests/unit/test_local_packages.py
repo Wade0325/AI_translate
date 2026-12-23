@@ -1,6 +1,6 @@
 """本機模型要用的套件匯入不了時，分清楚是沒裝還是裝了卻載入失敗（#311）。
 
-測試範圍：:mod:`app.transcription.local.packages` 與經過它的就緒檢查（``weights.ensure_local_ready``）、
+測試範圍：:mod:`app.transcription.local.packages` 與經過它的就緒檢查（``device_menu.ensure_local_ready``）、
 本機轉接器、``moss.transcribe`` 和錯誤碼。
 
 套件用寫在暫存資料夾的真模組模擬，照真的匯入流程失敗。``lazylib`` 照 transformers 5.13.0 的延遲載入
@@ -17,7 +17,7 @@ import pytest
 
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode, describe
-from app.transcription.local import packages, weights
+from app.transcription.local import cpu, device_menu, packages, weights
 from app.transcription.local.provider import LocalProvider
 
 TORCHVISION_ERROR = "operator torchvision::nms does not exist"
@@ -72,7 +72,7 @@ def broken_by_torchvision(site: Path) -> packages.Package:
 def usable_machine(monkeypatch):
     """免安裝模式、看得到能用的顯卡、模型權重都已下載。"""
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
-    monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("RTX 4080", 16.0, True))
+    monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("RTX 4080", 16.0, True),))
     monkeypatch.setattr(weights, "repo_is_ready", lambda repo: True)
 
 
@@ -82,7 +82,7 @@ def default_model_uses(monkeypatch, package: packages.Package) -> None:
 
 def not_ready(model: str = weights.MOSS_ALIGN) -> weights.LocalNotReady:
     with pytest.raises(weights.LocalNotReady) as caught:
-        weights.ensure_local_ready(model)
+        device_menu.ensure_local_ready(model)
     return caught.value
 
 
@@ -203,8 +203,10 @@ def test_docker_mode_load_failure_points_to_the_gpu_worker_log(site, monkeypatch
 
 
 class TestOrder:
-    def test_gpu_problem_comes_first(self, monkeypatch, usable_machine):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+    def test_device_problem_comes_first(self, monkeypatch, usable_machine):
+        # 顯卡和 CPU 都用不了時，先說裝置（#406：只有顯卡用不了時改用 CPU，照樣要查套件）
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
+        monkeypatch.setattr(cpu, "detect", lambda: cpu.Cpu("Intel Core i5-8250U", memory_gb=8.0))
         default_model_uses(monkeypatch, packages.Package("no-moss", "no_moss_311", ()))
 
         assert not_ready().reason == "no_gpu"
@@ -218,13 +220,13 @@ class TestOrder:
 
     def test_importable_packages_are_ready(self, usable_machine):
         # conftest 把每個模型要用的套件記成匯入得了
-        assert weights.ensure_local_ready(weights.MOSS_ALIGN).name == "RTX 4080"
+        assert device_menu.ensure_local_ready(weights.MOSS_ALIGN).label == "顯卡｜RTX 4080（16 GB）"
 
     def test_only_the_selected_models_packages(self, monkeypatch, usable_machine):
         missing = packages.Package("no-vibevoice", "no_vibevoice_311", ())
         monkeypatch.setitem(packages.MODEL_PACKAGES, weights.VIBEVOICE_QWEN, (missing,))
 
-        weights.ensure_local_ready(weights.MOSS_ALIGN)
+        device_menu.ensure_local_ready(weights.MOSS_ALIGN)
         assert not_ready(weights.VIBEVOICE_QWEN).reason == "missing_package"
 
 
@@ -293,12 +295,13 @@ class TestTransformersStaysQuiet:
 def test_moss_transcribe_says_which_one(site, monkeypatch, tmp_path):
     # 直接呼叫推論的地方（例如評測工具）不經過就緒檢查，也要說對原因
     from app.transcription.local import moss
+    from app.transcription.local.device import gpu
 
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
     monkeypatch.setattr(packages, "MOSS", broken_by_torchvision(site))
 
     with pytest.raises(weights.LocalNotReady) as caught:
-        moss.transcribe(tmp_path / "audio.wav")
+        moss.transcribe(tmp_path / "audio.wav", device=gpu(0))
 
     assert caught.value.reason == "package_load_failed"
     assert "缺少" not in str(caught.value)

@@ -29,6 +29,9 @@ class TranscriptionTaskParams(BaseModel):
     speaker_count: SpeakerCount = speakers.DEFAULT
     service_tier: Optional[str] = None  # 'flex' 啟用 Flex 推論，其餘視為 Standard
     session_id: Optional[str] = None
+    # 使用者替這個任務選的本機裝置（GLOSSARY「裝置」，#406）；None 是沒選，照轉錄那台電腦偵測的結果。評測指令
+    # （python -m tools.eval transcribe --device）也從這裡帶（#402 Q12、Q17）
+    device: Optional[str] = None
 
 
 class BatchFileItemParams(BaseModel):

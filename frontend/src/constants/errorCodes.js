@@ -47,9 +47,11 @@ export const ERROR_CODES = Object.freeze({
     nextStep: '確認這台電腦可以上網（公司或學校的網路可能擋住 Google 的服務），再重新轉錄。',
   },
   // ── 本機 ──
+  // 沒有可用的顯卡時本機用 CPU（#406）：任務會因為這個失敗，只在 CPU 也不能用時（免安裝模式多半是記憶體不夠，後端的
+  // 細節寫出來；Docker 模式本來就只用顯卡）
   LOCAL_NO_GPU: {
-    reason: '這台電腦沒有可用的 NVIDIA 顯卡',
-    nextStep: '本機的模型需要 NVIDIA 顯卡，請改用 Gemini 轉錄。',
+    reason: '這台電腦沒有可用的 NVIDIA 顯卡，也不能用 CPU 轉錄',
+    nextStep: '原因寫在下面的細節。請改用 Gemini 轉錄。',
   },
   LOCAL_DRIVER_TOO_OLD: {
     reason: 'NVIDIA 顯卡驅動太舊',
@@ -64,9 +66,12 @@ export const ERROR_CODES = Object.freeze({
     nextStep: '原因寫在下面的細節。重新開機後再重新轉錄；一直失敗的話，請回報問題並附上錯誤碼，或改用 Gemini 轉錄。',
     action: 'report',
   },
+  // 請求明確選了裝置選單停用的那張顯卡（#407 把它列出來；例如評測的 --device，或 app 重新開啟之前就打開、沒重新整理的
+  // 頁面）時，CPU 可能是能用的；沒選、照預設時，CPU 也不能用才會失敗（#406）。Docker 模式沒有裝置選單（#402 Q14），
+  // 所以下一步不提選單，這幾種情況照著做都對
   LOCAL_UNSUPPORTED_GPU: {
     reason: '目前的版本不支援這張顯卡',
-    nextStep: '本機的模型在這張顯卡上跑不了，請改用 Gemini 轉錄。',
+    nextStep: '有別的能用的裝置時可以改選（CPU 比較慢），沒有的話請改用 Gemini 轉錄。',
   },
   LOCAL_PACKAGE_MISSING: {
     reason: '本機轉錄要用的套件沒有安裝',
@@ -85,7 +90,14 @@ export const ERROR_CODES = Object.freeze({
   },
   LOCAL_OUT_OF_MEMORY: {
     reason: '顯卡的記憶體不夠',
-    nextStep: '關掉其他正在用顯卡的程式（例如遊戲、其他 AI 工具）再重新轉錄，或改用 Gemini。',
+    // 用顯卡轉到一半，顯卡記憶體被別的程式（例如遊戲）佔走：照樣不自動改用 CPU 重新轉錄（#402 Q13、Q18）
+    nextStep: '關掉其他正在用顯卡的程式再重新轉錄，或改用 CPU（比較慢）、Gemini。',
+  },
+  // 常見的是轉錄途中配置不到這台電腦的記憶體（16 GB 的電腦開著別的程式），用顯卡也會：MOSS 先載入這台電腦的記憶體再搬
+  // 到顯卡。記憶體總量不夠時裝置選單本來就停用 CPU，只有明確選了 CPU 的請求（評測、API）才會碰到（#406）
+  LOCAL_NOT_ENOUGH_MEMORY: {
+    reason: '這台電腦的記憶體不夠',
+    nextStep: '關掉其他程式再重新轉錄。選 CPU 時，這台電腦的記憶體總量不夠的話（細節寫在下面），請改用顯卡或 Gemini。',
   },
   // ── 音檔與轉錄結果 ──
   AUDIO_UNREADABLE: {

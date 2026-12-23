@@ -157,30 +157,31 @@ class _ExceptSite(NamedTuple):
 
 
 # 訊息本來就寫給使用者看的例外類別：只接這些例外的 except 可以把例外放進回應。
-# 類別 → （寫訊息的檔案, 理由）。只有寫訊息的檔案可以建立它：在別處建立，就可能包進
+# 類別 → （寫訊息的檔案（一個或幾個）, 理由）。只有寫訊息的檔案可以建立它：在別處建立，就可能包進
 # 別的例外的文字
 USER_FACING_ERRORS = {
     "UnsafeUploadFilenameError": (
-        "backend/app/utils/paths.py",
+        ("backend/app/utils/paths.py",),
         "訊息固定是 UNSAFE_UPLOAD_FILENAME_MESSAGE，不帶檔名"),
     "MissingUploadError": (
-        "backend/app/utils/paths.py",
+        ("backend/app/utils/paths.py",),
         "訊息固定是 MISSING_UPLOAD_MESSAGE，不帶檔名"),
     "UnsupportedModelError": (
-        "backend/app/provider/registry.py",
+        ("backend/app/provider/registry.py",),
         "訊息是固定句子，只帶請求自己送來的供應商與模型名稱"),
     "UnsupportedInputError": (
-        "backend/app/provider/registry.py",
+        ("backend/app/provider/registry.py",),
         "UnsupportedModelError 的子類別，訊息一樣是固定句子"),
     "PlaintextApiKeyError": (
-        "backend/app/services/api_keys.py",
+        ("backend/app/services/api_keys.py",),
         "訊息固定是 PLAINTEXT_API_KEY_MESSAGE，不帶金鑰（#16 Q8b）"),
     "LocalNotReady": (
-        "backend/app/transcription/local/weights.py",
-        "訊息是固定句子，只帶顯卡名稱、驅動與 PyTorch 的版本號、缺少的模型權重的 repo 名稱，以及"
-        "匯入不了的套件或模組名稱（#11、#262、#311）；PyTorch 與套件的原始錯誤不放進訊息"),
+        ("backend/app/transcription/local/weights.py", "backend/app/transcription/local/device_menu.py"),
+        "訊息是固定句子，只帶顯卡名稱、驅動與 PyTorch 的版本號、缺少的模型權重的 repo 名稱、"
+        "匯入不了的套件或模組名稱，以及裝置選單上的裝置（顯卡與 CPU 的型號、記憶體總量的 GB 數）"
+        "（#11、#262、#311、#406）；PyTorch 與套件的原始錯誤不放進訊息"),
     "SpeakerNameTaken": (
-        "backend/app/repositories/correction_repository.py",
+        ("backend/app/repositories/correction_repository.py",),
         "訊息是固定句子，只帶同一個任務裡已經用了這個名稱的說話者編號與它的名稱，都是使用者自己在這個"
         "任務裡看得到的內容（#359）"),
 }
@@ -312,7 +313,7 @@ def test_user_facing_errors_are_created_only_where_their_messages_are_written():
             return False
         func = node.func
         name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-        return name in USER_FACING_ERRORS and _rel(path) != USER_FACING_ERRORS[name][0]
+        return name in USER_FACING_ERRORS and _rel(path) not in USER_FACING_ERRORS[name][0]
 
     strays = sorted(f"  {_rel(path)}:{node.lineno}  {ast.unparse(node)}"
                     for path in _backend_files() for node in ast.walk(_tree(path))

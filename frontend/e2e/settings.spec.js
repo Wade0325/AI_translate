@@ -321,13 +321,22 @@ const MOSS_MODEL_CARD = 'https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Di
 const ALIGNER_MODEL_CARD = 'https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf/blob/c07281df297b9905d24a508279258cccf987a064/README.md'
 const VIBEVOICE_MODEL_CARD = 'https://huggingface.co/microsoft/VibeVoice-ASR-HF/blob/f22241c2062b3b25272bf117397e03d73381037a/README.md'
 
+const RTX_4060 = {
+    id: 'GPU-4060', kind: 'gpu', label: '顯卡｜NVIDIA GeForce RTX 4060（8 GB）', available: true,
+    unavailable_reason: null, vram_notice: null,
+}
+const LAPTOP_CPU = {
+    id: 'cpu', kind: 'cpu', label: 'CPU｜Intel Core i5-1135G7', available: true, unavailable_reason: null,
+    vram_notice: null,
+}
+
 /**
- * 免安裝模式的本機模型權重狀態（GET /setting/local-models/status）：8 GB 的顯卡，預設模型的權重都
- * 已下載。fields 蓋過其中的欄位。
+ * 免安裝模式的本機模型權重狀態（GET /setting/local-models/status）：8 GB 的顯卡（預設的裝置）與 CPU，預設模型的
+ * 權重都已下載。fields 蓋過其中的欄位。
  */
 const localStatus = (fields) => ({
-    standalone: true, gpu_available: true, gpu_name: 'NVIDIA GeForce RTX 4060', gpu_vram_gb: 8.0,
-    gpu_problem: null, vram_notice: null, hf_home: 'data/models/hf_cache', default_model: 'moss-align',
+    standalone: true, devices: [RTX_4060, LAPTOP_CPU], default_device: RTX_4060.id, local_problem: null,
+    hf_home: 'data/models/hf_cache', default_model: 'moss-align',
     required_size_gb: 3.7, optional_size_gb: 20.8,
     models: [
         {
@@ -348,22 +357,67 @@ const localStatus = (fields) => ({
     ...fields,
 })
 
-test('本機卡片顯示顯卡與記憶體；低於最低需求時提示（#11 Q2）', async ({ page, mockBackend }) => {
+test('本機卡片顯示預設的裝置；顯卡記憶體低於最低需求時提示（#11 Q2、#406）', async ({ page, mockBackend }) => {
     const notice = '顯卡記憶體 8 GB 沒有測過（建議 16 GB、至少 12 GB）。長音檔會切成約 26 分鐘一段，各段的說話者編號比較容易對不上'
-    await mockBackend({ routes: { 'GET /setting/local-models/status': localStatus({ vram_notice: notice }) } })
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/status': localStatus({ devices: [{ ...RTX_4060, vram_notice: notice }, LAPTOP_CPU] }),
+        },
+    })
     await page.goto('/settings')
 
     const local = providerCard(page, 'Local Models')
-    await expect(local.getByText('GPU: NVIDIA GeForce RTX 4060（8 GB）')).toBeVisible()
+    await expect(local.getByText('預設裝置：顯卡｜NVIDIA GeForce RTX 4060（8 GB）')).toBeVisible()
     await expect(local.getByText(notice)).toBeVisible()
 })
 
-test('本機卡片說明 PyTorch 不支援這張顯卡，也不能下載模型權重（#11 Q4）', async ({ page, mockBackend }) => {
-    const problem = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），本機轉錄不能用，可以改用 Gemini'
+test('本機卡片列出這台電腦的每個裝置與預設的那一個，停用的寫原因（#402 Q16、#407）', async ({ page, mockBackend }) => {
+    const intel = {
+        id: 'display-1', kind: 'gpu', label: '顯卡｜Intel UHD Graphics 770', available: false,
+        unavailable_reason: '不支援：本機只能用 NVIDIA 顯卡', vram_notice: null,
+    }
+    await mockBackend({
+        routes: { 'GET /setting/local-models/status': localStatus({ devices: [RTX_4060, LAPTOP_CPU, intel] }) },
+    })
+    await page.goto('/settings')
+
+    const local = providerCard(page, 'Local Models (本機模型)')
+    await expect(local.getByText('預設裝置：顯卡｜NVIDIA GeForce RTX 4060（8 GB）')).toBeVisible()
+    // 和轉錄頁的裝置選單同樣的文字與順序
+    await expect(local.getByRole('list', { name: '這台電腦的裝置' }).getByRole('listitem')).toHaveText([
+        '顯卡｜NVIDIA GeForce RTX 4060（8 GB）',
+        'CPU｜Intel Core i5-1135G7',
+        '顯卡｜Intel UHD Graphics 770（不支援：本機只能用 NVIDIA 顯卡）',
+    ])
+    // 卡片的標題不再只講顯卡：本機也能用 CPU 轉錄
+    await expect(page.getByText(/GPU 模型/)).toHaveCount(0)
+})
+
+test('沒有可用的顯卡時，本機卡片寫用 CPU，可以下載模型權重（#406）', async ({ page, mockBackend }) => {
     await mockBackend({
         routes: {
             'GET /setting/local-models/status': localStatus({
-                gpu_available: false, gpu_name: 'NVIDIA GeForce GTX 980', gpu_problem: problem,
+                devices: [LAPTOP_CPU], default_device: 'cpu',
+                models: localStatus({}).models.map((m) => ({ ...m, downloaded: false })),
+                all_downloaded: false,
+            }),
+        },
+    })
+    await page.goto('/settings')
+
+    const local = providerCard(page, 'Local Models')
+    await expect(local.getByText('預設裝置：CPU｜Intel Core i5-1135G7')).toBeVisible()
+    await expect(local.getByText(/不能用|不可用/)).toHaveCount(0)
+    await expect(local.getByRole('button', { name: /下載模型權重/ })).toBeEnabled()
+})
+
+test('顯卡和 CPU 都用不了時，本機卡片寫原因，也不能下載模型權重（#11 Q4、#406）', async ({ page, mockBackend }) => {
+    const problem = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），記憶體也不夠用 CPU 轉錄（需要約 16 GB，Windows 看得到的只有 7.8 GB），本機轉錄不能用，可以改用 Gemini'
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/status': localStatus({
+                devices: [{ ...LAPTOP_CPU, available: false, unavailable_reason: '記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB' }],
+                default_device: null, local_problem: problem,
                 models: localStatus({}).models.map((m) => ({ ...m, downloaded: false })),
                 all_downloaded: false,
             }),

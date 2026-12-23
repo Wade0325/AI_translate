@@ -9,7 +9,7 @@ import re
 import pytest
 
 from app.core.config import get_settings
-from app.transcription.local import download_weights, weights
+from app.transcription.local import device_menu, download_weights, weights
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def hub(monkeypatch):
         ready.add(repo_id)
         return f"/cache/{repo_id}"
 
-    monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("Test GPU", 16.0, True))
+    monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("Test GPU", 16.0, True),))
     monkeypatch.setattr(weights, "repo_is_ready", lambda repo: repo in ready)
     monkeypatch.setattr(weights, "download_snapshot", fake_download)
     return ready, downloaded
@@ -31,7 +31,7 @@ def hub(monkeypatch):
 
 def _missing_weights_message(model: str) -> str:
     with pytest.raises(ValueError) as error:
-        weights.ensure_local_ready(model)
+        device_menu.ensure_local_ready(model)
     return str(error.value)
 
 
@@ -62,7 +62,7 @@ def test_docker_mode_points_to_a_command_that_downloads_the_missing_weights(monk
     assert module == download_weights.__name__
     assert download_weights.main([model]) == 0
     assert downloaded == [weights.ASR_MODEL_ID, weights.ALIGNER_MODEL_ID, weights.CAMPPLUS_MODEL_ID]
-    weights.ensure_local_ready(weights.MOSS_QWEN)
+    device_menu.ensure_local_ready(weights.MOSS_QWEN)
 
 
 # ─── 下載指令 ────────────────────────────────────────────────────────────

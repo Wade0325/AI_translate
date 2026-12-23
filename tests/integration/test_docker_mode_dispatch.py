@@ -217,6 +217,31 @@ def test_cancelling_a_queued_task_revokes_it_and_the_worker_discards_it(
     wait_until(lambda: docker_run_mode.registered_task("uid-docker-queued") is None)
 
 
+def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_without_a_gap(
+        api, fake, gpu_worker, docker_run_mode, system_power):
+    # 本機的任務在主機的 GPU worker（local_worker.bat，Windows 上的行程）執行，在那裡向系統要求不要自動睡眠。
+    # worker 看不到 Redis 裡還有沒有排隊的任務：前一個結束時不馬上撤銷，下一個接著開始就繼續持有
+    fake.script = [list(LINES)] * 2
+    fake.hold = threading.Event()
+    first, second = upload(api, "first.wav"), upload(api, "second.wav")
+    with api.websocket_connect("/api/v1/ws/uid-docker-awake-first") as first_ws, \
+            api.websocket_connect("/api/v1/ws/uid-docker-awake-second") as second_ws:
+        submit(first_ws, first)
+        assert fake.started.wait(TIMEOUT)
+        submit(second_ws, second)
+        registered_task_id(docker_run_mode, "uid-docker-awake-second")  # 派送好了，排在佇列裡
+        fake.hold.set()
+        ends = [receive_until(ws, *TERMINAL)[-1] for ws in (first_ws, second_ws)]
+
+    assert [end["status_code"] for end in ends] == [TaskStatus.COMPLETED] * 2
+    # 只要求一次：前一個結束到下一個開始之間沒有撤銷
+    assert len(system_power.reasons) == 1
+    # 最後一個結束之後，過了寬限時間才撤銷
+    assert system_power.awake
+    system_power.end_grace()
+    assert (system_power.awake, system_power.withdrawn) == (False, 1)
+
+
 # ─── 批次 ────────────────────────────────────────────────────────────────────
 
 @pytest.mark.usefixtures("google_key")  # 恢復批次的金鑰從資料庫取，請求不帶明文（#16 Q8b）

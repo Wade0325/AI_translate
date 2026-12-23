@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  loadLastDevice,
   loadLastLanguage,
   loadLastSelection,
   loadLastSpeakerCount,
+  saveLastDevice,
   saveLastLanguage,
   saveLastSelection,
   saveLastSpeakerCount,
@@ -178,5 +180,28 @@ describe('轉錄頁記住上次選的語言（#261）', () => {
     vi.stubGlobal('localStorage', undefined);
     expect(loadLastLanguage()).toBe('auto');
     expect(() => saveLastLanguage('ja')).not.toThrow();
+  });
+});
+
+describe('轉錄頁記住上次選的裝置（#406、#402 Q17）', () => {
+  it('存了之後讀回同一個裝置的識別', () => {
+    stubStorage();
+
+    saveLastDevice('cpu');
+
+    expect(loadLastDevice()).toBe('cpu');
+  });
+
+  it('沒存過時當成還沒改過：照偵測的結果預選，不存偵測出的預設', () => {
+    stubStorage();
+
+    expect(loadLastDevice()).toBeNull();
+  });
+
+  it('存的內容壞掉或不是字串時當成還沒改過', () => {
+    for (const saved of ['{壞掉', '3', '{"id":"cpu"}', '""']) {
+      stubStorage({ ai_translate_last_device: saved });
+      expect(loadLastDevice()).toBeNull();
+    }
   });
 });

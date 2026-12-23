@@ -10,6 +10,9 @@ from typing import Optional
 
 from app.celery.models import TranscriptionTaskParams
 from app.core.default_prompt import Prompt
+from app.provider.base import LOCAL_QUEUE
+from app.provider.registry import UnsupportedModelError, model_capabilities
+from app.runtime import keep_awake
 from app.tasks.lifecycle import Task, TaskLifecycle
 from app.transcription.pipeline import task_prompt, transcribe_audio
 
@@ -17,13 +20,31 @@ from app.transcription.pipeline import task_prompt, transcribe_audio
 def run_transcription(task_params_dict: dict, task_uuid: str) -> dict:
     """單檔轉錄：去靜音 → 轉錄 → 格式轉換 → 計費 → 寫 DB。
 
-    暫時錯誤在分段轉錄裡重試出錯的那一段，執行模式不重試整個任務。
+    暫時錯誤在分段轉錄裡重試出錯的那一段，執行模式不重試整個任務。本機的任務在跑時不讓電腦自動睡眠
+    （:mod:`app.runtime.keep_awake`，#411）：在執行任務的行程向系統要求，結束、失敗或取消之後過了寬限時間才
+    撤銷。Gemini 的任務不要求：批次模式可能要等一整天，不該讓電腦一直醒著（#402 Q10）。
     """
     params = TranscriptionTaskParams.model_validate(task_params_dict)
     # 只組一次：送出的和任務紀錄記下的是同一份（#343）
     prompt = task_prompt(params)
-    return TaskLifecycle(task_uuid, _task(params, prompt)).run(
-        lambda audio, progress: transcribe_audio(params, task_uuid, audio, progress, prompt))
+    release = keep_awake.hold() if _runs_locally(params) else _nothing_held
+    try:
+        return TaskLifecycle(task_uuid, _task(params, prompt)).run(
+            lambda audio, progress: transcribe_audio(params, task_uuid, audio, progress, prompt))
+    finally:
+        release()
+
+
+def _runs_locally(params: TranscriptionTaskParams) -> bool:
+    """本機的任務：排在本機的佇列，用這台電腦的顯卡或 CPU 轉錄。模型不在清單上時當成不是，任務會失敗。"""
+    try:
+        return model_capabilities(params.provider, params.model).queue == LOCAL_QUEUE
+    except UnsupportedModelError:
+        return False
+
+
+def _nothing_held() -> None:
+    pass
 
 
 def abandon_transcription(task_params_dict: dict, task_uuid: str, *, cancelled: bool) -> None:
@@ -48,4 +69,5 @@ def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> T
         target_lang=params.target_lang,
         session_id=params.session_id,
         prompt=prompt,
+        device=params.device,
     )

@@ -69,6 +69,9 @@ class ErrorCode(StrEnum):
     """所選模型的模型權重還沒下載完。"""
     LOCAL_OUT_OF_MEMORY = "LOCAL_OUT_OF_MEMORY"
     """顯卡記憶體不夠（CUDA out of memory）。"""
+    LOCAL_NOT_ENOUGH_MEMORY = "LOCAL_NOT_ENOUGH_MEMORY"
+    """這台電腦的記憶體不夠（#406）：選了 CPU、記憶體總量卻低於門檻，或轉錄時配置不到這台電腦的記憶體。後者不限用 CPU：
+    用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡。"""
     # ── 音檔與轉錄結果 ──
     AUDIO_UNREADABLE = "AUDIO_UNREADABLE"
     """讀不出、切不開音檔，或供應商處理不了上傳的音檔。"""
@@ -168,7 +171,7 @@ def _known(error: BaseException) -> Optional[Failure]:
     if isinstance(error, GeminiFileRejectedError):
         return Failure(ErrorCode.AUDIO_UNREADABLE, str(error))
     return (_gemini_api_error(error) or _network_error(error) or _out_of_memory(error)
-            or _app_error(error))
+            or _out_of_system_memory(error) or _app_error(error))
 
 
 def _gemini_api_error(error: BaseException) -> Optional[Failure]:
@@ -225,6 +228,15 @@ def _out_of_memory(error: BaseException) -> Optional[Failure]:
     return None
 
 
+def _out_of_system_memory(error: BaseException) -> Optional[Failure]:
+    """配置不到這台電腦的記憶體（#406），不限用 CPU：用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡。torch 的訊息是
+    「DefaultCPUAllocator: not enough memory」（c10/core/impl/alloc_cpu.cpp），不含 out of memory；Python 自己配置不到時是
+    MemoryError。以前都落到 INTERNAL。"""
+    if isinstance(error, MemoryError) or "DefaultCPUAllocator: not enough memory" in str(error):
+        return Failure(ErrorCode.LOCAL_NOT_ENOUGH_MEMORY, _clean(str(error)) or type(error).__name__)
+    return None
+
+
 def _app_error(error: BaseException) -> Optional[Failure]:
     """其他模組定義、訊息寫給使用者看的例外；延遲 import，免得和那些模組互相 import。"""
     from app.transcription.local.weights import LocalNotReady
@@ -254,6 +266,9 @@ _LOCAL_NOT_READY = {
     "missing_package": ErrorCode.LOCAL_PACKAGE_MISSING,
     "package_load_failed": ErrorCode.LOCAL_PACKAGE_LOAD_FAILED,
     "missing_weights": ErrorCode.LOCAL_MISSING_WEIGHTS,
+    "not_enough_memory": ErrorCode.LOCAL_NOT_ENOUGH_MEMORY,
+    # 選的裝置這個請求用不了（隱藏的模型只能用顯卡、這台電腦沒有那個裝置）：和模型不支援請求的設定同一類
+    "unsupported_device": ErrorCode.UNSUPPORTED_REQUEST,
 }
 """本機還不能轉錄的原因（:class:`~app.transcription.local.weights.LocalNotReady` 的 ``reason``）→ 錯誤碼。"""
 

@@ -175,6 +175,39 @@ def test_both_without_a_gpu_is_the_same():
     assert item(comparison, "驅動").base == "沒有顯卡"
 
 
+CPU = {"name": "Intel Core i7-12700K", "threads": 12, "dtype": "float32", "single_pass_seconds": 300.0}
+"""用 CPU 轉錄時記的裝置（#406）：``gpu`` 是 None，另外記 ``cpu``。"""
+
+
+def on_the_cpu(commit, **cpu_changes):
+    return manifest(commit, **{"environment.gpu": None, "environment.cpu": {**CPU, **cpu_changes}})
+
+
+def test_the_same_cpu_environment_is_the_same():
+    comparison = compare(on_the_cpu(BASE_COMMIT), on_the_cpu(HEAD_COMMIT))
+
+    assert comparison.ok
+    assert item(comparison, "CPU").base == "Intel Core i7-12700K（12 執行緒，float32，單次 300 秒）"
+
+
+@pytest.mark.parametrize("change", [
+    {"name": "Intel Core i5-1135G7"}, {"threads": 8}, {"dtype": "bfloat16"}, {"single_pass_seconds": 600.0},
+], ids=["another cpu", "threads", "precision", "single pass"])
+def test_two_cpu_environments_are_told_apart(change):
+    # CPU 的型號、執行緒數、精度、切法換了一樣，同一段音檔都可能轉出不同的結果：比較兩次用 CPU 的評測時要分得出來
+    comparison = compare(on_the_cpu(BASE_COMMIT), on_the_cpu(HEAD_COMMIT, **change))
+
+    assert not comparison.ok
+    assert item(comparison, "CPU").result == "**不同**"
+
+
+def test_the_cpu_is_not_the_gpu():
+    comparison = compare(manifest(BASE_COMMIT), on_the_cpu(HEAD_COMMIT))
+
+    assert not comparison.ok
+    assert item(comparison, "顯卡").result == "**不同**"
+
+
 def test_every_audio_file_on_one_side_must_share_the_environment():
     # 基準分兩天跑，中間更新了驅動：就算 PR 和其中一天相同也不能比
     base = [manifest(BASE_COMMIT, driver="576.02"), manifest(BASE_COMMIT, driver="581.57")]

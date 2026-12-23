@@ -14,7 +14,8 @@ from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.exceptions import TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel
-from app.transcription.local import asr, moss, weights
+from app.transcription.local import asr, device_menu, moss, weights
+from app.transcription.local.device import gpu
 from app.transcription.local.provider import LocalProvider, local_provider, vram_notice
 
 
@@ -449,11 +450,11 @@ class TestVramPeaks:
         # #326：保留的峰值（評測的峰值顯存）遠大於配置的峰值時，多出來的是配置器留著沒用的顯存；
         # log 兩個都寫，才分得出來
         gib = 2 ** 30
-        cuda = SimpleNamespace(max_memory_allocated=lambda: int(6.9 * gib),
-                               max_memory_reserved=lambda: int(18.98 * gib))
+        cuda = SimpleNamespace(max_memory_allocated=lambda device: int(6.9 * gib),
+                               max_memory_reserved=lambda device: int(18.98 * gib))
         monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
 
-        assert moss._vram_peaks() == "顯存峰值：配置 6.90 GiB、保留 18.98 GiB"
+        assert moss._vram_peaks(gpu(0)) == "顯存峰值：配置 6.90 GiB、保留 18.98 GiB"
 
 
 class TestIdleVramRelease:
@@ -463,8 +464,8 @@ class TestIdleVramRelease:
     def cuda(self, monkeypatch):
         gib = 2 ** 30
         cuda = SimpleNamespace(allocated=6 * gib, reserved=6 * gib, emptied=0)
-        cuda.memory_allocated = lambda: cuda.allocated
-        cuda.memory_reserved = lambda: cuda.reserved
+        cuda.memory_allocated = lambda device: cuda.allocated
+        cuda.memory_reserved = lambda device: cuda.reserved
 
         def empty_cache():
             cuda.emptied += 1
@@ -479,11 +480,11 @@ class TestIdleVramRelease:
 
     def test_never_stops_generation(self, cuda):
         cuda.reserved += 5 * 2 ** 30
-        assert not any(self.generate(moss._IdleVramRelease(), 1024))
+        assert not any(self.generate(moss._IdleVramRelease(gpu(0)), 1024))
 
     def test_releases_idle_memory_over_1_gib_every_256_tokens(self, cuda):
         # KV cache 變長留下 3 GiB 空著的區段：到第 256 個 token 才看，還回去之後到第 512 個又看一次
-        release = moss._IdleVramRelease()
+        release = moss._IdleVramRelease(gpu(0))
         cuda.reserved += 3 * 2 ** 30
         self.generate(release, 255)
         assert cuda.emptied == 0
@@ -496,7 +497,7 @@ class TestIdleVramRelease:
     def test_keeps_up_to_1_gib_idle(self, cuda):
         # 1 GiB 以內的閒置顯存留給下一步重用，不必每次都向驅動要
         cuda.reserved += 2 ** 30
-        release = moss._IdleVramRelease()
+        release = moss._IdleVramRelease(gpu(0))
         self.generate(release, 1024)
         assert (cuda.emptied, release.releases) == (0, 0)
 
@@ -508,41 +509,41 @@ class TestMaxSinglePassSeconds:
                             lambda: SimpleNamespace(local_moss_single_pass_max_seconds=4200.0))
 
     def test_16gb_card_uses_setting_cap(self, monkeypatch):
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: 15.99)
-        assert moss.max_single_pass_seconds() == 4200.0
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: 15.99)
+        assert moss.max_single_pass_seconds(gpu(0)) == 4200.0
 
     def test_smaller_card_is_limited_by_vram(self, monkeypatch):
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: 8.0)
-        seconds = moss.max_single_pass_seconds()
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: 8.0)
+        seconds = moss.max_single_pass_seconds(gpu(0))
         assert 1500 < seconds < 2000
 
     def test_tiny_card_keeps_floor(self, monkeypatch):
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: 4.0)
-        assert moss.max_single_pass_seconds() == 300.0
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: 4.0)
+        assert moss.max_single_pass_seconds(gpu(0)) == 300.0
 
     def test_no_gpu_falls_back_to_setting(self, monkeypatch):
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: None)
-        assert moss.max_single_pass_seconds() == 4200.0
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: None)
+        assert moss.max_single_pass_seconds(gpu(0)) == 4200.0
 
     def test_user_setting_below_vram_floor_is_honored(self, monkeypatch):
         # 300 秒下限只套用在顯存估算，使用者明確設的值照用
         monkeypatch.setattr(moss, "get_settings",
                             lambda: SimpleNamespace(local_moss_single_pass_max_seconds=180.0))
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: 4.0)
-        assert moss.max_single_pass_seconds() == 180.0
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: 4.0)
+        assert moss.max_single_pass_seconds(gpu(0)) == 180.0
 
     def test_zero_setting_disables_splitting(self, monkeypatch):
         monkeypatch.setattr(moss, "get_settings",
                             lambda: SimpleNamespace(local_moss_single_pass_max_seconds=0.0))
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: 15.99)
-        assert moss.max_single_pass_seconds() == 0.0
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: 15.99)
+        assert moss.max_single_pass_seconds(gpu(0)) == 0.0
 
     def test_context_budget_caps_large_settings(self, monkeypatch):
         # 大顯卡＋調高設定時，上下文（prompt＋預留生成 ≤ 131072 token）才是上限
         monkeypatch.setattr(moss, "get_settings",
                             lambda: SimpleNamespace(local_moss_single_pass_max_seconds=20000.0))
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: 80.0)
-        seconds = moss.max_single_pass_seconds()
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: 80.0)
+        seconds = moss.max_single_pass_seconds(gpu(0))
         prompt = seconds * (moss.AUDIO_TOKENS_PER_SECOND + moss.MARKER_TOKENS_PER_SECOND)
         assert 5000 < seconds < 6000
         assert prompt + seconds * 8 <= moss.MAX_LENGTH
@@ -578,12 +579,12 @@ class TestWeights:
         assert weights.is_moss_model(model)
 
     def test_ensure_local_ready_reports_missing_for_selected_model(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("GPU", 16.0, True))
+        monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("GPU", 16.0, True),))
         monkeypatch.setattr(weights, "repo_is_ready",
                             lambda repo: repo != weights.ASR_MODEL_ID)
-        weights.ensure_local_ready(weights.MOSS_ALIGN)  # 預設模型不需要 Qwen3-ASR
+        device_menu.ensure_local_ready(weights.MOSS_ALIGN)  # 預設模型不需要 Qwen3-ASR
         with pytest.raises(ValueError, match="Qwen3-ASR-1.7B"):
-            weights.ensure_local_ready(weights.MOSS_QWEN)
+            device_menu.ensure_local_ready(weights.MOSS_QWEN)
 
     @staticmethod
     def _snapshot(folder, present=None):
@@ -711,16 +712,16 @@ class TestWeights:
         assert weights.repo_is_ready(weights.CAMPPLUS_MODEL_ID)
 
     def test_ensure_local_ready_requires_gpu(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
         with pytest.raises(ValueError, match="NVIDIA 顯卡"):
-            weights.ensure_local_ready()
+            device_menu.ensure_local_ready()
 
     def test_ensure_local_ready_rejects_a_card_torch_does_not_support(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu",
-                            lambda: weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False))
+        monkeypatch.setattr(weights, "detect_gpus",
+                            lambda: (weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False),))
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: True)
         with pytest.raises(ValueError, match="PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980）"):
-            weights.ensure_local_ready()
+            device_menu.ensure_local_ready()
 
 
 
@@ -748,18 +749,11 @@ class TestVramNotice:
         assert "分鐘一段" not in weights.vram_notice(8.0, 0.0)
 
     def test_local_provider_uses_the_chunk_length_of_this_card(self, monkeypatch):
-        # 和轉錄時一樣依這張顯卡收斂：8 GB 的卡約 26 分鐘一段（設定的上限是 70 分鐘）
+        # 和轉錄時一樣依這張顯卡收斂：8 GB 的卡約 26 分鐘一段（設定的上限是 70 分鐘）。不能用的顯卡不在裝置選單上，
+        # CPU 沒有這段提示（tests/integration/test_local_models_api.py）
         monkeypatch.setattr(moss, "get_settings",
                             lambda: SimpleNamespace(local_moss_single_pass_max_seconds=4200.0))
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("GPU", 8.0, True))
-        assert "約 26 分鐘一段" in vram_notice("moss-align")
-
-    @pytest.mark.parametrize("gpu", [weights.NO_GPU,
-                                     weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False)])
-    def test_no_notice_without_a_usable_card(self, monkeypatch, gpu):
-        # 不能用的原因另外說（沒有顯卡、顯卡不支援），不再疊一段記憶體提示
-        monkeypatch.setattr(weights, "detect_gpu", lambda: gpu)
-        assert vram_notice("moss-align") is None
+        assert "約 26 分鐘一段" in vram_notice("moss-align", weights.Gpu("GPU", 8.0, True))
 
 # 免安裝版的 torch 2.8.0+cu128（Windows）實際回報的 torch.cuda.get_arch_list()：在 Wade 的電腦上
 # 量的（2026-10-30，#240）。沒有 PTX（compute_XY）
@@ -822,17 +816,17 @@ class TestRunMoss:
 
     def test_cancel_after_generate_raises(self, monkeypatch):
         monkeypatch.setattr(moss, "transcribe",
-                            lambda wav, stopping_criteria=None, status_callback=None:
+                            lambda wav, device, stopping_criteria=None, status_callback=None:
                             moss.MossOutput(list(MOSS_SEGMENTS), "raw", None))
         with pytest.raises(TranscriptionCancelledError):
-            asr._run_moss(Path("x.wav"), _progress(cancelled=True))
+            asr._run_moss(Path("x.wav"), _progress(cancelled=True), gpu(0))
 
     @pytest.mark.parametrize("covered, truncated", [(None, False), (2.0, False), (2.0, True)])
     def test_returns_segments_and_where_it_is_covered_until(self, monkeypatch, covered, truncated):
         output = moss.MossOutput(list(MOSS_SEGMENTS), "raw", covered, truncated=truncated)
         monkeypatch.setattr(moss, "transcribe",
-                            lambda wav, stopping_criteria=None, status_callback=None: output)
-        assert asr._run_moss(Path("x.wav"), _progress(cancelled=False)) == output
+                            lambda wav, device, stopping_criteria=None, status_callback=None: output)
+        assert asr._run_moss(Path("x.wav"), _progress(cancelled=False), gpu(0)) == output
 
 
 class TestNothingTranscribed:
@@ -847,14 +841,15 @@ class TestNothingTranscribed:
         monkeypatch.setattr(asr, "_to_mono", lambda path, rate: wav)
         calls = []
         monkeypatch.setattr(asr, "_align_with_fallback",
-                            lambda wav, entries, progress: calls.append(list(entries)))
+                            lambda wav, entries, progress, device: calls.append(list(entries)))
         return calls
 
     @staticmethod
     def _transcribe(monkeypatch, segments, covered, truncated=False):
         output = moss.MossOutput(segments, "", covered, truncated=truncated)
-        monkeypatch.setattr(asr, "_run_moss", lambda wav, progress: output)
-        return asr.transcribe_with_local_models(Path("in.wav"), "zh", _progress(cancelled=False))
+        monkeypatch.setattr(asr, "_run_moss", lambda wav, progress, device: output)
+        return asr.transcribe_with_local_models(Path("in.wav"), "zh", _progress(cancelled=False),
+                                                device=gpu(0))
 
     def test_no_segment_is_a_success_without_segments(self, monkeypatch, aligned):
         # MOSS 回報轉到了 907.3 秒（只有說話者標籤的段丟掉之後，#325）：照樣交給分段轉錄決定要不要接續
@@ -893,15 +888,16 @@ class TestSpeakerProbsInTheResult:
         wav = tmp_path / "in_mono16k.wav"
         wav.write_bytes(b"")
         monkeypatch.setattr(asr, "_to_mono", lambda path, rate: wav)
-        monkeypatch.setattr(asr, "_align_with_fallback", lambda wav, entries, progress: None)
+        monkeypatch.setattr(asr, "_align_with_fallback", lambda wav, entries, progress, device: None)
 
     def test_probabilities_use_the_segments_speaker_numbers(self, monkeypatch):
         segments = [{"Start": 0.5, "End": 2.0, "Speaker": 0, "Content": "おはよう。", "SpeakerProbs": {0: 0.7, 1: 0.3}},
                     {"Start": 3.0, "End": 4.0, "Speaker": 1, "Content": "はい", "SpeakerProbs": None},
                     {"Start": 5.0, "End": 6.0, "Speaker": 1, "Content": "うん"}]
-        monkeypatch.setattr(asr, "_run_moss", lambda wav, progress: moss.MossOutput(segments, "", None))
+        monkeypatch.setattr(asr, "_run_moss", lambda wav, progress, device: moss.MossOutput(segments, "", None))
 
-        result = asr.transcribe_with_local_models(Path("in.wav"), "ja", _progress(cancelled=False))
+        result = asr.transcribe_with_local_models(Path("in.wav"), "ja", _progress(cancelled=False),
+                                                  device=gpu(0))
 
         # 沒有說話者機率的片段不帶這一欄
         assert [(s["speaker"], s.get("speaker_probs", "沒有")) for s in result["segments"]] == [
@@ -917,7 +913,7 @@ class TestLocalCapabilities:
     def _setting_and_small_card(self, monkeypatch):
         monkeypatch.setattr(moss, "get_settings",
                             lambda: SimpleNamespace(local_moss_single_pass_max_seconds=4200.0))
-        monkeypatch.setattr(moss, "_total_vram_gib", lambda: 8.0)
+        monkeypatch.setattr(moss, "_total_vram_gib", lambda device: 8.0)
 
     def _declared(self):
         return local_provider.capabilities()
@@ -931,7 +927,8 @@ class TestLocalCapabilities:
         assert caps["moss-qwen3-asr"].single_pass_seconds == 4200.0
 
     def test_adapter_narrows_moss_single_pass_by_vram(self, monkeypatch):
-        monkeypatch.setattr(weights, "ensure_local_ready", lambda model: None)
+        monkeypatch.setattr(device_menu, "ensure_local_ready", lambda model, device=None: device_menu.DeviceOption(
+            "GPU-test", "顯卡｜GPU（8 GB）", gpu(0)))
 
         caps = local_provider("moss-align").capabilities()
 
@@ -959,12 +956,12 @@ class TestLocalCapabilities:
 
 class TestLocalReadiness:
     def test_missing_gpu_fails_before_any_transcription(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.NO_GPU)
+        monkeypatch.setattr(weights, "detect_gpus", lambda: weights.NO_GPU)
         with pytest.raises(ValueError, match="NVIDIA 顯卡"):
             LocalProvider("moss-align")
 
     def test_missing_weights_of_selected_model_fail(self, monkeypatch):
-        monkeypatch.setattr(weights, "detect_gpu", lambda: weights.Gpu("GPU", 16.0, True))
+        monkeypatch.setattr(weights, "detect_gpus", lambda: (weights.Gpu("GPU", 16.0, True),))
         monkeypatch.setattr(weights, "repo_is_ready", lambda repo: repo != weights.ASR_MODEL_ID)
         LocalProvider("moss-align")  # 不需要 Qwen3-ASR
         with pytest.raises(ValueError, match=weights.ASR_MODEL_ID):

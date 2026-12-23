@@ -53,8 +53,8 @@ class _GeminiWithFakeClient:
     def capabilities(self):
         return GeminiProvider.capabilities()
 
-    def __call__(self, model: str, api_key: str) -> GeminiProvider:
-        return GeminiProvider(model, api_key, client=self._genai, sleep=lambda s: self.sleep(s))
+    def __call__(self, model: str, api_key: str, *, device: str | None = None) -> GeminiProvider:
+        return GeminiProvider(model, api_key, client=self._genai, sleep=lambda s: self.sleep(s), device=device)
 
 
 @pytest.fixture
@@ -368,6 +368,17 @@ def test_a_gemini_task_does_not_ask_torch_about_the_gpu(
     assert end["status_code"] == TaskStatus.COMPLETED
     assert json.loads(task_record(db_session, end["task_uuid"]).transcription_environment)["gpu"] is None
     assert torch.cuda.mock_calls == []
+
+
+def test_a_gemini_task_does_not_keep_the_computer_awake(api, in_process_run_mode, genai, system_power):
+    # 只有本機的任務向系統要求不要自動睡眠（#411、#402 Q10）：Gemini 的批次模式可能要等一整天，不該讓電腦
+    # 一直醒著；單檔也一樣不要求
+    genai.replies = [Reply(text="[00:01.00]おはよう。")]
+
+    end = transcribe(api, in_process_run_mode, "gemini-not-kept-awake.wav")[-1]
+
+    assert end["status_code"] == TaskStatus.COMPLETED
+    assert system_power.reasons == []
 
 
 def test_the_log_file_still_has_no_prompt(api, in_process_run_mode, genai, log_file):

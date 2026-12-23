@@ -120,6 +120,8 @@ class Task:
     與接回的任務（:meth:`TaskLifecycle.resume`，開始時已經記了）是 None。"""
     multi_speaker: Optional[bool] = None
     """舊的 Multi-Speaker 開關，只有接回人數做出來之前開始的任務時從任務紀錄讀回來；新任務不寫。"""
+    device: Optional[str] = None
+    """使用者替這個任務選的本機裝置（GLOSSARY「裝置」，#406）；None 是沒選。轉錄環境照它記用的裝置。"""
 
     @property
     def speaker_labels(self) -> output_format.SpeakerLabels:
@@ -180,7 +182,9 @@ class TaskLifecycle:
         # 開始時記下的轉錄環境與提示詞（:meth:`_start`）；接回的任務沒有
         self._started: Optional[dict] = None
         self._records = TranscriptionLogRepository()
-        self._progress = ProgressAndCancel(self._report, self._cancel_requested)
+        # 轉接器設的提示（:meth:`ProgressAndCancel.set_notice`）：處理中的廣播都帶著它，直到拿掉
+        self._notice: Optional[str] = None
+        self._progress = ProgressAndCancel(self._report, self._cancel_requested, self._set_notice)
 
     @classmethod
     def resume(cls, task_uuid: str, *, file_path: Optional[str],
@@ -543,7 +547,10 @@ class TaskLifecycle:
 
     # ── 進度與廣播 ────────────────────────────────────────────────
     def _report(self, text: str) -> None:
-        self._publish(text, TaskStatus.PROCESSING)
+        self._publish(text, TaskStatus.PROCESSING, notice=self._notice)
+
+    def _set_notice(self, text: Optional[str]) -> None:
+        self._notice = text
 
     def _cancel_requested(self) -> bool:
         return run_mode.get().is_cancel_requested(self._task.file_uid)
@@ -552,12 +559,18 @@ class TaskLifecycle:
         self._publish(outcome.text, outcome.status, outcome.broadcast_result, outcome.failure)
 
     def _publish(self, text: str, status: TaskStatus, result: Optional[dict] = None,
-                 failure: Optional[Failure] = None) -> None:
-        """狀態廣播；失敗時另外帶錯誤碼與細節（``error_code``、``error_message``，和任務紀錄同名）。"""
+                 failure: Optional[Failure] = None, *, notice: Optional[str] = None) -> None:
+        """狀態廣播；失敗時另外帶錯誤碼與細節（``error_code``、``error_message``，和任務紀錄同名）。
+
+        ``notice`` 是處理中的提示，放在另一個欄位（``progress_notice``），畫面寫在檔案卡下方。處理中的廣播一律帶這個
+        欄位，沒有提示時是 None：畫面收到沒帶的訊息（例如連線中斷後接回時的第一則）時不動提示，要靠 None 才拿掉。
+        結束的宣告不帶，畫面在任務結束時一律拿掉。"""
         task = self._task
-        extra = {"batch_id": task.batch_id} if task.batch_id else {}
+        fields: Dict[str, Any] = {"batch_id": task.batch_id} if task.batch_id else {}
         if failure is not None:
-            extra.update(failure.fields())
+            fields.update(failure.fields())
+        if status == TaskStatus.PROCESSING:
+            fields["progress_notice"] = notice
         publish_status(
             task.client_id,
             self._task_uuid,
@@ -565,7 +578,7 @@ class TaskLifecycle:
             status_code=status,
             file_uid=task.file_uid,
             result_data=result,
-            extra=extra or None,
+            extra=fields or None,
         )
 
     # ── 小工具 ────────────────────────────────────────────────────
@@ -604,7 +617,7 @@ class TaskLifecycle:
         """這個任務的轉錄環境；記不下時（例如模型已經從清單拿掉）只記 log，任務照樣轉錄。"""
         task = self._task
         try:
-            return environment_manifest.for_task(task.provider, task.model)
+            return environment_manifest.for_task(task.provider, task.model, task.device)
         except Exception as e:
             logger.warning(f"任務 {self._task_uuid} 記不下轉錄環境: {e}")
             return None

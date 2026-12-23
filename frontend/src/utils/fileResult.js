@@ -2,19 +2,28 @@ import { TASK_STATUS } from '../constants/taskStatus';
 import { failureOf } from './failure';
 import { connectionRestored } from './connectionLoss';
 
+const ENDED = [TASK_STATUS.COMPLETED, TASK_STATUS.FAILED, TASK_STATUS.CANCELLED];
+
 /**
  * 依任務的狀態訊息（WebSocket 廣播的形狀：status_code、status_text、task_uuid，完成時再帶 result，失敗時
  * 再帶錯誤碼與細節 error_code、error_message），算出檔案卡的下一個 state。WebSocket 收到的訊息、按取消時
  * 照任務紀錄補上的結果（utils/cancelOutcome.js）都經過這裡，檔案卡完成、失敗、已取消時的欄位只在這裡寫。
  *
  * 收到任務的狀態就代表又和任務接上了：連線中斷的記號（utils/connectionLoss.js）一律清掉。
+ *
+ * 處理中的提示（progress_notice，例如本機用 CPU、可用的記憶體不夠時，#409）：狀態文字只留最新一則，提示另外記成
+ * progressNotice，檔案卡寫在卡片下方，沒有提示時沒有這個欄位。伺服器的處理中廣播一律帶 progress_notice，沒有提示時是
+ * null；沒帶的訊息（例如連線中斷後接回時的第一則）不動它，提示一直留到伺服器說沒有了。完成、失敗、已取消一律拿掉。
  */
 export function applyFileResult(file, data) {
+  const { progressNotice, ...restored } = connectionRestored(file);
   const next = {
-    ...connectionRestored(file),
+    ...restored,
     statusText: data.status_text,
     task_uuid: data.task_uuid,
   };
+  const notice = data.progress_notice === undefined ? progressNotice : data.progress_notice;
+  if (notice && !ENDED.includes(data.status_code)) next.progressNotice = notice;
   if (data.status_code === TASK_STATUS.COMPLETED) {
     next.status = 'completed';
     next.percent = 100;

@@ -38,8 +38,8 @@ def transcribe_audio(
     建立。資料夾不存在時 WAV 以外的音檔轉不成 WAV，去靜音會退回送原音檔。
     """
     # 查出供應商轉接器：模型不屬於這個供應商、或供應商還不能轉錄
-    # （缺權重、金鑰無效）都在這裡以明確訊息失敗，不必等去靜音跑完
-    adapter = open_provider(params.provider, params.model, params.api_keys)
+    # （缺權重、金鑰無效、選的裝置用不了）都在這裡以明確訊息失敗，不必等去靜音跑完
+    adapter = open_provider(params.provider, params.model, params.api_keys, params.device)
     try:
         progress.report("正在初始化模型...")
         logger.info(f"Starting transcription. Task ID : {task_uuid}")

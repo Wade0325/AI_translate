@@ -88,7 +88,7 @@ async def check_provider_ready(
 ):
     """設定頁的「測試」：確認現在能用這個供應商的這個模型轉錄。
 
-    要不要 API 金鑰照供應商清單的 ``requires_api_key``；怎麼確認由供應商決定（本機查顯卡與
+    要不要 API 金鑰照供應商清單的 ``requires_api_key``；怎麼確認由供應商決定（本機查裝置（顯卡或 CPU）與
     模型權重，Gemini 用金鑰連一次 API），見 :func:`app.provider.registry.check_ready`。
 
     檢查要查轉錄那台機器的供應商（``checks_transcribing_machine``），只在免安裝模式問它：
@@ -118,7 +118,7 @@ async def check_provider_ready(
                 raise HTTPException(status_code=400, detail="未提供 API 金鑰進行測試。")
             api_key = api_keys[0]
         message = await run_in_threadpool(
-            registry.check_ready, request_data.provider, request_data.model, api_key)
+            registry.check_ready, request_data.provider, request_data.model, api_key, request_data.device)
     except ValueError as e:
         # 供應商不存在、模型不屬於它，或還不能轉錄（缺顯卡、缺模型權重、金鑰無效）
         return ProviderTestResponse(success=False, message=str(e))

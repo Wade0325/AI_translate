@@ -22,6 +22,7 @@ import { LoadingOutlined } from "@ant-design/icons"
 import { ReasonText } from "@/components/disabled-reason"
 import { FailureNotice } from "@/components/FailureNotice"
 import { ConnectionNotice } from "@/components/ConnectionNotice"
+import { ProgressNotice } from "@/components/ProgressNotice"
 import { TailLossNotice } from "@/components/TailLossNotice"
 import { languages, formatLang } from "@/constants/languages"
 import { downloadFormats } from "@/constants/downloadFormats"
@@ -89,6 +90,9 @@ export function FileConfigCard({
     const failure = isError ? config.failure : null
     // 送出之後連線斷了：任務仍是處理中，標籤寫連線的狀況，原因與下一步寫在卡片下方（ConnectionNotice）
     const connection = isActive ? describeConnection(config.connection) : null
+    // 處理中的提示（例如本機用 CPU、可用的記憶體不夠時，#409）：寫在卡片下方，不被下一則進度蓋掉。連線斷了時不知道
+    // 現在的狀況，先不寫；接回之後的廣播會再帶上
+    const progressNotice = isActive && !connection ? config.progressNotice : null
 
     // 還會送出的檔案（等待中、失敗、已取消）才標出所選的模型不支援、送出時不會帶上的輸入；
     // notSentReason 是不會帶上的原因，會帶上時是 null
@@ -292,6 +296,7 @@ export function FileConfigCard({
                                     type="text"
                                     size="small"
                                     icon={<Ban size={14} />}
+                                    aria-label="取消任務"
                                     style={{ width: 28, height: 28, color: "#e05252" }}
                                 />
                             </Tooltip>
@@ -339,6 +344,7 @@ export function FileConfigCard({
 
             {failure && <FailureNotice failure={failure} />}
             {connection && <ConnectionNotice connection={config.connection} />}
+            {progressNotice && <ProgressNotice text={progressNotice} />}
             {/* 完成了，轉錄結果卻可能少了一段（#257）：寫出從哪裡起可能沒有轉錄到 */}
             {isCompleted && <TailLossNotice seconds={config.tailLossFrom} />}
 

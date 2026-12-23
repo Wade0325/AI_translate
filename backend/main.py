@@ -25,6 +25,7 @@ from app.database.session import (
     init_db, SessionLocal, traceback_without_db_details, without_db_details)
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.tasks import batch_core, older_batches
+from app.transcription.local import model_process
 from app.utils.logger import setup_logger, start_log_file, stop_log_file
 
 logger = setup_logger(__name__)
@@ -115,6 +116,8 @@ async def lifespan(app: FastAPI):
     finally:
         logger.info("應用程式正在關閉...")
         await websocket_manager.shutdown()
+        # 用 CPU 轉錄時模型在獨立的行程裡跑（#408）：先結束它們，轉錄中的任務才停得下來、記成中斷
+        model_process.stop_all()
         run_mode.close()
         stop_log_file()
 

@@ -1,11 +1,11 @@
-"""本機轉接器：在使用者自己的 NVIDIA 顯卡上轉錄。
+"""本機轉接器：在使用者自己的電腦上轉錄，用使用者選的裝置（這台電腦的顯卡或 CPU，#406）。
 
 推論本體在 :mod:`app.transcription.local.asr`，第一次轉錄時才 import：Docker 模式的
 容器 worker 與 API 不裝 transformers／CUDA，也要能列出模型能力與驗證模型。
 
 registry 認得的是 :data:`local_provider`：列模型能力不建立轉接器、不碰顯卡。
 轉接器（:class:`LocalProvider`）只在真的要轉錄的行程建立（Docker 模式的 GPU worker、
-免安裝模式），單次長度在那裡才依顯卡容量收斂。
+免安裝模式），單次長度在那裡才依裝置決定：顯卡照顯卡記憶體收斂，CPU 用固定的長度。
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ from app.provider.base import (
     ProviderInfo,
     TranscribeRequest,
 )
-from app.transcription.local import weights
+from app.transcription.local import device_menu, weights
+from app.transcription.local.cpu import CPU_SINGLE_PASS_SECONDS
+from app.transcription.local.device import Device
 from app.services.transcription.models import TranscriptionTaskResult
 
 
@@ -49,23 +51,21 @@ def _single_pass_limit_seconds(model: str) -> float:
     return get_settings().long_audio_split_threshold_seconds
 
 
-def _single_pass_seconds_on_this_gpu(model: str) -> float:
-    """這張顯卡上的單次長度：MOSS 再依顯存收斂（會 import torch）。"""
+def _single_pass_seconds_on(model: str, device: Device) -> float:
+    """在 ``device`` 上的單次長度：CPU 每台電腦都用同一個固定的長度，5 分鐘（#402 Q6、Q28，見
+    :data:`app.transcription.local.cpu.CPU_SINGLE_PASS_SECONDS`）；顯卡上的 MOSS 再依那張顯卡的顯存收斂（會 import torch）。"""
+    if not device.is_gpu:
+        return CPU_SINGLE_PASS_SECONDS
     if weights.is_moss_model(model):
         from app.transcription.local import moss
-        return moss.max_single_pass_seconds()
+        return moss.max_single_pass_seconds(device)
     return _single_pass_limit_seconds(model)
 
 
-def vram_notice(model: str | None) -> str | None:
+def vram_notice(model: str | None, gpu: weights.Gpu) -> str | None:
     """用這張顯卡轉錄這個模型時，顯卡記憶體低於最低需求的提示（#11 Q2，見
-    :func:`weights.vram_notice`）；PyTorch 用不了顯卡、顯卡不支援或記憶體夠時是 None。
-
-    單次長度和轉錄時一樣依這張顯卡收斂。查顯卡會 import torch，只在轉錄那台機器的行程呼叫。
+    :func:`weights.vram_notice`）；記憶體夠時是 None。單次長度和轉錄時一樣依這張顯卡收斂。
     """
-    gpu = weights.detect_gpu()
-    if not isinstance(gpu, weights.Gpu) or not gpu.supported:
-        return None
     if weights.is_moss_model(model):
         from app.transcription.local import moss
         seconds = moss.single_pass_seconds_for_vram(gpu.vram_gb)
@@ -109,15 +109,18 @@ def _declared_capabilities() -> Dict[str, ModelCapabilities]:
 
 
 class LocalProvider:
-    def __init__(self, model: str, api_key: str = ""):
-        # 先確認 GPU 與所選模型的權重齊備，缺什麼直接以明確訊息失敗（ValueError），
-        # 不在任務裡默默下載好幾 GB
-        weights.ensure_local_ready(model)
+    def __init__(self, model: str, api_key: str = "", device: str | None = None):
+        # 先確認選的裝置用得了、所選模型的套件與權重齊備，缺什麼直接以明確訊息失敗（ValueError），
+        # 不在任務裡默默下載好幾 GB。device 是使用者選的裝置，None 是沒選、照偵測的結果
+        option = device_menu.ensure_local_ready(model, device)
+        assert option.runs_on is not None  # 挑得出來的都是能用的裝置
+        # 本機的模型用哪個裝置、什麼精度跑，由轉接器決定、傳給 MOSS 與強制對齊
+        self._device = option.runs_on
 
     def capabilities(self) -> Dict[str, ModelCapabilities]:
-        """這台機器上的模型能力：分段轉錄照這裡的單次長度切，MOSS 依顯存收斂過。"""
+        """這台機器上的模型能力：分段轉錄照這裡的單次長度切（顯卡依它的顯存收斂過，CPU 用固定的長度）。"""
         return {model: replace(capabilities,
-                               single_pass_seconds=_single_pass_seconds_on_this_gpu(model))
+                               single_pass_seconds=_single_pass_seconds_on(model, self._device))
                 for model, capabilities in _declared_capabilities().items()}
 
     def transcribe(
@@ -127,7 +130,7 @@ class LocalProvider:
         from app.transcription.local.asr import transcribe_with_local_models
 
         return TranscriptionTaskResult.model_validate(transcribe_with_local_models(
-            audio_path, request.source_lang, progress, model=request.model))
+            audio_path, request.source_lang, progress, model=request.model, device=self._device))
 
     def release(self) -> None:
         # 模型與暫存 wav 在每次轉錄結束時就已釋放
@@ -138,7 +141,7 @@ class _LocalProviderFactory:
     """registry 認得的本機供應商：列模型能力不建立轉接器、不碰顯卡（API 行程與模型能力
     端點都會列，Docker 模式的 API 容器沒有顯卡）；呼叫它建立一個任務專用的轉接器。"""
 
-    # 在使用者自己的顯卡上轉錄，不用 API 金鑰；設定頁的「測試」查轉錄那台機器的顯卡與權重
+    # 在使用者自己的電腦上轉錄，不用 API 金鑰；設定頁的「測試」查轉錄那台機器的裝置與權重
     info = ProviderInfo(label="本機", requires_api_key=False, model_labels=MODEL_LABELS,
                         checks_transcribing_machine=True, hidden_models=HIDDEN_MODELS)
 
@@ -146,16 +149,16 @@ class _LocalProviderFactory:
     def capabilities() -> Dict[str, ModelCapabilities]:
         return _declared_capabilities()
 
-    def __call__(self, model: str, api_key: str = "") -> LocalProvider:
-        return LocalProvider(model, api_key)
+    def __call__(self, model: str, api_key: str = "", *, device: str | None = None) -> LocalProvider:
+        return LocalProvider(model, api_key, device)
 
     @staticmethod
-    def check_ready(model: str, api_key: str = "") -> str:
-        """設定頁的「測試」：和轉錄前的檢查相同，查這個行程看得到的顯卡與這個模型的模型權重，
-        不載入模型。查的是轉錄那台機器（``checks_transcribing_machine``），哪個行程能問由
-        呼叫端依執行模式決定。"""
-        gpu = weights.ensure_local_ready(model)
-        return f"本機已就緒：顯卡 {gpu.name}，{MODEL_LABELS.get(model, model)} 的模型權重都已下載"
+    def check_ready(model: str, api_key: str = "", *, device: str | None = None) -> str:
+        """設定頁的「測試」：和轉錄前的檢查相同，查這個行程看得到的裝置與這個模型的模型權重，
+        不載入模型，寫出會用哪個裝置。``device`` 是轉錄頁選的裝置，設定頁不帶（照偵測的結果）。
+        查的是轉錄那台機器（``checks_transcribing_machine``），哪個行程能問由呼叫端依執行模式決定。"""
+        option = device_menu.ensure_local_ready(model, device)
+        return f"本機已就緒：{option.label}，{MODEL_LABELS.get(model, model)} 的模型權重都已下載"
 
 
 local_provider = _LocalProviderFactory()

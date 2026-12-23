@@ -31,17 +31,24 @@ class ProviderFactory(Protocol):
 
     def capabilities(self) -> Mapping[str, ModelCapabilities]:
         """每個模型的模型能力，依畫面列出的順序；第一個是這個供應商的預設模型。"""
+        ...
 
-    def __call__(self, model: str, api_key: str) -> Provider:
-        """建立已經準備好的轉接器；還不能轉錄（缺權重、金鑰無效）時拋 ValueError。"""
+    def __call__(self, model: str, api_key: str, *, device: Optional[str] = None) -> Provider:
+        """建立已經準備好的轉接器；還不能轉錄（缺權重、金鑰無效、選的裝置用不了）時拋 ValueError。
 
-    def check_ready(self, model: str, api_key: str) -> str:
+        ``device`` 是使用者替這個任務選的裝置（GLOSSARY「裝置」）的識別，例如 ``GPU-<uuid>`` 或 ``cpu``；None 是沒選，
+        照執行的那台電腦偵測的結果。只有在那台電腦上轉錄的供應商（本機）看它，Gemini 不理會。
+        """
+        ...
+
+    def check_ready(self, model: str, api_key: str, *, device: Optional[str] = None) -> str:
         """不轉錄，確認現在能用這個模型轉錄（設定頁的「測試」）；回傳給使用者看的結果。
 
-        和查模型能力不同，這裡會碰硬體或連線；要查什麼由供應商決定：本機查顯卡與這個模型的
-        模型權重，Gemini 只用金鑰連一次 API、和模型無關。
+        和查模型能力不同，這裡會碰硬體或連線；要查什麼由供應商決定：本機查裝置與這個模型的
+        模型權重（``device`` 同 :meth:`__call__`），Gemini 只用金鑰連一次 API、和模型無關。
         還不能轉錄（缺顯卡、缺模型權重、金鑰無效）時拋 ValueError，訊息可直接顯示給使用者。
         """
+        ...
 
 
 class UnsupportedModelError(ValueError):
@@ -53,8 +60,9 @@ class UnsupportedInputError(UnsupportedModelError):
     """請求填了模型不吃的輸入（提示詞、使用者文稿）。"""
 
 
-# 順序就是畫面的順序，第一個是轉錄頁預設的供應商：本機（ADR-0003）。沒有 GPU 的電腦也一樣
-# 預設本機，轉錄頁說明原因、讓使用者自己改用 Gemini，不自動改選會上傳音檔的供應商（#11 Q1）
+# 順序就是畫面的順序，第一個是轉錄頁預設的供應商：本機（ADR-0003）。沒有可用的 NVIDIA 顯卡的電腦用 CPU 轉錄
+# （ADR-0013）；顯卡和 CPU 都用不了時也一樣預設本機，轉錄頁說明原因、讓使用者自己改用 Gemini，不自動改選會上傳
+# 音檔的供應商（#11 Q1）
 _factories: dict[str, ProviderFactory] = {"local": local_provider,
                                           "google": GeminiProvider}
 _lock = threading.Lock()
@@ -83,7 +91,7 @@ def _factory(provider: str) -> ProviderFactory:
 @dataclass(frozen=True)
 class ListedModel:
     """清單上的一個模型與它不建立轉接器就知道的模型能力。``single_pass_seconds`` 是上限：
-    實際轉錄時，轉接器在執行的機器上可能切得更短（本機依顯卡容量收斂）。"""
+    實際轉錄時，轉接器在執行的機器上可能切得更短（本機用顯卡時依顯卡容量收斂，用 CPU 時固定 5 分鐘）。"""
     model: str
     label: str
     capabilities: ModelCapabilities
@@ -135,16 +143,16 @@ def provider_info(provider: str) -> ProviderInfo:
     return _factory(provider).info
 
 
-def check_ready(provider: str, model: str, api_key: str = "") -> str:
+def check_ready(provider: str, model: str, api_key: str = "", device: Optional[str] = None) -> str:
     """設定頁的「測試」：驗證模型屬於這個供應商，再請供應商確認現在能用這個模型轉錄，
-    回傳給使用者看的結果。
+    回傳給使用者看的結果。``device`` 是轉錄頁選的裝置（見 :meth:`ProviderFactory.__call__`）。
 
     Raises:
         UnsupportedModelError: 供應商不存在，或模型不屬於它。
         ValueError: 還不能轉錄（缺顯卡、缺模型權重、API 金鑰無效）；訊息可直接顯示給使用者。
     """
     model_capabilities(provider, model)
-    return _factory(provider).check_ready(model, api_key)
+    return _factory(provider).check_ready(model, api_key, device=device)
 
 
 def model_capabilities(provider: str, model: str) -> ModelCapabilities:
@@ -198,15 +206,16 @@ def check_request(provider: str, model: str, *, prompt: Optional[str] = None,
     return CheckedRequest(provider=provider.lower(), capabilities=capabilities)
 
 
-def open_provider(provider: str, model: str, api_key: str = "") -> Provider:
-    """驗證模型屬於這個供應商，再建立一個任務專用的轉接器。
+def open_provider(provider: str, model: str, api_key: str = "", device: Optional[str] = None) -> Provider:
+    """驗證模型屬於這個供應商，再建立一個任務專用的轉接器。``device`` 是使用者替這個任務選的裝置（見
+    :meth:`ProviderFactory.__call__`）。
 
     Raises:
         UnsupportedModelError: 供應商不存在，或模型不屬於它。
-        ValueError: 供應商還不能轉錄（缺 GPU、缺模型權重、API 金鑰無效）。
+        ValueError: 供應商還不能轉錄（缺 GPU、缺模型權重、API 金鑰無效、選的裝置用不了）。
     """
     model_capabilities(provider, model)
-    return _factory(provider)(model, api_key)
+    return _factory(provider)(model, api_key, device=device)
 
 
 def open_batch_provider(provider: str, model: str, api_key: str = "") -> BatchProvider:

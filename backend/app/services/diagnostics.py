@@ -3,7 +3,7 @@
 app 不自動回傳任何東西（ADR-0005），所以排查只能靠使用者主動附上的資訊；這段文字讓使用者一鍵
 複製，自己決定貼不貼。
 
-只寫這台電腦與 app 的狀態：版本、執行模式、作業系統、Python 與主要套件、顯卡與驅動、本機模型
+只寫這台電腦與 app 的狀態：版本、執行模式、作業系統、Python 與主要套件、驅動與裝置（顯卡與 CPU）、本機模型
 的套件與模型權重、ffmpeg 與磁碟剩餘空間。去識別的做法和日誌檔相同（#231），是一開始就不拿：
 
 - **不讀資料庫**：原檔名、提示詞、轉錄結果與 API 金鑰都在資料庫裡，這裡不碰它。
@@ -20,7 +20,8 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
-from app.transcription.local import packages, weights
+from app.transcription.local import device_menu, packages, weights
+from app.transcription.local.cpu import Cpu
 from app.transcription.local.provider import vram_notice
 from app.services.environment_manifest import PACKAGES, package
 from app.utils.binaries import ffmpeg_bin
@@ -89,25 +90,29 @@ def release(system: str, reported: str, version: str) -> str:
 
 
 def local_transcription() -> Iterator[Line]:
-    """本機轉錄要的東西：驅動、顯卡、顯卡記憶體的提示、本機模型的套件與模型權重（只在免安裝模式問）。
+    """本機轉錄要的東西：驅動、PyTorch 用不了顯卡的原因、裝置選單的每一列與顯卡記憶體的提示、CPU、預設的裝置、
+    本機模型的套件與模型權重（只在免安裝模式問）。
 
-    驅動和顯卡分開問：PyTorch 用不了顯卡時，nvidia-smi 可能照樣找得到卡。用不了的原因和轉錄頁、
-    設定頁是同一份判斷（:func:`weights.detect_gpu`，#262），另外附上 PyTorch 的原始錯誤。
+    驅動和顯卡分開問：PyTorch 用不了顯卡時，nvidia-smi 可能照樣找得到卡。裝置和轉錄頁的裝置選單是同一次偵測、同一份
+    清單與同樣的文字（:func:`device_menu.detect`，#406、#407），停用的附上原因；PyTorch 用不了顯卡的原因也是同一份判斷
+    （:func:`weights.detect_gpus`，#262），另外附上 PyTorch 的原始錯誤。
     """
     yield "NVIDIA 驅動", weights.nvidia_driver_version() or "找不到 nvidia-smi"
-    gpu = weights.detect_gpu()
-    if isinstance(gpu, weights.GpuUnavailable):
-        yield "顯卡", gpu.problem
-        if gpu.detail:
-            yield "PyTorch 的錯誤", gpu.detail
-    else:
-        unsupported = "" if gpu.supported else "，目前的 PyTorch 不支援這張顯卡"
-        yield "顯卡", f"{gpu.name}（{round(gpu.vram_gb)} GB{unsupported}）"
-        notice = vram_notice(None)
+    menu = device_menu.detect(None)
+    if menu.gpu_problem is not None:
+        yield "顯卡", menu.gpu_problem.problem
+        if menu.gpu_problem.detail:
+            yield "PyTorch 的錯誤", menu.gpu_problem.detail
+    for option in menu.options:
+        yield "裝置", option.label + (f"（{option.problem}）" if option.problem else "")
+        # 跑不了的卡沒有記憶體的提示（和轉錄頁相同）
+        notice = vram_notice(None, option.gpu) if option.gpu is not None and option.available else None
         if notice:
             yield "顯卡記憶體", notice
-        if gpu.supported:
-            yield from local_packages()
+    yield "CPU", _cpu(menu.cpu)
+    yield "預設裝置", menu.default.label if menu.default is not None else "沒有能用的裝置"
+    if menu.default is not None:
+        yield from local_packages()
 
     ready = {repo: weights.repo_is_ready(repo) for repo in weights.ALL_REPOS}
     for model, repos in weights.MODEL_REPOS.items():
@@ -116,12 +121,18 @@ def local_transcription() -> Iterator[Line]:
         yield label, "已下載" if not missing else "缺少 " + "、".join(missing)
 
 
+def _cpu(cpu: Cpu) -> str:
+    """CPU 的型號與 Windows 看得到的記憶體總量（門檻看的就是它，#409）。用不了的原因寫在裝置選單的那一列，這裡不重複。"""
+    memory = "記憶體查不到" if cpu.shown_memory_gb is None else f"Windows 看得到的記憶體 {cpu.shown_memory_gb:.1f} GB"
+    return f"{cpu.name}，{memory}"
+
+
 def local_packages() -> Iterator[Line]:
     """本機模型要用的套件匯入不匯入得了（#311），和轉錄頁的就緒檢查是同一份判斷
     （:mod:`app.transcription.local.packages`）；載入失敗時另外附上原始錯誤，和 PyTorch 的錯誤一樣。
 
-    和就緒檢查一樣排在顯卡之後：顯卡用不了時不問。匯入要載入 transformers 與模型的程式，沒有
-    顯卡的電腦（多半只用 Gemini）不必為了複製診斷資訊多花這些時間與記憶體。
+    和就緒檢查一樣排在裝置之後：顯卡和 CPU 都用不了時不問。匯入要載入 transformers 與模型的程式，本機
+    不能用的電腦（多半只用 Gemini）不必為了複製診斷資訊多花這些時間與記憶體。
     """
     every_package = dict.fromkeys(p for found in packages.MODEL_PACKAGES.values() for p in found)
     unavailable = [result for result in map(packages.check, every_package)

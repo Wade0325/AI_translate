@@ -5,7 +5,9 @@
 兩邊的 manifest（``transcribe`` 寫的，環境由 ``backend/app/services/environment_manifest.py`` 記錄），
 有一項不能直接比就不下回歸判定，提醒先重建基準。
 
-逐項比對：模型（供應商與模型）、顯卡（名稱與顯存）、驅動、套件版本、模型權重的 revision 與設定。
+逐項比對：模型（供應商與模型）、顯卡（名稱與顯存）、驅動、用 CPU 轉錄時的 CPU（型號、執行緒數、精度與單次長度，
+#406）、套件版本、模型權重的 revision 與設定。manifest 沒有記 CPU（用顯卡，或加上裝置之前的 manifest）時沒有 CPU
+這一項，舊的顯卡基準照樣能比。
 
 - 評測集的每個音檔各有一份 manifest，同一邊的每一份也要相同：基準分兩天跑、中間更新了驅動，一樣不能比。
 - 沒有記錄或讀不到的項目（例如舊的 manifest 沒有驅動）當成不能比：確認不了相同，就不下判定。
@@ -218,9 +220,11 @@ def _leaves(manifest: dict[str, Any]) -> Iterator[tuple[str, _Value]]:
     environment = manifest.get("environment")
     environment = environment if isinstance(environment, dict) else {}
     gpu = environment.get("gpu", _UNRECORDED)
+    cpu = environment.get("cpu")
     if gpu is None:
-        yield "顯卡", _Value("none", "沒有顯卡")
-        yield "驅動", _Value("none", "沒有顯卡")
+        unused = "沒有用顯卡" if isinstance(cpu, dict) else "沒有顯卡"
+        yield "顯卡", _Value("none", unused)
+        yield "驅動", _Value("none", unused)
     elif isinstance(gpu, dict) and gpu.get("name"):
         card = {"name": gpu["name"], "vram_gb": gpu.get("vram_gb")}
         yield "顯卡", _Value(_key(card), f"{gpu['name']}（{gpu.get('vram_gb')} GB）")
@@ -233,6 +237,9 @@ def _leaves(manifest: dict[str, Any]) -> Iterator[tuple[str, _Value]]:
     else:
         yield "顯卡", _UNRECORDED
         yield "驅動", _UNRECORDED
+    if isinstance(cpu, dict):
+        yield "CPU", _Value(_key(cpu), f"{cpu.get('name')}（{cpu.get('threads')} 執行緒，{cpu.get('dtype')}，"
+                                     f"單次 {cpu.get('single_pass_seconds', 0):g} 秒）")
 
     yield from _category(environment, "packages", "套件", _package)
     yield from _category(environment, "model_revisions", "模型權重",

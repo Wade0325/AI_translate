@@ -28,6 +28,8 @@ class ProviderTestRequest(BaseModel):
     provider: str
     api_keys: List[str] = Field(..., alias="apiKeys")
     model: str = Field(..., alias="model")
+    # 轉錄頁選的本機裝置（GLOSSARY「裝置」，例如 cpu）；設定頁沒有裝置選單，不帶，照偵測的結果（#406）
+    device: Optional[str] = None
 
 
 class ModelConfigurationSchema(BaseModel):
@@ -71,6 +73,9 @@ class WebSocketTranscriptionRequest(BaseModel):
     speaker_count: SpeakerCount = speakers.DEFAULT
     service_tier: Optional[str] = None  # 'flex' 啟用 Flex 推論
     session_id: Optional[str] = None  # 同一次 Start 的任務群組 ID
+    # 轉錄頁選的本機裝置（GLOSSARY「裝置」，例如 GPU-<uuid> 或 cpu，#406）；不是本機、Docker 模式或沒選時省略，
+    # 照轉錄那台電腦偵測的結果
+    device: Optional[str] = None
 
 
 class BatchFileItem(BaseModel):

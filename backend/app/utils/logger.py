@@ -89,6 +89,13 @@ class DailyLogFile(logging.Handler):
         self._folder: Optional[Path] = None
         self._day: Optional[date] = None
         self._stream: Optional[TextIO] = None
+        self._forward: Optional[Callable[[dict], None]] = None
+
+    def forward(self, send: Callable[[dict], None]) -> None:
+        """不寫檔，把每筆 log 交給 ``send``：跑模型的子行程用（#408），伺服器拿到後交給它自己的日誌檔
+        （``logging.makeLogRecord`` 還原，再 :meth:`handle`）。日誌檔只由伺服器一個行程寫，兩個行程不會同時附加
+        到同一個檔。交出去的是 :func:`portable_record`。"""
+        self._forward = send
 
     def start(self, folder: Path) -> None:
         """開始寫進 ``folder``（不存在就建立），並刪掉超過保留天數的日誌檔。"""
@@ -114,6 +121,12 @@ class DailyLogFile(logging.Handler):
             self.release()
 
     def emit(self, record: logging.LogRecord) -> None:
+        if self._forward is not None:
+            try:
+                self._forward(portable_record(record))
+            except Exception:
+                self.handleError(record)
+            return
         if self._folder is None:
             return
         try:
@@ -157,6 +170,21 @@ class DailyLogFile(logging.Handler):
             self._stream.close()
         self._stream = None
         self._day = None
+
+
+_PORTABLE_FIELDS = ("name", "levelno", "levelname", "pathname", "filename", "module", "lineno", "funcName",
+                    "created", "msecs", "relativeCreated", "thread", "threadName", "processName", "process",
+                    "stack_info")
+
+
+def portable_record(record: logging.LogRecord) -> dict:
+    """一筆 log 改寫成可以傳給別的行程的 dict（只有字串與數字）：訊息先套好參數，例外的 traceback 先寫成文字
+    （traceback 物件傳不過去）。對方用 ``logging.makeLogRecord`` 還原，格式化出來和原本的一樣。"""
+    portable = {field: getattr(record, field, None) for field in _PORTABLE_FIELDS}
+    exc_text = record.exc_text
+    if record.exc_info and not exc_text:
+        exc_text = logging.Formatter().formatException(record.exc_info)
+    return {**portable, "msg": record.getMessage(), "args": None, "exc_info": None, "exc_text": exc_text}
 
 
 LOG_FILE = DailyLogFile()

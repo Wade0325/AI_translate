@@ -72,6 +72,20 @@ def db_session(test_engine):
 
 # ─── 3. 執行模式 ─────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def system_power():
+    """系統的電源要求與寬限時間的計時器換成假的（#411，見 tests/support/fake_system_power.py）：每個測試的
+    行程都接上它，測試不會真的向 Windows 提出電源要求，看得到現在有沒有在要求系統不要自動睡眠，寬限時間
+    由測試明確結束。"""
+    from app.runtime import keep_awake
+    from tests.support.fake_system_power import FakeSystemPower
+
+    fake = FakeSystemPower()
+    previous = keep_awake.use(keep_awake.KeepAwake(fake, later=fake.later, every=fake.every))
+    yield fake
+    keep_awake.use(previous)
+
+
 @pytest.fixture
 def in_process_run_mode(request):
     """換上行程內轉接器（免安裝模式），測試結束後還原並關閉。
@@ -289,14 +303,33 @@ def fake():
 
 
 @pytest.fixture(autouse=True)
-def gpu_asked_afresh():
-    """每個測試重新問顯卡：任務記轉錄環境時，同一個行程只問一次顯卡（#343），前一個測試換上的假 torch
-    問到的顯卡不留給下一個測試。"""
+def test_cpu(monkeypatch):
+    """測試不看跑測試那台電腦的 CPU 與記憶體（#406）：裝置選單的 CPU 一律是一顆記憶體 32 GB 的「Test CPU」，CI 的
+    runner 與開發的電腦結果相同。要別的 CPU（例如記憶體不夠）的測試自己再換 ``cpu.detect``。CPU 的結構也一樣
+    （#408）：6 顆效能核心加 4 顆節能核心，見 tests/support/fake_cpu.py。"""
+    from tests.support import fake_cpu
+
+    fake_cpu.install(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def no_display_adapters(monkeypatch):
+    """測試不讀跑測試那台電腦的 Windows 顯示卡清單（#407）：裝置選單沒有 Intel、AMD 顯卡那幾列，CI 的 runner 與開發的
+    電腦結果相同。要列出它們的測試自己再換 ``displays.detect``。"""
+    from app.transcription.local import displays
+
+    monkeypatch.setattr(displays, "detect", lambda: ())
+
+
+@pytest.fixture(autouse=True)
+def driver_version_asked_afresh():
+    """每個測試重新問 NVIDIA 驅動的版本：任務記轉錄環境時，同一個行程只問一次驅動（#343），前一個測試換上的假
+    nvidia-smi 問到的版本不留給下一個測試。"""
     from app.services import environment_manifest
 
-    environment_manifest.forget_gpu()
+    environment_manifest.forget_driver_version()
     yield
-    environment_manifest.forget_gpu()
+    environment_manifest.forget_driver_version()
 
 
 @pytest.fixture(autouse=True)

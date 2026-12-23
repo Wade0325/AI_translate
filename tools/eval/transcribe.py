@@ -1,6 +1,6 @@
 """``python -m tools.eval transcribe``：跑正式的轉錄路徑，輸出轉錄結果（LRC）與 manifest。
 
-和 eval、selftest 不同，這條指令會讀音檔、用顯卡：直接呼叫轉錄任務用的
+和 eval、selftest 不同，這條指令會讀音檔、用顯卡或 CPU（``--device``，和轉錄頁的裝置選單同一個選項，#406）：直接呼叫轉錄任務用的
 ``app.transcription.pipeline.transcribe_audio``（去靜音、分段轉錄、所選的供應商轉接器），
 不經 API、任務佇列與資料庫，所以不必啟動 Docker 或前端。設定和應用程式讀同一份。
 
@@ -8,8 +8,18 @@
 也照引擎寫的存（#395 拿掉了 OpenCC 的繁體輸出）。
 
 只跑不需要 API 金鑰的供應商（本機），音檔不離開這台電腦。manifest 只記數字與環境
-（commit、套件版本、顯卡、模型權重的 revision、設定、耗時），不記任何轉錄文字，可以貼進 PR；
+（commit、套件版本、用的裝置、模型權重的 revision、設定、耗時），不記任何轉錄文字，可以貼進 PR；
 轉錄結果的 LRC 交給 ``python -m tools.eval eval`` 計分。
+
+用 CPU 時 MOSS 與強制對齊各在獨立的行程裡跑（#408），``run.processes`` 照結束的順序記每個行程：``name``（MOSS 或
+強制對齊）、``succeeded``、``seconds``、``threads``（子行程裡 torch 實際開的執行緒數），以及記憶體峰值：
+
+- ``peak_private_working_set_gb``：私人工作集（工作管理員「記憶體（私人工作集）」那一欄，只有這個行程用的實體
+  記憶體），每 0.2 秒取樣一次的最大值；#404 的記憶體門檻照它算。較舊的 Windows 讀不到時是 null。
+- ``peak_working_set_gb``：工作集，作業系統記的確切峰值，含映射進來的模型檔，比私人工作集多。
+- ``peak_commit_gb``：認可大小，作業系統記的確切峰值，行程要過的記憶體（實體記憶體加分頁檔）。
+
+GB 是 2^30 位元組。用顯卡時沒有 ``processes``，照舊記峰值顯存。
 """
 
 from __future__ import annotations
@@ -55,10 +65,14 @@ def cmd_transcribe(args) -> int:
 
     _import_backend()
     from app.provider.base import LOCAL_QUEUE
+    from app.transcription.local.device_menu import CPU_ID
 
     provider, model, capabilities = _resolve_model(args.provider, args.model)
-    if capabilities.queue == LOCAL_QUEUE:
-        devices = os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+    # 選 CPU 時不必停掉其他用顯卡的工作，也不必藏起其他顯卡（#406）
+    if capabilities.queue == LOCAL_QUEUE and args.device != CPU_ID:
+        # 只留一張顯卡：沒選時是第一張；--device 選了一張（GPU-<UUID>）時是那一張，CUDA 認得這個寫法（#407）。留下的那張在
+        # 這個行程裡是 torch 的 0 號，峰值顯存（_peak_vram_gb）讀目前的裝置就是它。使用者自己設了照用
+        devices = os.environ.setdefault("CUDA_VISIBLE_DEVICES", args.device or "0")
         if "," in devices:
             raise UsageError(f"CUDA_VISIBLE_DEVICES={devices} 指定了不只一張顯卡；"
                              f"評測一次只用一張，例如設成 0。")
@@ -83,15 +97,15 @@ def cmd_transcribe(args) -> int:
     # 音檔轉不成 WAV，去靜音會悄悄退回送原音檔，結果就和應用程式不同
     get_settings().temp_uploads_path.mkdir(parents=True, exist_ok=True)
     speaker_count = from_column(args.speakers)
-    run = _run(audio, provider, model, args.language, speaker_count, transcript, duration)
+    run = _run(audio, provider, model, args.language, speaker_count, transcript, duration, args.device)
     manifest = {
         "command": "transcribe",
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "request": {"provider": provider, "model": model, "language": args.language,
-                    "speaker_count": speaker_count},
+                    "speaker_count": speaker_count, "device": args.device},
         "audio": {"file": audio.name, "sha256": _sha256(audio), "duration_seconds": duration},
         "code": code,
-        "environment": environment_manifest.describe(provider, model),
+        "environment": environment_manifest.describe(provider, model, args.device),
         "run": run,
         "outputs": {"transcript": transcript.name if run["success"] else None},
     }
@@ -141,19 +155,24 @@ def _resolve_model(provider: str, model: str | None):
 
 
 def _run(audio: Path, provider: str, model: str, language: str, speaker_count: str | int,
-         transcript: Path, duration: float | None) -> dict[str, Any]:
+         transcript: Path, duration: float | None, device: str | None = None) -> dict[str, Any]:
     """轉錄一次，成功時寫出 LRC；回傳 manifest 的 run 區塊。``speaker_count`` 是說話者人數（``"auto"`` 或
-    1 到 8），``duration`` 是音檔長度（秒），算 RTF 用。"""
+    1 到 8），``duration`` 是音檔長度（秒），算 RTF 用；``device`` 是 --device（None 是照偵測的結果）。"""
     from app.celery.models import TranscriptionTaskParams
     from app.provider.base import ProgressAndCancel
     from app.services import output_format
     from app.transcription.pipeline import transcribe_audio
+    from app.provider.base import LOCAL_QUEUE
+    from app.provider.registry import model_capabilities
+    from app.runtime import keep_awake
+    from app.transcription.local import model_process
+    from app.transcription.local.device_menu import CPU_ID
 
     task_id = f"eval-{uuid.uuid4().hex[:12]}"
     params = TranscriptionTaskParams(
         file_path=str(audio), provider=provider, model=model, api_keys="",
         source_lang=language, speaker_count=speaker_count, original_filename=audio.name,
-        client_id="tools.eval", file_uid=task_id)
+        client_id="tools.eval", file_uid=task_id, device=device)
     start = time.perf_counter()
     reports: list[tuple[float, str]] = [(0.0, FIRST_STAGE)]
     progress = ProgressAndCancel(
@@ -162,29 +181,43 @@ def _run(audio: Path, provider: str, model: str, language: str, speaker_count: s
 
     error = None
     segments = 0
-    try:
-        result = transcribe_audio(params, task_id, audio, progress)
-    except Exception as e:
-        error = f"{type(e).__name__}: {e}"
-    else:
-        if result.success and result.segments:
-            segments = len(result.segments)
-            # newline=""：和應用程式下載的 LRC 一樣只用 LF，Windows 上也不換成 CRLF
-            transcript.write_text(output_format.for_result(result).lrc, encoding="utf-8",
-                                  newline="")
+    # 用本機的模型轉錄時不讓電腦自動睡眠，規則和應用程式的任務相同（#411）：在 CPU 上轉完評測集要好幾小時
+    local = model_capabilities(provider, model).queue == LOCAL_QUEUE
+    release = keep_awake.hold() if local else None
+    # 用 CPU 時 MOSS 與強制對齊各在獨立的行程裡跑（#408）：每個行程結束時記一筆
+    with model_process.recording() as processes:
+        try:
+            result = transcribe_audio(params, task_id, audio, progress)
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
         else:
-            error = result.text or "沒有轉錄出任何片段"
+            if result.success and result.segments:
+                segments = len(result.segments)
+                # newline=""：和應用程式下載的 LRC 一樣只用 LF，Windows 上也不換成 CRLF
+                transcript.write_text(output_format.for_result(result).lrc, encoding="utf-8",
+                                      newline="")
+            else:
+                error = result.text or "沒有轉錄出任何片段"
+        finally:
+            if release is not None:
+                release()
     seconds = time.perf_counter() - start
-    return {
+    # 選 CPU 時沒有用到顯卡：PyTorch 照樣看得到顯卡，問了只會拿到 0
+    on_the_gpu = device != CPU_ID
+    run: dict[str, Any] = {
         "success": error is None,
         "error": error,
         "segments": segments,
         "seconds": round(seconds, 3),
         "rtf": round(seconds / duration, 4) if duration else None,
-        "peak_vram_gb": _peak_vram_gb(),
-        "peak_vram_allocated_gb": _peak_vram_gb("max_memory_allocated"),
+        "peak_vram_gb": _peak_vram_gb() if on_the_gpu else None,
+        "peak_vram_allocated_gb": _peak_vram_gb("max_memory_allocated") if on_the_gpu else None,
         "stages": _stages(reports, end=seconds),
     }
+    if processes:
+        # 沒有起跑模型的行程時（用顯卡、雲端的模型）不加，manifest 和以前一樣
+        run["processes"] = processes
+    return run
 
 
 def _stages(reports: list[tuple[float, str]], end: float) -> list[dict[str, Any]]:

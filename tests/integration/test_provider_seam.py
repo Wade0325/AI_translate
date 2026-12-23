@@ -35,6 +35,7 @@ from app.transcription.local import weights
 from app.runtime import run_mode
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Empty, Fail, Listen, ServedAs
+from tests.support import fake_cpu
 from tests.support.fake_torch import RTX_4080, fake_torch
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.synthetic_video import stream_types
@@ -357,6 +358,16 @@ class TestSingleFileTask:
         # 沒超過單次能處理的長度：整個語音視圖一次送進供應商
         assert len(fake.calls) == 1
 
+    def test_the_chosen_device_reaches_the_provider(self, api, fake):
+        # 轉錄頁選的裝置（#406）一路帶到建立轉接器：本機照它決定用顯卡還是 CPU
+        assert codes(transcribe(api, "uid-device", device="cpu"))[-1] == TaskStatus.COMPLETED
+        assert fake.devices == ["cpu"]
+
+    def test_without_a_device_the_provider_decides(self, api, fake):
+        # 沒帶裝置（Docker 模式、研究區的回歸比對、改版前的畫面）：照轉錄那台電腦偵測的結果
+        transcribe(api, "uid-no-device")
+        assert fake.devices == [None]
+
     def test_result_counts_the_speakers_in_the_segments(self, api, fake):
         # 結果頁的說話者人數是轉錄結果裡實際出現的說話者編號（S0、S1 兩位），不是使用者填的人數（#13 Q1）
         assert transcribe(api, "uid-speakers")[-1]["result"]["speaker_count"] == 2
@@ -448,6 +459,25 @@ class TestSingleFileTask:
         texts = [m["status_text"] for m in messages]
         assert texts.index("假供應商：上傳中") < texts.index("假供應商：轉錄中") < len(texts) - 1
         assert messages[texts.index("假供應商：轉錄中")]["status_code"] == TaskStatus.PROCESSING
+
+    def test_a_notice_rides_along_with_every_progress_until_the_provider_takes_it_away(self, api, fake):
+        # 進度只顯示最新一則：只報一次的提示會被下一則蓋掉。轉接器設的提示（例如用 CPU、可用的記憶體不夠時，#409）
+        # 跟著之後的每一則處理中的廣播，這一段結束、轉接器拿掉之後就不帶
+        fake.notice = "其他程式佔用了很多記憶體"
+        fake.reports = ["假供應商：上傳中", "假供應商：轉錄中"]
+        messages = transcribe(api, "uid-notice")
+
+        texts = [m["status_text"] for m in messages]
+        first, last = texts.index("假供應商：上傳中"), texts.index("假供應商：轉錄中")
+        assert [m.get("progress_notice") for m in messages[first:last + 1]] == ["其他程式佔用了很多記憶體"] * 2
+        # 轉接器設提示之前與拿掉之後，任務的處理中廣播明確寫沒有提示（None）：畫面收到沒帶這個欄位的訊息（例如連線
+        # 中斷後接回時的第一則）時提示照樣留著，要靠這個才拿得掉
+        others = [m for m in (*messages[:first], *messages[last + 1:])
+                  if m["status_code"] == TaskStatus.PROCESSING and m["status_text"] != QUEUED_TEXT]
+        assert others and all(m["progress_notice"] is None for m in others)
+        # 結束的宣告不帶：畫面在完成、失敗、取消時一律拿掉
+        assert messages[-1]["status_code"] == TaskStatus.COMPLETED
+        assert "progress_notice" not in messages[-1]
 
 
 # ─── 去靜音：語音視圖（#111） ───────────────────────────────────────────────
@@ -2673,6 +2703,22 @@ def test_a_local_task_records_its_environment_but_no_prompt(api, local_fake, db_
     assert "model_versions" not in environment
     assert prompt is None
     assert user_text_attached is False
+
+
+def test_a_local_task_on_the_cpu_records_the_cpu(api, local_fake, db_session, monkeypatch):
+    # 有顯卡的電腦選 CPU（#406）：轉錄環境記用的 CPU，不記沒用到的顯卡
+    fake_torch(monkeypatch, card=RTX_4080)
+    local_fake.script = list(SCRIPT)
+
+    end = transcribe(api, "uid-local-cpu-environment", provider="local", model=weights.MOSS_ALIGN,
+                     device="cpu")[-1]
+
+    assert end["status_code"] == TaskStatus.COMPLETED
+    environment, _, _ = started_fields(db_session, end["task_uuid"])
+    assert environment["gpu"] is None
+    # 執行緒數是跑模型的行程會用的（#408：效能核心數，tests/conftest.py 的 Test CPU 是 6）
+    assert environment["cpu"] == {"name": "Test CPU", "threads": fake_cpu.PERFORMANCE_CORES, "dtype": "float32",
+                                  "single_pass_seconds": 300.0}
 
 
 def test_a_task_cancelled_in_the_queue_records_no_environment(api, fake, db_session):
