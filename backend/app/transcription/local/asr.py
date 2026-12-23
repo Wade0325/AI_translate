@@ -211,11 +211,11 @@ def _set_notice_if_memory_is_low(progress: ProgressAndCancel, device: Device) ->
     （#404）。用顯卡時不看。"""
     if device.is_gpu:
         return False
-    available = cpu.memory().available_gb
-    if not cpu.available_memory_is_low(available):
+    memory = cpu.memory()
+    if not memory.available_is_low:
         return False
-    assert available is not None  # 查不到時不算不夠
-    logger.info(f"可用的記憶體 {cpu.rounded_down(available):.1f} GB，低於 {cpu.CPU_LOW_AVAILABLE_MEMORY_GB} GB："
+    assert memory.available_gb is not None  # 查不到時不算不夠
+    logger.info(f"可用的記憶體 {cpu.rounded_down(memory.available_gb):.1f} GB，低於 {cpu.CPU_LOW_AVAILABLE_MEMORY_GB} GB："
                 "提示其他程式佔用了很多記憶體，照樣轉")
     progress.set_notice(LOW_MEMORY_NOTICE)
     return True

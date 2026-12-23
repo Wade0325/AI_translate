@@ -42,14 +42,9 @@ CPU_NOMINAL_MEMORY_GB = 16
 只寫給人看。真正的門檻是 Windows 看得到的 :data:`CPU_MIN_VISIBLE_MEMORY_GB`。"""
 
 CPU_LOW_AVAILABLE_MEMORY_GB = 6.5
-"""每段開始前可用的記憶體（:attr:`Memory.available_gb`）低於這個數字時，進度提示其他程式佔用了很多記憶體，照樣轉
+"""每段開始前可用的記憶體（:attr:`Memory.available_gb`）低於這個數字時（:attr:`Memory.available_is_low`），進度提示其他程式佔用了很多記憶體，照樣轉
 （Q20）。放得下 MOSS 的行程 5 分鐘一段的峰值（6.27～6.35 GB，說話的密度差兩倍多也一樣）：那時 MOSS 的行程還沒起，
 伺服器與瀏覽器已經算在用掉的裡面。強制對齊的行程比較小，不另外看。"""
-
-
-def available_memory_is_low(available_gb: float | None) -> bool:
-    """每段開始前可用的記憶體不夠：低於 :data:`CPU_LOW_AVAILABLE_MEMORY_GB`；查不到時不算（不知道的不提示）。"""
-    return available_gb is not None and available_gb < CPU_LOW_AVAILABLE_MEMORY_GB
 
 
 def rounded_down(gb: float) -> float:
@@ -229,6 +224,11 @@ class Memory:
     """Windows 看得到的總量（``ullTotalPhys``）：扣掉內顯等硬體保留的部分，標示 16 GB 的電腦約 15.7；查不到時是 None。"""
     available_gb: float | None
     """現在可用的量（``ullAvailPhys``）；查不到時是 None。"""
+
+    @property
+    def available_is_low(self) -> bool:
+        """每段開始前可用的記憶體不夠：低於 :data:`CPU_LOW_AVAILABLE_MEMORY_GB`；查不到時不算（不知道的不提示）。"""
+        return self.available_gb is not None and self.available_gb < CPU_LOW_AVAILABLE_MEMORY_GB
 
 
 def memory() -> Memory:
