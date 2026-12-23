@@ -5,7 +5,7 @@ import { cpuNotice, usesCpu } from "@/utils/localDevices"
 const { Text } = Typography
 
 /**
- * 轉錄頁選 CPU 時的說明（#410、#402 Q11）：比顯卡慢很多、大約要多久；正在用電池時加一句建議接上電源，接上之後自己消失。
+ * 轉錄頁選 CPU 時的說明（#410、#402 Q11）：比顯卡慢很多；正在用電池時加一句建議接上電源，接上之後自己消失。
  * 選顯卡、沒有裝置選單時不顯示，也不問電源狀態。readiness 是就緒檢查的回應（context 的 localReadiness），device 是選單上
  * 實際用的裝置。
  *
