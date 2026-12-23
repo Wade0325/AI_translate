@@ -14,6 +14,7 @@ import pytest
 
 from app.core.error_codes import ErrorCode, describe
 from app.transcription.local import device_menu, weights
+from app.transcription.local.displays import PciLocation
 from tests.support.fake_torch import (
     CARD_UUID,
     DLL_LOAD_FAILED,
@@ -55,7 +56,7 @@ class TestUsableGpu:
         calls = fake_torch(monkeypatch, card=RTX_4080)
 
         assert weights.detect_gpus() == (weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID,
-                                                     index=0, pci_bus=1, pci_device=0),)
+                                                     index=0, pci=PciLocation(1, 0)),)
         device = device_menu.ensure_local_ready()
 
         # 識別用 torch 的 UUID：插拔別的顯卡、改 CUDA_VISIBLE_DEVICES 都不變（#406）
@@ -74,9 +75,9 @@ class TestSeveralCards:
 
         # GTX 980（Maxwell，運算能力 5.2）不在 torch 2.8.0+cu128 的清單裡
         assert weights.detect_gpus() == (
-            weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID, index=0, pci_bus=1, pci_device=0),
+            weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid=CARD_UUID, index=0, pci=PciLocation(1, 0)),
             weights.Gpu("NVIDIA GeForce GTX 980", 4.0, False, uuid="0f6e9a51-3c2d-4b7a-8e19-6d5c4b3a2f10", index=1,
-                        pci_bus=2, pci_device=0))
+                        pci=PciLocation(2, 0)))
 
 
 class TestHiddenGpus:

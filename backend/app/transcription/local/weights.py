@@ -17,6 +17,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Callable, TypeVar
 
 from app.core.config import get_settings
+from app.transcription.local.displays import PciLocation
 from app.utils.commands import command_output
 from app.utils.logger import setup_logger
 
@@ -220,10 +221,9 @@ class Gpu:
     裝置的識別用它（:attr:`app.transcription.local.device_menu.DeviceOption.id`），不用會變的編號。"""
     index: int = 0
     """torch 的編號：轉錄時用 ``cuda:<index>``。照 torch 的順序（預設是最快的在前），和 nvidia-smi 的順序不一定相同。"""
-    pci_bus: int | None = None
-    """PCI 匯流排的編號（``pci_bus_id``）：和 Windows 的顯示卡清單對出同一張卡；查不到時是 None。"""
-    pci_device: int | None = None
-    """PCI 裝置的編號（``pci_device_id``）。"""
+    pci: PciLocation | None = None
+    """PCI 上的位置（torch 的 ``pci_bus_id``、``pci_device_id``）：和 Windows 的顯示卡清單對出同一張卡；有一個查不到時
+    是 None。"""
 
 
 class LocalNotReady(ValueError):
@@ -365,13 +365,13 @@ def _card(torch: ModuleType, index: int, arch_list: list[str]) -> Gpu:
     card = torch.cuda.get_device_properties(index)
     return Gpu(name=str(card.name), vram_gb=round(card.total_memory / 2**30, 1),
                supported=arch_supported(torch.cuda.get_device_capability(index), arch_list),
-               uuid=str(getattr(card, "uuid", "") or ""), index=index,
-               pci_bus=_number(getattr(card, "pci_bus_id", None)),
-               pci_device=_number(getattr(card, "pci_device_id", None)))
+               uuid=str(getattr(card, "uuid", "") or ""), index=index, pci=_pci_location(card))
 
 
-def _number(value: object) -> int | None:
-    return value if isinstance(value, int) else None
+def _pci_location(card: object) -> PciLocation | None:
+    """torch 回報的 PCI 位置；匯流排或裝置的編號有一個查不到時是 None。"""
+    bus, device = getattr(card, "pci_bus_id", None), getattr(card, "pci_device_id", None)
+    return PciLocation(bus, device) if isinstance(bus, int) and isinstance(device, int) else None
 
 
 def _cuda_failed(error: BaseException, cuda: str | None) -> GpuUnavailable:

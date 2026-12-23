@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.database.models import TranscriptionLog
 from app.transcription.local import cpu, displays, packages, weights
-from app.transcription.local.displays import DisplayAdapter
+from app.transcription.local.displays import DisplayAdapter, PciLocation
 from app.services import diagnostics
 
 URL = "/api/v1/diagnostics"
@@ -212,11 +212,11 @@ class TestStandalone:
     def test_every_device_of_the_menu_on_its_own_line(self, client, machine, standalone, monkeypatch):
         # 和轉錄頁的裝置選單同一份清單、同樣的文字（#407）；顯卡記憶體的提示接在那張卡的下一行
         machine["gpu"] = (
-            weights.Gpu("NVIDIA GeForce RTX 4090", 24.0, True, uuid="4090", index=0, pci_bus=1, pci_device=0),
-            weights.Gpu("NVIDIA GeForce RTX 3050", 6.0, True, uuid="3050", index=1, pci_bus=2, pci_device=0))
+            weights.Gpu("NVIDIA GeForce RTX 4090", 24.0, True, uuid="4090", index=0, pci=PciLocation(1, 0)),
+            weights.Gpu("NVIDIA GeForce RTX 3050", 6.0, True, uuid="3050", index=1, pci=PciLocation(2, 0)))
         monkeypatch.setattr(displays, "detect", lambda: (
-            DisplayAdapter("NVIDIA GeForce RTX 4090", "nvidia", pci_bus=1, pci_device=0),
-            DisplayAdapter("Intel UHD Graphics 770", "intel", pci_bus=0, pci_device=2)))
+            DisplayAdapter("NVIDIA GeForce RTX 4090", "nvidia", pci=PciLocation(1, 0)),
+            DisplayAdapter("Intel UHD Graphics 770", "intel", pci=PciLocation(0, 2))))
 
         lines = report(client).splitlines()
 
@@ -239,7 +239,7 @@ class TestStandalone:
             "更新驅動後重新開啟 Mimiji，或改用 Gemini",
             card_problem="NVIDIA 顯卡驅動太舊（目前 472.12，需要 572.61 以上），更新驅動後重新開啟 Mimiji")
         monkeypatch.setattr(displays, "detect", lambda: (
-            DisplayAdapter("NVIDIA GeForce GTX 1060 6GB", "nvidia", pci_bus=1, pci_device=0),))
+            DisplayAdapter("NVIDIA GeForce GTX 1060 6GB", "nvidia", pci=PciLocation(1, 0)),))
 
         lines = report(client).splitlines()
 

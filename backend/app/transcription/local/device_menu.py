@@ -200,11 +200,11 @@ def _display_options(displays: Sequence[DisplayAdapter], cards: Sequence[Gpu],
 
 
 def _same_card(adapter: DisplayAdapter, card: Gpu) -> bool:
-    """Windows 的清單上的這張顯卡就是 PyTorch 看得到的 ``card``：照 PCI 的匯流排與裝置編號對（兩邊的順序不一定相同）；
-    有一邊查不到 PCI 位置時照名稱對。"""
-    if None in (adapter.pci_bus, adapter.pci_device, card.pci_bus, card.pci_device):
+    """Windows 的清單上的這張顯卡就是 PyTorch 看得到的 ``card``：照 PCI 的位置對（兩邊的順序不一定相同）；有一邊查不到
+    PCI 位置時照名稱對。"""
+    if adapter.pci is None or card.pci is None:
         return adapter.name == card.name
-    return (adapter.pci_bus, adapter.pci_device) == (card.pci_bus, card.pci_device)
+    return adapter.pci == card.pci
 
 
 def _display_option(number: int, adapter: DisplayAdapter, problem: str) -> DeviceOption:

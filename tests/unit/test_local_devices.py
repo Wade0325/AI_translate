@@ -9,7 +9,7 @@ import pytest
 from app.transcription.local import cpu, device_menu, weights
 from app.transcription.local.cpu import Cpu
 from app.transcription.local.device import Device
-from app.transcription.local.displays import DisplayAdapter
+from app.transcription.local.displays import DisplayAdapter, PciLocation
 
 REAL_DETECT = cpu.detect
 """真的偵測：tests/conftest.py 的 ``test_cpu`` 在每個測試把 ``cpu.detect`` 換成假的，這裡在換之前先留著。"""
@@ -24,11 +24,11 @@ DESKTOP = Cpu("Intel Core i7-12700K", memory_gb=64.0)
 LAPTOP = Cpu("Intel Core i5-1135G7", memory_gb=16.0)
 
 # Windows 的顯示卡清單上的顯卡（app.transcription.local.displays）
-UHD_770 = DisplayAdapter("Intel UHD Graphics 770", "intel", pci_bus=0, pci_device=2)
-IRIS_XE = DisplayAdapter("Intel Iris Xe Graphics", "intel", pci_bus=0, pci_device=2)
-RADEON = DisplayAdapter("AMD Radeon Graphics", "amd", pci_bus=4, pci_device=0)
-WINDOWS_4080 = DisplayAdapter("NVIDIA GeForce RTX 4080 SUPER", "nvidia", pci_bus=1, pci_device=0)
-GTX_1060 = DisplayAdapter("NVIDIA GeForce GTX 1060 6GB", "nvidia", pci_bus=2, pci_device=0)
+UHD_770 = DisplayAdapter("Intel UHD Graphics 770", "intel", pci=PciLocation(0, 2))
+IRIS_XE = DisplayAdapter("Intel Iris Xe Graphics", "intel", pci=PciLocation(0, 2))
+RADEON = DisplayAdapter("AMD Radeon Graphics", "amd", pci=PciLocation(4, 0))
+WINDOWS_4080 = DisplayAdapter("NVIDIA GeForce RTX 4080 SUPER", "nvidia", pci=PciLocation(1, 0))
+GTX_1060 = DisplayAdapter("NVIDIA GeForce GTX 1060 6GB", "nvidia", pci=PciLocation(2, 0))
 
 
 def menu_for(gpus, cpu, *, displays=(), model=weights.MOSS_ALIGN, standalone=True) -> device_menu.DeviceMenu:
@@ -155,7 +155,7 @@ class TestNvidiaCardsPytorchCannotUse:
             ("cpu", None), ("display-0", "PyTorch 看不到這張顯卡")]
 
     def test_a_second_card_pytorch_does_not_see_is_listed_disabled(self):
-        seen = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid="c4a26d6e", pci_bus=1, pci_device=0)
+        seen = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid="c4a26d6e", pci=PciLocation(1, 0))
 
         menu = menu_for((seen,), DESKTOP, displays=(WINDOWS_4080, GTX_1060))
 
@@ -167,7 +167,7 @@ class TestTheSameCardIsListedOnce:
     """PyTorch 看得到的 NVIDIA 顯卡也在 Windows 的顯示卡清單上：只列一次（照 PyTorch 的，寫得出顯卡記憶體、能拿來轉錄）。"""
 
     def test_matched_by_the_pci_location(self):
-        seen = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid="c4a26d6e", pci_bus=1, pci_device=0)
+        seen = weights.Gpu("NVIDIA GeForce RTX 4080 SUPER", 16.0, True, uuid="c4a26d6e", pci=PciLocation(1, 0))
 
         menu = menu_for((seen,), DESKTOP, displays=(UHD_770, WINDOWS_4080))
 
