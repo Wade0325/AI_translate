@@ -1001,6 +1001,96 @@ test('好幾張顯卡的電腦：每張顯卡一列，CPU 之後列出停用的�
     expect((await device.boundingBox()).width).toBeLessThanOrEqual(360)
 })
 
+/** Windows 的顯示卡清單上停用的 Intel 內顯（#407）：原因接在名稱後面，是選單裡最長的一列。 */
+const INTEL_GRAPHICS = {
+    id: 'display-1', kind: 'gpu', label: '顯卡｜Intel Iris Xe Graphics', available: false,
+    unavailable_reason: '不支援：本機只能用 NVIDIA 顯卡', vram_notice: null,
+}
+
+/** 元件在畫面上的上下左右（真的版面，px）。 */
+async function edges(locator) {
+    const box = await locator.boundingBox()
+    return { left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height }
+}
+
+test('視窗窄（640）時，裝置選單的右緣在卡片內：選著名稱很長的顯卡，還有停用的內顯（#402）', async ({ page, mockBackend }) => {
+    // 側欄照常展開，卡片裡只剩約 320 px，比選單的上限 360 px 窄
+    await page.setViewportSize({ width: 640, height: 900 })
+    const laptopGpu = { ...GPU_DEVICE, id: 'GPU-2000ada', label: '顯卡｜NVIDIA RTX 2000 Ada Generation Laptop GPU（8 GB）' }
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': readiness({
+                devices: [laptopGpu, CPU_DEVICE, INTEL_GRAPHICS], default_device: laptopGpu.id,
+            }),
+        },
+    })
+    await page.goto('/transcribe')
+
+    const device = page.getByLabel('裝置')
+    await expect(device).toHaveValue(laptopGpu.id)
+    const card = page.locator('.ant-card').filter({ has: device })
+    expect((await edges(device)).right).toBeLessThanOrEqual((await edges(card)).right)
+})
+
+/** 同樣樣式、只放 label 這一項、沒有寬度上限的原生選單有多寬：選單照選著的那一項撐寬時，就是這個寬度。 */
+function widthWithOnly(select, label) {
+    return select.evaluate((element, text) => {
+        const alone = element.cloneNode(false)
+        alone.removeAttribute('aria-label')
+        Object.assign(alone.style, { maxWidth: 'none', position: 'absolute', visibility: 'hidden' })
+        alone.append(new Option(text))
+        element.parentElement.append(alone)
+        const width = alone.getBoundingClientRect().width
+        alone.remove()
+        return width
+    }, label)
+}
+
+test('1280 寬、沒有顯卡的筆電：裝置選單只有選著的 CPU 那麼寬，「編輯參數」「測試 API」和其他選單在同一行（#402）', async ({ page, mockBackend }) => {
+    // 1080p 的筆電把畫面縮放成 150% 時，瀏覽器的寬度是 1280
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const laptopCpu = { ...CPU_DEVICE, label: 'CPU｜Intel Core i5-1135G7' }
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': readiness({
+                devices: [laptopCpu, INTEL_GRAPHICS], default_device: 'cpu',
+            }),
+        },
+    })
+    await page.goto('/transcribe')
+    // 那一列在 1280 寬時只剩約 30 px 的空間，量的結果看字型。Windows 上的選單本來就用 Arial；CI 在 Linux 上跑，系統的字型
+    // 比較寬，所以固定成 Arial（Linux 上是同寬的 Liberation Sans），兩邊量到的寬度才一樣
+    await page.addStyleTag({ content: "* { font-family: Arial, 'Liberation Sans', sans-serif !important; }" })
+
+    const device = page.getByLabel('裝置')
+    await expect(device).toHaveValue('cpu')
+    // 不照最長的那一列（停用的內顯與原因）撐寬
+    expect((await edges(device)).right - (await edges(device)).left).toBeCloseTo(await widthWithOnly(device, laptopCpu.label), 0)
+    const provider = await edges(page.getByLabel('供應商'))
+    for (const name of ['編輯參數', '測試 API']) {
+        const button = await edges(page.getByRole('button', { name }))
+        // 同一行：上下的範圍和供應商選單重疊
+        expect(button.top).toBeLessThan(provider.bottom)
+        expect(button.bottom).toBeGreaterThan(provider.top)
+    }
+})
+
+test('1280 寬、有顯卡也有內顯的電腦：選著的顯卡名稱完整看得到，按鈕可以換到第二行（#402）', async ({ page, mockBackend }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/readiness': readiness({ devices: [GPU_DEVICE, CPU_DEVICE, INTEL_GRAPHICS] }),
+        },
+    })
+    await page.goto('/transcribe')
+
+    const device = page.getByLabel('裝置')
+    await expect(device).toHaveValue(GPU_DEVICE.id)
+    // 至少和只放顯卡那一項時一樣寬：名稱不被截斷
+    expect((await edges(device)).right - (await edges(device)).left)
+        .toBeGreaterThanOrEqual(await widthWithOnly(device, GPU_DEVICE.label) - 0.5)
+})
+
 test('就緒檢查還沒回來就按 Start：送出的請求帶記住的裝置，不照偵測的預設（#407）', async ({ page, mockBackend }) => {
     // 就緒檢查一直不回來（例如第一次要載入 PyTorch 與模型的套件，要等好幾秒）
     const backend = await mockBackend({
@@ -1058,7 +1148,8 @@ test('Docker 模式不列裝置選單，送出的請求不帶裝置（#402 Q14�
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: null })])
 })
 
-test('Docker 模式的任務因為顯卡不支援而失敗：下一步不叫使用者到沒有的「裝置」選單改選（#402 Q14）', async ({ page, mockBackend }) => {
+// Docker 模式沒有「裝置」選單（#402 Q14），免安裝模式有：下一步不提選單，兩種執行模式照著做都對
+test('Docker 模式的任務因為顯卡不支援而失敗：下一步不提「裝置」選單，有別的能用的裝置才改選，沒有就改用 Gemini（#402 Q14）', async ({ page, mockBackend }) => {
     const detail = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），本機轉錄不能用，可以改用 Gemini'
     await mockBackend({
         routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
@@ -1076,9 +1167,8 @@ test('Docker 模式的任務因為顯卡不支援而失敗：下一步不叫使�
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('目前的版本不支援這張顯卡')).toBeVisible()
-    await expect(notice.getByText(
-        '原因寫在下面的細節。轉錄頁的「裝置」選單裡有別的能用的裝置時，可以改選它（CPU 比較慢）；沒有的話，請改用 Gemini 轉錄。'))
-        .toBeVisible()
+    await expect(notice.getByText('有別的能用的裝置時可以改選（CPU 比較慢），沒有的話請改用 Gemini 轉錄。')).toBeVisible()
+    await expect(notice.getByText(/選單/)).toHaveCount(0)
 })
 
 // 選 CPU 時的說明（#410、#402 Q11）：完整的句子在 src/utils/localDevices.test.js；速度的參考值之後可能會改，這裡只比開頭

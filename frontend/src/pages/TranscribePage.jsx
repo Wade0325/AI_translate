@@ -36,9 +36,11 @@ const selectStyle = {
     fontSize: 12,
 }
 
-// 原生的選單照最長的選項撐寬：裝置選單停用的那幾列接著寫原因（例如 Intel 顯卡，#407），比顯卡的名稱長很多。限制寬度，
-// 選著的顯卡名稱照常放得下，打開時每一列照樣寫全，同一列的其他選單不會被擠到下一行
-const deviceSelectStyle = { ...selectStyle, maxWidth: 360, textOverflow: "ellipsis" }
+// 原生的選單照最長的選項撐寬：裝置選單停用的那幾列接著寫原因（例如 Intel 顯卡，#407），比顯卡的名稱長很多。所以寬度跟著
+// 選著的那一項（field-sizing: content，#402）：沒有顯卡的筆電選著 CPU 時選單很窄，1280 寬時同一列放得下其他選單與按鈕；
+// 打開時每一列照樣寫全。不支援的瀏覽器照最長的選項撐寬，最寬 360 px。視窗窄時跟著所在那一欄縮窄，不超出卡片（那一欄的
+// minWidth）
+const deviceSelectStyle = { ...selectStyle, maxWidth: 360, textOverflow: "ellipsis", fieldSizing: "content" }
 
 export default function TranscribePage() {
     const {
@@ -309,7 +311,8 @@ export default function TranscribePage() {
                     {devices.length > 0 && (
                         <>
                             <div style={{ height: 32, width: 1, background: "#3a3a5c" }} />
-                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            {/* minWidth 0：視窗窄時這一欄可以比選單本來的寬度窄，選單跟著這一欄縮窄，不超出卡片 */}
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                                 <Text style={{ fontSize: 11, color: "#8888a8" }}>裝置</Text>
                                 <select
                                     aria-label="裝置"
