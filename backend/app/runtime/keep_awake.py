@@ -1,6 +1,6 @@
 """本機有任務在跑時，不讓電腦自動睡眠（#411、#402 Q10）。
 
-筆電常見閒置 15～30 分鐘就睡眠，睡了轉錄就停住，等喚醒才繼續；用 CPU 轉 1 小時的錄音要 1.5～2 小時。
+筆電常見閒置 15～30 分鐘就睡眠，睡了轉錄就停住，等喚醒才繼續；用 CPU 轉 1 小時的錄音要 1 小時以上。
 
 - 本機的任務在哪個行程執行，就在那裡持有（:func:`hold`，由 :func:`app.tasks.transcribe_core.run_transcription`
   呼叫）：免安裝模式是 app 本身，Docker 模式是主機的 GPU worker（``local_worker.bat``，Windows 上的行程）。
