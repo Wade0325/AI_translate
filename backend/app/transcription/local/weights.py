@@ -530,12 +530,13 @@ _noted_problems: set[GpuUnavailable] = set()
 
 
 def _noted(problem: GpuUnavailable) -> GpuUnavailable:
-    """每種原因在日誌寫一次（設定頁與轉錄頁每次問都會偵測一次）。寫 info 不寫 warning：沒有顯卡
-    的電腦本來就用不了本機轉錄，Docker 模式的 API 容器也本來就沒裝 torch。"""
+    """每種原因在日誌寫一次（設定頁與轉錄頁每次問都會偵測一次）。只是顯卡用不了時寫「顯卡用不了」：本機照樣能用 CPU
+    轉錄（#406）；PyTorch 本身載入失敗時 CPU 也跑不了，才寫「本機轉錄不能用」。寫 info 不寫 warning：沒有 NVIDIA 顯卡
+    的電腦本來就用不了顯卡，Docker 模式的 API 容器也本來就沒裝 torch。"""
     if problem not in _noted_problems:
         _noted_problems.add(problem)
-        logger.info(f"本機轉錄不能用：{problem.problem}"
-                    + (f"（{problem.detail}）" if problem.detail else ""))
+        unusable = "顯卡用不了" if problem.torch_loaded else "本機轉錄不能用"
+        logger.info(f"{unusable}：{problem.problem}" + (f"（{problem.detail}）" if problem.detail else ""))
     return problem
 
 

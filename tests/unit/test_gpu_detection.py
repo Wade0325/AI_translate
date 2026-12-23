@@ -258,17 +258,42 @@ class TestDetail:
         assert detail == "RuntimeError: " + ("x" * 1000)[:weights.DETAIL_MAX_CHARS - 14] + "…"
 
 
-def test_each_reason_is_logged_once(monkeypatch, machine):
-    # 設定頁與轉錄頁每次問都會偵測一次，日誌不必每次都寫
-    logged = []
+@pytest.fixture
+def logged(monkeypatch):
+    """日誌寫的每一行（info）；每個測試從沒寫過任何原因開始。"""
+    lines = []
     monkeypatch.setattr(weights, "_noted_problems", set())
-    monkeypatch.setattr(weights.logger, "info", logged.append)
+    monkeypatch.setattr(weights.logger, "info", lines.append)
+    return lines
+
+
+def test_each_reason_is_logged_once(monkeypatch, machine, logged):
+    # 設定頁與轉錄頁每次問都會偵測一次，日誌不必每次都寫
     fake_torch(monkeypatch, init_error=RuntimeError(INIT_FAILED))
 
     for _ in range(3):
         weights.detect_gpus()
 
-    assert logged == [f"本機轉錄不能用：顯卡的 CUDA 初始化失敗（RuntimeError: {INIT_FAILED}）"]
+    assert len(logged) == 1
+
+
+def test_the_log_says_only_the_gpu_is_unusable_when_the_cpu_still_works(monkeypatch, machine, logged):
+    # 沒有可用的顯卡時本機用 CPU 轉錄（#406）：日誌不寫「本機轉錄不能用」，排查別的問題時才不會被誤導
+    fake_torch(monkeypatch, init_error=RuntimeError(INIT_FAILED))
+
+    weights.detect_gpus()
+
+    assert logged == [f"顯卡用不了：顯卡的 CUDA 初始化失敗（RuntimeError: {INIT_FAILED}）"]
+
+
+def test_the_log_says_local_transcription_is_unusable_when_pytorch_does_not_load(monkeypatch, machine, logged):
+    # PyTorch 本身載入失敗時 CPU 也跑不了
+    torch_import_fails(monkeypatch, DLL_LOAD_FAILED)
+
+    weights.detect_gpus()
+
+    assert logged == ["本機轉錄不能用：PyTorch 載入失敗（OSError: [Errno 22] 找不到指定的模組。 Error loading "
+                      '"c10.dll" or one of its dependencies.）']
 
 
 @pytest.mark.parametrize(("output", "expected"), [
