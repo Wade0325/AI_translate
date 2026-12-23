@@ -12,7 +12,7 @@ import pytest
 from app.provider.base import ProgressAndCancel, TranscribeRequest
 from app.core.config import get_settings
 from app.transcription.local import asr, device_menu, model_process, moss, weights
-from app.transcription.local.device import FIRST_GPU, Device
+from app.transcription.local.device import Device, gpu
 from app.transcription.local.provider import local_provider
 from tests.support import fake_local_models as fake
 from tests.support.run_here import RunHere
@@ -51,7 +51,7 @@ def transcribe(audio: Path, device: Device) -> dict:
 def adapter(monkeypatch):
     """本機的轉接器（moss-align），用第一張顯卡；轉錄前的檢查當成都過了（tests/unit/test_gpu_detection.py 測它）。"""
     monkeypatch.setattr(device_menu, "ensure_local_ready", lambda model, device=None: device_menu.DeviceOption(
-        "GPU-test", "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）", FIRST_GPU))
+        "GPU-test", "顯卡｜NVIDIA GeForce RTX 4080 SUPER（16 GB）", gpu(0)))
     return local_provider(weights.MOSS_ALIGN)
 
 

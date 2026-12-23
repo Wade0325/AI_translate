@@ -62,8 +62,5 @@ def gpu(index: int) -> Device:
     return Device(f"cuda:{index}", "bfloat16")
 
 
-FIRST_GPU = gpu(0)
-"""第一張顯卡、bf16，和改動前寫死的相同（#405）。"""
-
 CPU = Device("cpu", "float32")
 """CPU、float32（#406）：筆電的 CPU 沒有原生的 bf16，2026-12-21 的實測也是 float32。"""

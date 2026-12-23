@@ -295,13 +295,13 @@ class TestTransformersStaysQuiet:
 def test_moss_transcribe_says_which_one(site, monkeypatch, tmp_path):
     # 直接呼叫推論的地方（例如評測工具）不經過就緒檢查，也要說對原因
     from app.transcription.local import moss
-    from app.transcription.local.device import FIRST_GPU
+    from app.transcription.local.device import gpu
 
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
     monkeypatch.setattr(packages, "MOSS", broken_by_torchvision(site))
 
     with pytest.raises(weights.LocalNotReady) as caught:
-        moss.transcribe(tmp_path / "audio.wav", device=FIRST_GPU)
+        moss.transcribe(tmp_path / "audio.wav", device=gpu(0))
 
     assert caught.value.reason == "package_load_failed"
     assert "缺少" not in str(caught.value)

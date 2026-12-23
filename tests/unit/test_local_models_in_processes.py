@@ -12,7 +12,7 @@ from app.core.error_codes import ErrorCode, TaskFailedError
 from app.exceptions import TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel
 from app.transcription.local import asr, cpu, model_process, weights
-from app.transcription.local.device import CPU, FIRST_GPU
+from app.transcription.local.device import CPU, gpu
 from tests.support import fake_local_models as fake
 from tests.support.run_here import RunHere
 from tests.support.synthetic_audio import synthetic_audio
@@ -70,7 +70,7 @@ class TestEachModelInItsOwnProcess:
         fake.install(monkeypatch, gpus=1)
         here = run_here(monkeypatch)
 
-        transcribe(audio, device=FIRST_GPU)
+        transcribe(audio, device=gpu(0))
 
         assert here.names == []
 
@@ -234,7 +234,7 @@ class TestLowMemoryNotice:
         available(monkeypatch, 4.0)
         screen = Screen()
 
-        transcribe_on(screen, audio, device=FIRST_GPU)
+        transcribe_on(screen, audio, device=gpu(0))
 
         assert [notice for _, notice in screen.reports] == [None] * len(screen.reports)
 
