@@ -182,7 +182,7 @@ const ModelManagerProvider = ({ children }) => {
         setIsParamsModalOpen(false);
     };
 
-    // 按「測試」：要不要金鑰照供應商清單（本機不用，測的是顯卡與模型權重）。model 是轉錄頁
+    // 按「測試」：要不要金鑰照供應商清單（本機不用，測的是裝置（顯卡或 CPU）與模型權重）。model 是轉錄頁
     // 模型選單上選的模型；設定頁沒有模型選單，傳 null 測這個供應商的預設模型
     // device：轉錄頁裝置選單上選的本機裝置（#406）；設定頁不帶
     const handleTestProvider = useCallback(async (provider, model, device = null) => {

@@ -23,7 +23,7 @@ from app.exceptions import TranscriptionCancelledError
 from app.services.transcription.models import TranscriptionTaskResult
 
 LOCAL_QUEUE = "local_asr"
-"""GPU 佇列：Docker 模式由主機端 GPU worker 消化，免安裝模式是序列化的執行緒池。"""
+"""本機的佇列（用顯卡或 CPU 轉錄，一次跑一個）：Docker 模式由主機端 GPU worker 消化，免安裝模式是序列化的執行緒池。"""
 DEFAULT_QUEUE = "celery"
 
 CANCEL_CHECK_SECONDS = 0.2
@@ -38,7 +38,7 @@ class ModelCapabilities:
     """單次能處理的長度（秒）；更長的音檔要分段轉錄。0 = 不分段。
 
     不建立轉接器就列出來的（registry、模型能力端點）是上限；轉接器回報的是在執行的
-    機器上的值，可能更短（本機依顯卡容量收斂）。"""
+    機器上的值，可能更短（本機用顯卡時依顯卡容量收斂，用 CPU 時固定 5 分鐘）。"""
     queue: str
     """工作佇列：``LOCAL_QUEUE`` 或 ``DEFAULT_QUEUE``。"""
     can_terminate: bool

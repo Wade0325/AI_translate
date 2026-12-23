@@ -47,7 +47,8 @@ def describe(provider: str, model: str, device: Optional[str] = None) -> Dict[st
         "settings": {
             "remove_silence": capabilities.remove_silence,
             "speech_ratio_skip_threshold": settings.vad_speech_ratio_skip_threshold,
-            # 模型能力列出的上限；本機轉接器實際轉錄時可能依顯卡容量切得更短
+            # 模型能力列出的上限；本機轉接器實際轉錄時可能切得更短（用顯卡時依顯卡容量收斂，用 CPU 時固定 5 分鐘，
+            # 記在 cpu.single_pass_seconds）
             "single_pass_seconds": capabilities.single_pass_seconds,
             "long_audio_split_threshold_seconds": settings.long_audio_split_threshold_seconds,
             "local_moss_single_pass_max_seconds": settings.local_moss_single_pass_max_seconds,
@@ -60,7 +61,7 @@ def for_task(provider: str, model: str, device: Optional[str] = None) -> Dict[st
     """任務開始轉錄時記進任務紀錄的轉錄環境（#343）：:func:`describe` 的內容，加上 app 版本、供應商與
     模型名稱。雲端的模型沒有可以釘住的 revision，``model_revisions`` 是空的，靠模型名稱分辨。
 
-    裝置只有本機的任務（在 GPU 佇列上轉錄的模型）記，其他的 ``gpu`` 是 None：Gemini 的任務不 import torch、
+    裝置只有本機的任務（在本機的佇列上轉錄的模型）記，其他的 ``gpu`` 是 None：Gemini 的任務不 import torch、
     不初始化 CUDA。同一個行程只問一次驅動，之後的任務沿用（nvidia-smi 是子行程，見 :func:`forget_driver_version`）。
 
     Raises:
