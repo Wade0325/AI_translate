@@ -114,7 +114,7 @@ def local_transcription() -> Iterator[Line]:
         notice = vram_notice(None, option.gpu) if option.gpu is not None and option.available else None
         if notice:
             yield "顯卡記憶體", notice
-    yield "CPU", _cpu(cpu, menu)
+    yield "CPU", _cpu(cpu)
     yield "預設裝置", menu.default.label if menu.default is not None else "沒有能用的裝置"
     if menu.default is not None:
         yield from local_packages()
@@ -126,12 +126,10 @@ def local_transcription() -> Iterator[Line]:
         yield label, "已下載" if not missing else "缺少 " + "、".join(missing)
 
 
-def _cpu(cpu: Cpu, menu: device_menu.DeviceMenu) -> str:
-    """CPU 的型號與 Windows 看得到的記憶體總量（門檻看的就是它，#409）；用不了時附上原因（和裝置選單停用時寫的相同）。"""
+def _cpu(cpu: Cpu) -> str:
+    """CPU 的型號與 Windows 看得到的記憶體總量（門檻看的就是它，#409）。用不了的原因寫在裝置選單的那一列，這裡不重複。"""
     memory = "記憶體查不到" if cpu.shown_memory_gb is None else f"Windows 看得到的記憶體 {cpu.shown_memory_gb:.1f} GB"
-    problem = next((option.problem for option in menu.options if option.id == device_menu.CPU_ID and option.problem),
-                   None)
-    return f"{cpu.name}，{memory}" + (f"（{problem}）" if problem else "")
+    return f"{cpu.name}，{memory}"
 
 
 def local_packages() -> Iterator[Line]:

@@ -186,8 +186,9 @@ class TestStandalone:
 
         assert checked == []
         assert not any(line.startswith("- 本機模型的套件") for line in lines)
-        assert ("- CPU：Intel Core i5-8250U，Windows 看得到的記憶體 7.8 GB"
-                "（記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB）") in lines
+        # CPU 為什麼用不了只寫在裝置那一列，「CPU」那一行只寫型號與記憶體
+        assert ("- 裝置：CPU｜Intel Core i5-8250U（記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB）") in lines
+        assert "- CPU：Intel Core i5-8250U，Windows 看得到的記憶體 7.8 GB" in lines
         assert "- 預設裝置：沒有能用的裝置" in lines
 
     def test_without_a_gpu_the_cpu_is_the_default_and_packages_are_checked(self, client, machine,
