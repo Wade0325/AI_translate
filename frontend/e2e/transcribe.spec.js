@@ -1148,7 +1148,8 @@ test('Docker 模式不列裝置選單，送出的請求不帶裝置（#402 Q14�
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: null })])
 })
 
-test('Docker 模式的任務因為顯卡不支援而失敗：下一步不叫使用者到沒有的「裝置」選單改選（#402 Q14）', async ({ page, mockBackend }) => {
+// Docker 模式沒有「裝置」選單（#402 Q14），免安裝模式有：下一步不提選單，兩種執行模式照著做都對
+test('Docker 模式的任務因為顯卡不支援而失敗：下一步不提「裝置」選單，有別的能用的裝置才改選，沒有就改用 Gemini（#402 Q14）', async ({ page, mockBackend }) => {
     const detail = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），本機轉錄不能用，可以改用 Gemini'
     await mockBackend({
         routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
@@ -1166,9 +1167,8 @@ test('Docker 模式的任務因為顯卡不支援而失敗：下一步不叫使�
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('目前的版本不支援這張顯卡')).toBeVisible()
-    await expect(notice.getByText(
-        '原因寫在下面的細節。轉錄頁的「裝置」選單裡有別的能用的裝置時，可以改選它（CPU 比較慢）；沒有的話，請改用 Gemini 轉錄。'))
-        .toBeVisible()
+    await expect(notice.getByText('有別的能用的裝置時可以改選（CPU 比較慢），沒有的話請改用 Gemini 轉錄。')).toBeVisible()
+    await expect(notice.getByText(/選單/)).toHaveCount(0)
 })
 
 // 選 CPU 時的說明（#410、#402 Q11）：完整的句子在 src/utils/localDevices.test.js；速度的參考值之後可能會改，這裡只比開頭
