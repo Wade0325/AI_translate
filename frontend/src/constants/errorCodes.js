@@ -67,10 +67,11 @@ export const ERROR_CODES = Object.freeze({
     action: 'report',
   },
   // 請求明確選了裝置選單停用的那張顯卡（#407 把它列出來；例如評測的 --device，或 app 重新開啟之前就打開、沒重新整理的
-  // 頁面）時，CPU 可能是能用的；沒選、照預設時，CPU 也不能用才會失敗（#406）。下一步兩種情況都要對
+  // 頁面）時，CPU 可能是能用的；沒選、照預設時，CPU 也不能用才會失敗（#406）。Docker 模式沒有裝置選單（#402 Q14）。
+  // 下一步這幾種情況都要對
   LOCAL_UNSUPPORTED_GPU: {
     reason: '目前的版本不支援這張顯卡',
-    nextStep: '可以在「裝置」改選 CPU（比較慢）；CPU 也不能用時（原因寫在下面的細節），請改用 Gemini 轉錄。',
+    nextStep: '原因寫在下面的細節。轉錄頁的「裝置」選單裡有別的能用的裝置時，可以改選它（CPU 比較慢）；沒有的話，請改用 Gemini 轉錄。',
   },
   LOCAL_PACKAGE_MISSING: {
     reason: '本機轉錄要用的套件沒有安裝',

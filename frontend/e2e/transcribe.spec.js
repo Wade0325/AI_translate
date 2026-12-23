@@ -1058,6 +1058,29 @@ test('Docker 模式不列裝置選單，送出的請求不帶裝置（#402 Q14�
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: null })])
 })
 
+test('Docker 模式的任務因為顯卡不支援而失敗：下一步不叫使用者到沒有的「裝置」選單改選（#402 Q14）', async ({ page, mockBackend }) => {
+    const detail = '目前的 PyTorch 不支援這張顯卡（NVIDIA GeForce GTX 980），本機轉錄不能用，可以改用 Gemini'
+    await mockBackend({
+        routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send({
+                task_uuid: 'task-1', status_code: 'FAILED', status_text: `任務失敗: ${detail}`,
+                file_uid: request.file_uid, error_code: 'LOCAL_UNSUPPORTED_GPU', error_message: detail,
+            })
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await expect(page.getByLabel('裝置')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Start' }).click()
+
+    const notice = page.getByTestId('failure-notice')
+    await expect(notice.getByText('目前的版本不支援這張顯卡')).toBeVisible()
+    await expect(notice.getByText(
+        '原因寫在下面的細節。轉錄頁的「裝置」選單裡有別的能用的裝置時，可以改選它（CPU 比較慢）；沒有的話，請改用 Gemini 轉錄。'))
+        .toBeVisible()
+})
+
 // 選 CPU 時的說明（#410、#402 Q11）：完整的句子在 src/utils/localDevices.test.js；速度的參考值之後可能會改，這裡只比開頭
 const CPU_IS_SLOWER = /^CPU 比顯卡慢很多：/
 const NO_GPU_USES_CPU = /^這台電腦沒有可用的 NVIDIA 顯卡，本機會用 CPU 轉錄，比顯卡慢很多：/
