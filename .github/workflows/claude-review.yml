@@ -2,18 +2,16 @@ name: Claude 審查
 
 # 開 PR（草稿除外）、草稿轉為 ready，或貼上 agent:review 標籤時，Claude 審查這個 PR 一次。只留言，不改程式、不推 commit。
 # 之後推的 commit 不會自動再審，要再審就貼 agent:review，開始時會自動拿掉。
-# 審查的步驟寫在 .github/claude-review/skills/pr-review/SKILL.md，它再叫起同一層的 code-review（Matt Pocock 的原版）。
-# 這兩個 skill 不放 .claude/skills/：放在那裡的 code-review 會蓋掉在這個 repo 打的內建 /code-review（2026-12-25 實測）。
-# 用 pull_request：CI 的 zizmor 把 pull_request_target 當成高風險擋下。審查 skill 一律取預設分支上的版本，
-# PR 裡改了它也不影響這次審查。PR 有衝突時 GitHub 不觸發，解完衝突後貼 agent:review。
+# 審查的步驟寫在 .claude/skills/pr-review/SKILL.md，它再叫起 .claude/skills/code-review（Matt Pocock 的原版）。
+# 用 pull_request_target：跑的一律是預設分支上的這份 workflow 與 skill，PR 有衝突時也照樣觸發。
 # 要有 secret CLAUDE_CODE_OAUTH_TOKEN：claude setup-token 產生，一年到期，用的是產生它的那個 Claude 帳號的額度。
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, ready_for_review, labeled]
 
 jobs:
   review:
-    # head.repo 那一行跳過 fork 開的 PR：它們拿不到 secret，外人開的 PR 也不該用你的 Claude 額度
+    # head.repo 那一行擋掉 fork 開的 PR，不要刪：這個 workflow 拿得到 secret，少了它，外人開 PR 就能用你的 Claude 額度
     if: >-
       github.event.pull_request.state == 'open'
       && github.event.pull_request.head.repo.full_name == github.repository
@@ -57,14 +55,14 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: base
-          sparse-checkout: .github/claude-review
+          sparse-checkout: .claude/skills
           persist-credentials: false
 
-      # 用的是預設分支上的 skill，所以 PR 裡改了審查 skill 也不影響這次審查
+      # 同名時使用者層的 skill 優先於專案裡的，所以 PR 裡改了審查 skill 也不影響這次審查
       - name: 裝成使用者層的 skill
         run: |
           mkdir -p ~/.claude/skills
-          cp -r base/.github/claude-review/skills/pr-review base/.github/claude-review/skills/code-review ~/.claude/skills/
+          cp -r base/.claude/skills/pr-review base/.claude/skills/code-review ~/.claude/skills/
 
       - name: 取出 PR 分支
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,9 +112,11 @@ jobs:
               --jq '.[] | {surface: "inline", id, reply_to: .in_reply_to_id, author: .user.login, path, line: (.line // .original_line), body}'
           } > "$dir/pr-comments.jsonl"
 
-      # Opus 5.6、Sonnet 5.6 要 2.1.354 以上。裝在 ~/.local/bin，下一步用完整路徑叫它，不寫 GITHUB_PATH（zizmor 會擋）
+      # Opus 5.6、Sonnet 5.6 要 2.1.354 以上
       - name: 安裝 Claude Code
-        run: curl -fsSL https://claude.ai/install.sh | bash -s 2.1.355
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.355
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # 每個子代理用哪個模型與 effort 寫在 pr-review 的 SKILL.md。ANTHROPIC_DEFAULT_* 把 opus、sonnet 兩個別名釘在 5.6，
       # CLAUDE_CODE_SUBAGENT_* 是沒指定的子代理用的。
@@ -136,7 +136,7 @@ jobs:
           SCHEMA: '{"type":"object","properties":{"summary":{"type":"string","minLength":1},"inlineComments":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"body":{"type":"string"}},"required":["path","line","body"]}}},"required":["summary","inlineComments"]}'
         run: |
           # 執行紀錄印出每次工具呼叫，子代理那幾行附上它實際用的模型
-          "$HOME/.local/bin/claude" -p "/pr-review $RUNNER_TEMP/review" \
+          claude -p "/pr-review $RUNNER_TEMP/review" \
             --model claude-opus-5-6 \
             --effort xhigh \
             --add-dir "$RUNNER_TEMP/review" \
