@@ -19,7 +19,6 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 import fakeredis
-import fakeredis.aioredis
 import pytest
 from celery.result import AsyncResult
 
@@ -28,9 +27,9 @@ from app.api.transcription import QUEUED_TEXT
 from app.core.task_status import TaskStatus
 from app.provider.base import LOCAL_QUEUE
 from app.runtime import run_mode
-from app.runtime.celery_redis import CeleryRedisRunMode
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL
+from tests.support.fake_redis import fake_redis_run_mode
 from tests.support.task_api import listed, receive_until, task_record, upload
 from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
 
@@ -46,10 +45,7 @@ FILE_TIMES = {"recorded_at": "2025-03-14T10:00:00", "file_modified_at": "2025-03
 @pytest.fixture
 def docker_run_mode():
     """Docker 模式的執行模式：Celery＋Redis 轉接器，Redis 換成 fakeredis。"""
-    server = fakeredis.FakeServer()
-    mode = CeleryRedisRunMode(
-        fakeredis.FakeRedis(server=server),
-        lambda: fakeredis.aioredis.FakeRedis(server=server, decode_responses=True))
+    mode = fake_redis_run_mode(fakeredis.FakeServer())
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)

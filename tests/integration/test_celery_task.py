@@ -11,15 +11,15 @@ import uuid
 from dataclasses import replace
 
 import fakeredis
-import fakeredis.aioredis
 import pytest
 
 from app.core.task_status import TaskStatus
 from app.exceptions import TransientError
 from app.provider.base import DEFAULT_QUEUE
 from app.runtime import run_mode
-from app.runtime.celery_redis import CHANNEL, CeleryRedisRunMode
+from app.runtime.celery_redis import CHANNEL
 from tests.support.fake_provider import FAKE_MODEL, Fail, Restart
+from tests.support.fake_redis import fake_redis_run_mode
 from tests.support.older_batches import (
     SPANS,
     OlderFile,
@@ -44,9 +44,7 @@ def redis_server():
 @pytest.fixture
 def redis_run_mode(redis_server):
     """Docker 模式的執行模式：Celery＋Redis 轉接器，Redis 換成 fakeredis。"""
-    mode = CeleryRedisRunMode(
-        fakeredis.FakeRedis(server=redis_server),
-        lambda: fakeredis.aioredis.FakeRedis(server=redis_server, decode_responses=True))
+    mode = fake_redis_run_mode(redis_server)
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)
