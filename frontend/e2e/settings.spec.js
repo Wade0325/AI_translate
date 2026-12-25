@@ -1,5 +1,7 @@
 import { test, expect } from './support/test.js'
 import { GEMINI_UPLOAD_NOTICE, GOOGLE_CONFIG, LOCAL_DATA, MASKED_KEY, PROVIDERS, reply } from './support/backend.js'
+import { openPage } from './support/steps.js'
+import { PAGES } from '../src/constants/pages.js'
 
 /** 設定頁上某個供應商的卡片。 */
 const providerCard = (page, label) => page.locator('.ant-card').filter({ hasText: label })
@@ -11,7 +13,7 @@ test('金鑰欄位只顯示遮罩值；沒改金鑰就儲存時，送回的是�
     const backend = await mockBackend({
         routes: { 'POST /setting/models': { success: true } },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const gemini = providerCard(page, 'Gemini')
     await expect(gemini.getByPlaceholder('API Key')).toHaveValue(MASKED_KEY)
@@ -43,7 +45,7 @@ test('輸入新金鑰儲存後，欄位換成後端回的遮罩值，明文不�
             },
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const keyField = providerCard(page, 'Gemini').getByPlaceholder('API Key')
     await keyField.fill(newKey)
@@ -60,7 +62,7 @@ test('儲存失敗時顯示後端的原因，修改還留著', async ({ page, mo
     await mockBackend({
         routes: { 'POST /setting/models': reply(500, { detail: '資料庫被鎖住，請稍後再試' }) },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const gemini = providerCard(page, 'Gemini')
     await gemini.getByRole('textbox').last().fill('請保留說話者標記')
@@ -79,7 +81,7 @@ test('金鑰只有一個欄位：舊版存了多把時只顯示第一把，儲�
             'POST /setting/models': { success: true },
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const gemini = providerCard(page, 'Gemini')
     await expect(gemini.getByPlaceholder('API Key')).toHaveCount(1)
@@ -98,7 +100,7 @@ test('清空金鑰欄位後儲存，送出空清單，後端就刪掉金鑰', as
     const backend = await mockBackend({
         routes: { 'POST /setting/models': { success: true } },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const gemini = providerCard(page, 'Gemini')
     await gemini.getByPlaceholder('API Key').fill('')
@@ -121,7 +123,7 @@ test('設定頁沒有 Default Model 與 Notifications；本機的 Test Connectio
             'POST /setting/test': { success: true, message: '本機已就緒：顯卡 測試用顯卡，moss-align 的模型權重都已下載' },
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     await expect(providerCard(page, '本機')).toBeVisible()
     await expect(page.getByText('Default Model')).toHaveCount(0)
@@ -142,7 +144,7 @@ test('About 顯示版本號與新版本的下載頁連結，app 自己不連到 
         if (hostname !== '127.0.0.1' && hostname !== 'localhost') external.push(request.url())
     })
     await mockBackend({ routes: { 'GET /version': { version: 'v0.1.0-beta.1' } } })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const about = providerCard(page, 'About')
     await expect(about.getByText('v0.1.0-beta.1')).toBeVisible()
@@ -157,7 +159,7 @@ test('About 顯示版本號與新版本的下載頁連結，app 自己不連到 
 
 test('About 有回報問題的入口：連到 Issue 範本選單，提醒 Issues 是公開的（#24）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: { 'GET /version': { version: 'v0.1.0-beta.1' } } })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const about = providerCard(page, 'About')
     const issues = about.getByRole('link', { name: 'GitHub Issues' })
@@ -170,7 +172,7 @@ test('About 有回報問題的入口：連到 Issue 範本選單，提醒 Issues
 
 test('讀不到版本號時照樣顯示下載頁連結', async ({ page, mockBackend }) => {
     await mockBackend({ routes: { 'GET /version': reply(500, { detail: '壞掉了' }) } })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const about = providerCard(page, 'About')
     await expect(about.getByText('讀不到')).toBeVisible()
@@ -186,7 +188,7 @@ const diagnosticsRequests = (backend) => backend.requests.filter((r) => r.path =
 test('複製診斷資訊：按下才問後端，放進剪貼簿，並顯示複製了什麼（#24）', async ({ page, mockBackend }) => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     const backend = await mockBackend({ routes: { 'GET /diagnostics': { text: DIAGNOSTICS } } })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const about = providerCard(page, 'About')
     await expect(about.getByText('不含檔名、金鑰、路徑與轉錄內容', { exact: false })).toBeVisible()
@@ -208,7 +210,7 @@ test('瀏覽器不給剪貼簿時，顯示診斷資訊讓使用者自己複製',
         navigator.clipboard.writeText = () => Promise.reject(new DOMException('denied', 'NotAllowedError'))
     })
     await mockBackend({ routes: { 'GET /diagnostics': { text: DIAGNOSTICS } } })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const about = providerCard(page, 'About')
     await about.getByRole('button', { name: '複製診斷資訊' }).click()
@@ -220,7 +222,7 @@ test('瀏覽器不給剪貼簿時，顯示診斷資訊讓使用者自己複製',
 
 test('讀不到診斷資訊時說明原因，不顯示空白的內容', async ({ page, mockBackend }) => {
     await mockBackend({ routes: { 'GET /diagnostics': reply(500, { detail: '壞掉了' }) } })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const about = providerCard(page, 'About')
     await about.getByRole('button', { name: '複製診斷資訊' }).click()
@@ -248,7 +250,7 @@ test('資料與隱私：說明保留音檔留多久、放在哪，確認後立�
             },
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const card = providerCard(page, '資料與隱私')
     await expect(card.getByText(/留 30 天，從上傳時算起；校正過或標過確認狀態的任務，從最後一次校正或標確認狀態起算。超過的在下次開啟 app 時刪除/)).toBeVisible()
@@ -276,7 +278,7 @@ test('資料與隱私：取消確認就不刪；有刪不掉的照實說', async
             'DELETE /local-data/retained-audio': { deleted: 2, failed: 1 },
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const card = providerCard(page, '資料與隱私')
     await card.getByRole('button', { name: '立即刪除全部保留音檔' }).click()
@@ -295,7 +297,7 @@ test('資料與隱私：免安裝版說明 data 資料夾裡哪些是個人資�
                 { data_folder: 'D:\\Mimiji\\data' }),
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const card = providerCard(page, '資料與隱私')
     await expect(card.getByText(/不會自動刪除/)).toBeVisible()
@@ -307,7 +309,7 @@ test('資料與隱私：免安裝版說明 data 資料夾裡哪些是個人資�
 
 test('Gemini 的卡片說明音檔會上傳到 Google，並連到條款原文；本機沒有（#231 Q6）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const gemini = providerCard(page, 'Gemini')
     await expect(gemini.getByText(/音檔、提示詞與使用者文稿會上傳到 Google/)).toBeVisible()
@@ -364,7 +366,7 @@ test('本機卡片顯示預設的裝置；顯卡記憶體低於最低需求時�
             'GET /setting/local-models/status': localStatus({ devices: [{ ...RTX_4060, vram_notice: notice }, LAPTOP_CPU] }),
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText('預設裝置：顯卡｜NVIDIA GeForce RTX 4060（8 GB）')).toBeVisible()
@@ -379,7 +381,7 @@ test('本機卡片列出這台電腦的每個裝置與預設的那一個，停�
     await mockBackend({
         routes: { 'GET /setting/local-models/status': localStatus({ devices: [RTX_4060, LAPTOP_CPU, intel] }) },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models (本機模型)')
     await expect(local.getByText('預設裝置：顯卡｜NVIDIA GeForce RTX 4060（8 GB）')).toBeVisible()
@@ -403,7 +405,7 @@ test('沒有可用的顯卡時，本機卡片寫用 CPU，可以下載模型權�
             }),
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText('預設裝置：CPU｜Intel Core i5-1135G7')).toBeVisible()
@@ -423,7 +425,7 @@ test('顯卡和 CPU 都用不了時，本機卡片寫原因，也不能下載模
             }),
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText(problem)).toBeVisible()
@@ -432,7 +434,7 @@ test('顯卡和 CPU 都用不了時，本機卡片寫原因，也不能下載模
 
 test('本機卡片照模型卡列出每份權重的授權，連到下載的那個版本的模型卡（#24）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: { 'GET /setting/local-models/status': localStatus({}) } })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText('授權：apache-2.0')).toHaveCount(2)
@@ -451,7 +453,7 @@ test('本機卡片只列本機轉錄要的權重，不提供選用模型的下�
     await mockBackend({
         routes: { 'GET /setting/local-models/status': localStatus({ models, optional_downloaded: false }) },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText('OpenMOSS-Team/MOSS-Transcribe-Diarize')).toBeVisible()
@@ -474,7 +476,7 @@ test('下載權重時，進度照已下載的位元組計算（#24）', async ({
             }),
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText('下載中 (1/2): OpenMOSS-Team/MOSS-Transcribe-Diarize')).toBeVisible()
@@ -495,7 +497,7 @@ test('下載中斷時說明哪些會保留（#24）', async ({ page, mockBackend
             }),
         },
     })
-    await page.goto('/settings')
+    await openPage(page, PAGES.settings)
 
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText('請確認網路連線與磁碟空間，一直失敗的話請回報問題。已下載完成的檔案會保留，重新下載只補沒下載完的檔案。')).toBeVisible()

@@ -1,5 +1,7 @@
 import { test, expect, download } from './support/test.js'
 import { TRANSCRIPTS, reply } from './support/backend.js'
+import { openPage } from './support/steps.js'
+import { PAGES } from '../src/constants/pages.js'
 
 /** 校正後版本的 SRT：第一句改過文字。 */
 const CORRECTED_SRT = TRANSCRIPTS.srt.replace('測試的第一句', '校正過的第一句')
@@ -45,7 +47,7 @@ test('列出任務紀錄，從已完成的那一列下載 SRT', async ({ page, m
     const backend = await mockBackend({
         routes: { ...HISTORY_ROUTES, 'GET /history/task-1/download/srt': TRANSCRIPTS.srt },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await expect(recordRow(page, 'meeting.wav')).toContainText('完成')
     await expect(recordRow(page, 'interview.mp3')).toContainText('失敗')
@@ -70,7 +72,7 @@ test('有校正的任務：下載選單分成校正後版本與原始轉錄，�
                 query.version === 'original' ? TRANSCRIPTS.srt : CORRECTED_SRT),
         },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await openDownloadMenu(page, 'meeting.wav')
     const menu = downloadMenu(page)
@@ -101,7 +103,7 @@ test('有校正的任務在清單上標出來；刪除它時，確認的文字�
             'DELETE /history/task-1': { success: true, message: '已刪除此紀錄' },
         },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await expect(recordRow(page, 'meeting.wav').getByText('有校正')).toBeVisible()
     await expect(recordRow(page, 'interview.mp3').getByText('有校正')).toHaveCount(0)
@@ -124,7 +126,7 @@ test('有校正的任務在清單上標出來；刪除它時，確認的文字�
 
 test('沒有校正的任務：下載選單和以前一樣只有四種輸出格式，沒有原始轉錄那一組（#346）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: HISTORY_ROUTES })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await openDownloadMenu(page, 'meeting.wav')
     const menu = downloadMenu(page)
@@ -135,7 +137,7 @@ test('沒有校正的任務：下載選單和以前一樣只有四種輸出格�
 
 test('失敗的那一列在檔名下面寫出原因，滑過去看下一步與錯誤碼（#24 門檻 4）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: HISTORY_ROUTES })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     const reason = recordRow(page, 'interview.mp3').getByText('Gemini 暫時無法服務')
     await expect(reason).toBeVisible()
@@ -157,7 +159,7 @@ test('可能掉尾的完成任務在檔名下面寫出從哪裡起可能沒有�
             'GET /history': { items: [stopped, RECORDS[1]], total: 2, page: 1, page_size: 10, total_pages: 1 },
         },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     const hint = recordRow(page, 'meeting.wav').getByText('從 50:00 起可能沒有轉錄到')
     await expect(hint).toBeVisible()
@@ -170,7 +172,7 @@ test('可能掉尾的完成任務在檔名下面寫出從哪裡起可能沒有�
 
 test('完成的任務沒有掉尾時，不寫可能沒有轉錄到（#257）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: HISTORY_ROUTES })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await expect(recordRow(page, 'meeting.wav')).toContainText('完成')
     await expect(page.getByText(/可能沒有轉錄到/)).toHaveCount(0)
@@ -184,7 +186,7 @@ test('成功率照後端算的數字顯示：處理中與已取消的任務不�
             'GET /history/stats': { ...HISTORY_ROUTES['GET /history/stats'], total_tasks: 4, success_rate: 50.0 },
         },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await expect(page.getByText('50.0%')).toBeVisible()
     await expect(page.getByText('1 完成 / 1 失敗')).toBeVisible()
@@ -197,7 +199,7 @@ test('下載失敗時顯示後端的原因', async ({ page, mockBackend }) => {
             'GET /history/task-1/download/srt': reply(404, { detail: '找不到這個任務的轉錄結果' }),
         },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await openDownloadMenu(page, 'meeting.wav')
     await page.getByRole('menuitem', { name: 'SRT' }).click()

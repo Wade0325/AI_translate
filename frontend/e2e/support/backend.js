@@ -188,6 +188,9 @@ function requestBody(request) {
 /** 後端派送單檔任務之前先送的排隊中（backend/app/api/transcription.py 的 QUEUED_TEXT）。 */
 export const QUEUED_TEXT = '排隊中，輪到時開始轉錄...'
 
+/** 單檔任務完成時，假後端送的狀態文字。 */
+export const COMPLETED_TEXT = '轉錄完成'
+
 /** 派送前出了非預期的錯誤時，後端給的固定訊息（backend/app/api/transcription.py 的 SUBMISSION_FAILED_TEXT）。 */
 export const SUBMISSION_FAILED_TEXT = '提交任務失敗，任務沒有開始。請重新轉錄；一直失敗時，請到設定頁回報問題並附上日誌'
 
@@ -203,7 +206,7 @@ export function transcriptionMessages(request) {
         completed: {
             task_uuid,
             status_code: 'COMPLETED',
-            status_text: '轉錄完成',
+            status_text: COMPLETED_TEXT,
             file_uid: request.file_uid,
             result: {
                 task_uuid,
