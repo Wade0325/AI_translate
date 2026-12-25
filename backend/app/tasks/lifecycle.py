@@ -59,7 +59,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -635,8 +635,9 @@ class TaskLifecycle:
                 with self._best_effort("清理上傳檔"):
                     _delete_upload(self._input)
         # 任務結束後登記與旗標都已無作用，清掉：取消端點才不會去撤銷早已結束的任務，
-        # 旗標也不會影響同一檔案之後再開的任務（同一檔案已經登記了新任務時不動它的）
-        with self._best_effort("清除任務登記與取消旗標"):
+        # 旗標也不會影響同一檔案之後再開的任務（同一檔案已經登記了新任務時不動它的）。應用程式正在關閉時，
+        # 它們已經跟著執行模式沒了，不必清
+        with self._best_effort("清除任務登記與取消旗標"), suppress(run_mode.RunModeClosedError):
             run_mode.get().task_ended(self._task.file_uid, self._task_uuid)
         return retained
 

@@ -27,6 +27,7 @@ from app.core.config import get_settings
 from app.core.task_status import TaskStatus
 from app.database.models import TranscriptionLog
 from app.services import audio_store
+from app.tasks import transcribe_core
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL
 from tests.support.synthetic_audio import synthetic_audio
@@ -291,6 +292,21 @@ def test_audio_that_cannot_be_moved_is_kept_and_moved_next_time(api, settings, d
 
     assert ended_as(api, task) == INTERRUPTED
     assert api.get(f"/api/v1/transcripts/{task}/audio").content == task.encode()
+
+
+def test_tasks_left_for_the_next_start_are_not_counted(api, settings, test_engine, data_dir, left_behind):
+    transcribe_core.end_interrupted_tasks()  # 別的測試留下的先收掉，下面數到的只有自己放的
+    # 一個錄音搬不走、一個紀錄寫不進去，都留到下次啟動再收；真的收掉的只有一個
+    left_behind()
+    unwritable, _ = left_behind(upload_filename=None), left_behind(upload_filename=None)
+    in_the_way = data_dir / "audio_store"
+    in_the_way.write_bytes(b"")  # 已經有同名的檔案，資料夾建不出來
+    with writes_fail(test_engine, "transcription_logs", "UPDATE",
+                     when=f"OLD.task_uuid = '{uuid.UUID(unwritable).hex}'"):
+        assert transcribe_core.end_interrupted_tasks() == 1
+
+    in_the_way.unlink()
+    assert transcribe_core.end_interrupted_tasks() == 2
 
 
 def test_a_record_that_cannot_be_read_does_not_stop_the_others(api, settings, test_engine, left_behind):

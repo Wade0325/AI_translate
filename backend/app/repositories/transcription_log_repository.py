@@ -21,8 +21,8 @@ class TranscriptionLogRepository:
     def insert_log(self, db: Session, initial_data: Dict[str, Any]) -> TranscriptionLog:
         """建立轉錄日誌；同 task_uuid 已存在時改為覆寫（upsert）。
 
-        Celery 任務被重派（redelivered）時會以相同 task_uuid 再執行一次，
-        單純 insert 會撞主鍵並讓紀錄永遠卡在 PROCESSING。
+        任務開始轉錄走 :meth:`start_log`，Docker 模式重派時也由它改原本的那一筆。會在這裡碰到已經有紀錄的，只剩 #426
+        之前就排進 Docker 佇列的任務：送出時沒有寫紀錄，開始過一次、取消之後又重派；單純 insert 會撞主鍵。
         """
         data = dict(initial_data)
         if "task_uuid" in data:
