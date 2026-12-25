@@ -10,7 +10,7 @@ import {
   isBatchInterrupted,
   isBatchProcessing,
   isSingleCompleted,
-  isSingleProcessing,
+  isSingleUnfinished,
   sessionHasProcessing,
 } from './taskSessions';
 
@@ -208,17 +208,17 @@ describe('batchDisplayStatus：任務卡片顯示的狀態', () => {
   });
 });
 
-describe('isSingleProcessing／isSingleCompleted：單檔任務還在處理，或已經結束', () => {
-  it.each(['QUEUED', 'PROCESSING'])('%s 是還在處理', (status) => {
-    expect([isSingleProcessing({ status }), isSingleCompleted({ status })]).toEqual([true, false]);
+describe('isSingleUnfinished／isSingleCompleted：單檔任務還沒結束，或已經結束', () => {
+  it.each(['QUEUED', 'PROCESSING'])('%s 是還沒結束', (status) => {
+    expect([isSingleUnfinished({ status }), isSingleCompleted({ status })]).toEqual([true, false]);
   });
 
   it.each(['COMPLETED', 'FAILED'])('%s 是已經結束', (status) => {
-    expect([isSingleProcessing({ status }), isSingleCompleted({ status })]).toEqual([false, true]);
+    expect([isSingleUnfinished({ status }), isSingleCompleted({ status })]).toEqual([false, true]);
   });
 
   it('CANCELLED 兩者都不是', () => {
-    expect([isSingleProcessing({ status: 'CANCELLED' }), isSingleCompleted({ status: 'CANCELLED' })])
+    expect([isSingleUnfinished({ status: 'CANCELLED' }), isSingleCompleted({ status: 'CANCELLED' })])
       .toEqual([false, false]);
   });
 });

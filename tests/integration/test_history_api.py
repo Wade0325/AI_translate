@@ -257,13 +257,13 @@ class TestHistoryDelete:
     @pytest.mark.parametrize("status", ["QUEUED", "PROCESSING"])
     def test_an_unfinished_task_cannot_be_deleted(
             self, client: TestClient, db_session: Session, in_process_run_mode, status):
-        """還沒結束的任務要先取消（#426）：先刪了紀錄，之後轉錄的結果沒有地方記"""
+        """還沒結束的任務要等它結束，或先取消（#426）：先刪了紀錄，之後轉錄的結果沒有地方記"""
         task_uuid = str(_create_log(db_session, status=status, file_uid="uid-unfinished").task_uuid)
         in_process_run_mode.register_task("uid-unfinished", task_uuid, can_terminate=False)
 
         response = client.delete(f"/api/v1/history/{task_uuid}")
 
-        assert (response.status_code, response.json()["detail"]) == (409, "任務還沒結束，請先取消再刪除")
+        assert (response.status_code, response.json()["detail"]) == (409, "任務還沒結束，結束或取消之後才能刪除")
         assert client.get(f"/api/v1/history/{task_uuid}").json()["status"] == status
 
     @pytest.mark.parametrize("status", ["QUEUED", "PROCESSING"])

@@ -158,7 +158,7 @@ test('任務還沒結束而不能刪除時，寫出後端的原因，紀錄還�
         routes: {
             ...HISTORY_ROUTES,
             'GET /history': { items: [QUEUED_RECORD], total: 1, page: 1, page_size: 10, total_pages: 1 },
-            'DELETE /history/task-3': reply(409, { detail: '任務還沒結束，請先取消再刪除' }),
+            'DELETE /history/task-3': reply(409, { detail: '任務還沒結束，結束或取消之後才能刪除' }),
         },
     })
     await openPage(page, PAGES.history)
@@ -166,7 +166,7 @@ test('任務還沒結束而不能刪除時，寫出後端的原因，紀錄還�
     await recordRow(page, 'lecture.wav').getByRole('button', { name: 'delete' }).click()
     await page.locator('.ant-popconfirm').filter({ visible: true }).getByRole('button', { name: /^確\s?定$/ }).click()
 
-    await expect(page.getByText('任務還沒結束，請先取消再刪除')).toBeVisible()
+    await expect(page.getByText('任務還沒結束，結束或取消之後才能刪除')).toBeVisible()
     await expect(recordRow(page, 'lecture.wav')).toBeVisible()
 })
 
