@@ -19,6 +19,7 @@ import { ApiError } from '../services/api';
  *   | { status: 'saved' }
  *   | { status: 'failed', request: SegmentRequest, message: string }} SaveState 一個片段的存檔狀態
  * @typedef {Record<string, SaveState>} Saves 每個片段的存檔狀態，鍵是 seg_key；沒有存檔狀態的片段不在裡面
+ * @typedef {'failed' | 'typing' | 'saving'} Unsaved 還沒存好的字：沒存進去的、打了還沒送出的、正在存的
  * @typedef {{ start: number, end: number }} TextSelection 游標（或選取的範圍）在片段文字裡的位置
  * @typedef {{ segKey: string, selection: TextSelection | null }} Editing
  *   正在改的片段；selection 是開始改時游標放的地方，null 時放在最後
@@ -199,6 +200,22 @@ function without(saves, segKey) {
   const rest = { ...saves };
   delete rest[segKey];
   return rest;
+}
+
+/**
+ * 還沒存好的字，要緊的在前面：前兩種離開就不見了，正在存的多半會存好。
+ *
+ * @type {Unsaved[]}
+ */
+const UNSAVED_STATES = ['failed', 'typing', 'saving'];
+
+/**
+ * 有沒有還沒存好的字（#425）：同時有好幾種時回最要緊的那一種，都存好了是 null。
+ *
+ * @param {(Unsaved | 'saved' | null)[]} states 每一處字的狀態
+ */
+export function unsavedState(states) {
+  return UNSAVED_STATES.find((state) => states.includes(state)) ?? null;
 }
 
 /**

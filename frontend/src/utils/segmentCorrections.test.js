@@ -17,6 +17,7 @@ import {
   shownText,
   speakerCorrected,
   undoMessage,
+  unsavedState,
 } from './segmentCorrections';
 
 /** 鍵盤事件裡用得到的欄位；沒寫的是沒按、不在選字。 */
@@ -233,6 +234,19 @@ describe('saveFailureMessage：存不進去時寫的原因', () => {
   it('連不上或伺服器出錯時，請使用者確認 Mimiji 還在執行再重試', () => {
     expect(saveFailureMessage(new TypeError('Failed to fetch'))).toBe('連不上 Mimiji，確認它還在執行之後再重試');
     expect(saveFailureMessage(new ApiError(500, 'Internal Server Error'))).toBe('連不上 Mimiji，確認它還在執行之後再重試');
+  });
+});
+
+describe('unsavedState：有沒有還沒存好的字（#425）', () => {
+  it('沒有，或都存好了', () => {
+    expect(unsavedState([])).toBeNull();
+    expect(unsavedState(['saved', null, 'saved'])).toBeNull();
+  });
+
+  it('同時有好幾種時說最要緊的：沒存進去的，再來是打了還沒送出的，最後是正在存的', () => {
+    expect(unsavedState(['saved', 'saving'])).toBe('saving');
+    expect(unsavedState(['saving', 'typing', 'saved'])).toBe('typing');
+    expect(unsavedState(['saving', 'typing', 'failed'])).toBe('failed');
   });
 });
 

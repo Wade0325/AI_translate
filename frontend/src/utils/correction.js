@@ -1,18 +1,20 @@
 import { generatePath } from 'react-router-dom';
 import { PAGES } from '../constants/pages';
 import { ApiError } from '../services/api';
+import { positionQuery } from './correctionPosition';
 
 /**
  * 校正頁（#347）用到的固定內容：網址、播放速度，以及不能校正時寫給使用者看的一句話。
  */
 
 /**
- * 一個任務的校正頁的網址。帶著任務 id，重新整理或之後再回來都開得到。
+ * 一個任務的校正頁的網址。帶著任務 id，重新整理或之後再回來都開得到；給了位置就從那裡開始（#425）。
  *
  * @param {string} taskUuid
+ * @param {import('./correctionPosition').CorrectionPosition | null} [position]
  */
-export function correctionPath(taskUuid) {
-  return generatePath(PAGES.correction.path, { taskUuid });
+export function correctionPath(taskUuid, position = null) {
+  return generatePath(PAGES.correction.path, { taskUuid }) + (position ? positionQuery(position) : '');
 }
 
 /** 播放列的速度選項（倍）。 */

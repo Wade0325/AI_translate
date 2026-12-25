@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Button, Progress, Segmented } from "antd"
 import { ArrowLeft, Download, LocateFixed, Search } from "lucide-react"
-import { PAGES } from "@/constants/pages"
 import { api } from "@/services/api"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import { useCorrectionShortcuts } from "@/hooks/useCorrectionShortcuts"
@@ -10,12 +9,13 @@ import { useReviewStates } from "@/hooks/useReviewStates"
 import { useSegmentCorrections } from "@/hooks/useSegmentCorrections"
 import { useSegmentSearch } from "@/hooks/useSegmentSearch"
 import { useSingleSpeaker } from "@/hooks/useSingleSpeaker"
+import { startingPoint } from "@/utils/correctionPosition"
 import { lastStarted, segmentSpans, segmentsAt, wordAt } from "@/utils/playhead"
 import {
     FLAGGED, VERIFIED, cursorAfterSeek, filterCounts, hasSpeakerConfidence, keysWithoutReviewState, matchesFilter,
     nearestVisible, reviewProgress, stepVisible, visibleIndexes,
 } from "@/utils/reviewStates"
-import { REWIND_SECONDS, keepEditorFocus } from "@/utils/segmentCorrections"
+import { REWIND_SECONDS, keepEditorFocus, unsavedState } from "@/utils/segmentCorrections"
 import { isFindShortcut } from "@/utils/segmentSearch"
 import { speakerCounts } from "@/utils/speakers"
 import { speakersInVersion } from "@/utils/speakerCount"
@@ -114,25 +114,28 @@ const TOAST_STYLE = {
  * 尋找與全部取代（#356）：在這一頁按 Ctrl+F 開的是頁面自己的尋找列（FindBar），不是瀏覽器內建的尋找。跳到一個
  * 符合的片段時停止跟著播放捲動；那個片段被篩選掉了時篩選換回全部，才看得到它。尋找不換目前這個片段。
  *
- * @param {{ transcript: {
- *   task_uuid: string,
- *   original_filename?: string | null,
- *   audio_duration_seconds?: number | null,
- *   audio_available: boolean,
- *   single_speaker?: boolean,
- *   speaker_count?: 'auto' | number | null,
- *   next_speaker?: string,
- *   speaker_names?: Record<string, string>,
- *   segments: any[],
- * } }} props
+ * 返回到哪、從哪裡開始由外面給，外面也用 ref 問它停在哪、有沒有還沒存好的字（#425，見 task-correction.jsx）。
+ *
+ * @typedef {{ path: string, name: string } | null} Back 返回的連結：連到哪、寫什麼，例如 PAGES.history；null 是不顯示
+ *
+ * @param {{
+ *   ref?: import("react").Ref<import("./task-correction").CorrectionHandle>,
+ *   transcript: import("@/services/api").Transcript,
+ *   back: Back,
+ *   startAt?: import("@/utils/correctionPosition").CorrectionPosition | null,
+ * }} props
  */
-export function CorrectionView({ transcript }) {
-    const { audioRef, audioProps, playing, time, duration, rate, failed, toggle, seek, skip, setRate } = useAudioPlayer()
-    const { segments, saves, editing, lastOperation, nextSpeaker, speakerNames, actions, setReviewStates } =
-        useSegmentCorrections(transcript.task_uuid, transcript.segments, transcript.next_speaker, transcript.speaker_names)
+export function CorrectionView({ ref, transcript, back, startAt = null }) {
+    const [start] = useState(() => startingPoint(transcript.segments, startAt, transcript.audio_duration_seconds))
+    const { audioRef, audioProps, playing, time, duration, rate, failed, toggle, seek, skip, setRate } =
+        useAudioPlayer(start.seconds)
+    const {
+        segments, saves, editing, lastOperation, nextSpeaker, speakerNames, actions, setReviewStates, unsavedText,
+    } = useSegmentCorrections(transcript.task_uuid, transcript.segments, transcript.next_speaker, transcript.speaker_names)
     const review = useReviewStates(transcript.task_uuid, setReviewStates)
     // 正在取名字的說話者（#359）：對話框放在這裡，不放在片段那一列，那一列被捲走時才不會跟著不見
     const [renaming, setRenaming] = useState(/** @type {string | null} */ (null))
+    const nameDialog = useRef(null)
     const { singleSpeaker, speakerCount, switching, switchTo } = useSingleSpeaker(
         transcript.task_uuid, Boolean(transcript.single_speaker), transcript.speaker_count ?? null,
     )
@@ -148,7 +151,7 @@ export function CorrectionView({ transcript }) {
         [active, segments, spans, time],
     )
     const followIndex = canPlay ? lastStarted(spans, time) : -1
-    const [following, setFollowing] = useState(true)
+    const [following, setFollowing] = useState(start.following)
 
     // 篩選（#349）與進度。整份當成同一位說話者時不分說話者，沒有「只看說話者不確定的」：選著它時照全部顯示，切回照
     // 模型分出的說話者時回到它
@@ -163,11 +166,13 @@ export function CorrectionView({ transcript }) {
     const [confirmOpen, setConfirmOpen] = useState(false)
 
     // 目前這個片段（快捷鍵作用的片段）：記片段鍵，存檔之後列表換了新的片段物件也不會跑掉
-    const [currentKey, setCurrentKey] = useState(/** @type {string | null} */ (segments[0]?.seg_key ?? null))
+    const [currentKey, setCurrentKey] = useState(/** @type {string | null} */ (start.segKey))
     const indexOf = useMemo(() => new Map(segments.map((s, i) => [s.seg_key, i])), [segments])
     const current = indexOf.get(currentKey) ?? -1
-    // 用快捷鍵換到的片段：列表捲到看得到（每次換都是新的物件）
-    const [reveal, setReveal] = useState(/** @type {{ index: number } | null} */ (null))
+    // 用快捷鍵換到的片段：列表捲到看得到（每次換都是新的物件）。打開時是給的位置，捲到中間
+    const [reveal, setReveal] = useState(/** @type {import("./segment-list").Reveal | null} */ (
+        start.shown === null ? null : { index: start.shown, align: "center" }
+    ))
 
     const onSeek = useCallback((seconds) => {
         // 點了列表裡的時間或字：從那裡播，並重新跟著播放
@@ -299,6 +304,16 @@ export function CorrectionView({ transcript }) {
         return () => window.removeEventListener("keydown", onKeyDown)
     }, [openFind])
 
+    // 外面隨時會問（#425）：停在哪記最新的，問的時候才給，不必每次重畫都換一個 ref
+    const position = useRef(/** @type {import("@/utils/correctionPosition").CorrectionPosition | null} */ (null))
+    useLayoutEffect(() => {
+        position.current = { segKey: currentKey, seconds: time, following: following && canPlay && !editing }
+    })
+    useImperativeHandle(ref, () => ({
+        position: () => position.current,
+        unsaved: () => unsavedState([unsavedText(), nameDialog.current?.unsaved() ?? null]),
+    }), [unsavedText])
+
     let notice = null
     if (!transcript.audio_available) notice = AUDIO_GONE
     else if (failed) notice = AUDIO_FAILED
@@ -314,9 +329,11 @@ export function CorrectionView({ transcript }) {
                 />
             )}
             <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", flexShrink: 0 }}>
-                <Link to={PAGES.history.path} style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#8888a8", fontSize: 13 }}>
-                    <ArrowLeft size={14} /> {PAGES.history.name}
-                </Link>
+                {back && (
+                    <Link to={back.path} style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#8888a8", fontSize: 13 }}>
+                        <ArrowLeft size={14} /> {back.name}
+                    </Link>
+                )}
                 <span style={{ color: "#e8e8e8", fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {transcript.original_filename || "—"}
                 </span>
@@ -379,6 +396,7 @@ export function CorrectionView({ transcript }) {
             {search.open && <FindBar search={search} onReplaceAll={actions.replaceAll} onClose={onCloseFind} />}
             {renaming && (
                 <SpeakerNameDialog
+                    ref={nameDialog}
                     speaker={renaming}
                     name={speakerNames[renaming] ?? null}
                     onSave={actions.renameSpeaker}
