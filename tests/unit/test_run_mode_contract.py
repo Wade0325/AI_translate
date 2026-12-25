@@ -10,12 +10,11 @@ from contextlib import aclosing, asynccontextmanager, suppress
 from datetime import datetime
 
 import fakeredis
-import fakeredis.aioredis
 import pytest
 
-from app.runtime.celery_redis import CeleryRedisRunMode
 from app.runtime.in_process import InProcessRunMode
 from app.runtime.run_mode import RegisteredTask
+from tests.support.fake_redis import fake_redis_run_mode
 
 
 def _in_process():
@@ -23,11 +22,7 @@ def _in_process():
 
 
 def _redis():
-    server = fakeredis.FakeServer()
-    return CeleryRedisRunMode(
-        fakeredis.FakeRedis(server=server),
-        lambda: fakeredis.aioredis.FakeRedis(server=server, decode_responses=True),
-    )
+    return fake_redis_run_mode(fakeredis.FakeServer())
 
 
 @pytest.fixture(params=[_in_process, _redis], ids=["in_process", "redis"])
@@ -108,10 +103,8 @@ def test_redis_registration_written_before_the_upgrade_is_still_found():
     # 升級前（Docker 模式，登記留在 Redis 最多 24 小時）登記的只有 task_id：照樣找得到、
     # 收尾時照樣清掉；不知道能不能強制終止，就當成不能
     server = fakeredis.FakeServer()
-    client = fakeredis.FakeRedis(server=server)
-    client.set("transcription:task_id:f1", "task-a")
-    mode = CeleryRedisRunMode(
-        client, lambda: fakeredis.aioredis.FakeRedis(server=server, decode_responses=True))
+    fakeredis.FakeRedis(server=server).set("transcription:task_id:f1", "task-a")
+    mode = fake_redis_run_mode(server)
 
     assert mode.registered_task("f1") == RegisteredTask("task-a", can_terminate=False)
     mode.task_ended("f1", "task-a")
@@ -145,7 +138,7 @@ async def _subscription(mode):
                 continue
         else:
             raise AssertionError("訂閱端一直沒收到暖身訊息")
-        yield _Inbox(inbox)
+        yield _Inbox(inbox, task)
     finally:
         task.cancel()
         with suppress(asyncio.CancelledError):
@@ -153,8 +146,9 @@ async def _subscription(mode):
 
 
 class _Inbox:
-    def __init__(self, queue):
+    def __init__(self, queue, task):
         self._queue = queue
+        self.task = task  # 在背景訂閱的 task
 
     async def next(self):
         """下一則非暖身訊息。"""
@@ -206,6 +200,21 @@ def test_every_subscriber_receives_each_message(mode):
 
     first, second = asyncio.run(main())
     assert first == second == {"client_id": "c1", "seq": 1}
+
+
+@pytest.mark.parametrize("steps", range(4))
+def test_cancelling_a_subscription_as_a_message_arrives_ends_it(mode, steps):
+    """關閉 API 就是取消訂閱，任務的狀態可能剛好在那一刻送到：訂閱照樣要停下來，不然 API 關不掉。"""
+    async def main():
+        async with _subscription(mode) as inbox:
+            mode.publish({"client_id": "c1"})
+            for _ in range(steps):  # 訊息送到之後，事件迴圈走幾步才取消
+                await asyncio.sleep(0)
+            inbox.task.cancel()
+            done, _ = await asyncio.wait([inbox.task], timeout=2)
+            return bool(done)
+
+    assert asyncio.run(main()), "取消之後 2 秒，訂閱還沒停下來"
 
 
 def test_publish_without_subscriber_is_dropped_silently(mode):
