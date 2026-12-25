@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { acceptAttribute, formatLabels, maxSizeLabel, rejectionOf, sizeLabel } from './uploadLimits.js';
+import { acceptAttribute, checkFiles, formatLabels, maxSizeLabel, rejectionOf, sizeLabel } from './uploadLimits.js';
 
-// 形狀照後端 GET /upload/limits（backend/app/core/upload_formats.py）
+/**
+ * 形狀照後端 GET /upload/limits（backend/app/core/upload_formats.py）
+ *
+ * @type {import('./uploadLimits.js').UploadLimits}
+ */
 const LIMITS = {
   formats: [
     { extension: '.mp3', label: 'MP3', kind: 'audio' },
@@ -56,5 +60,22 @@ describe('上傳格式與大小（#258）', () => {
     expect(rejectionOf(file('long.wav', 2.5 * 1024 ** 3), LIMITS)).toBe('檔案太大：long.wav（2.5 GB，上限 2 GB）');
     expect(rejectionOf(file('long.wav', LIMITS.max_bytes + 1), LIMITS)).toBe('檔案太大：long.wav（2.1 GB，上限 2 GB）');
     expect(rejectionOf(file('empty.mp3', 0), LIMITS)).toBe('檔案是空的：empty.mp3');
+  });
+
+  it('一次加入好幾個時，收的照原本的順序留下，不收的說出原因', () => {
+    const [meeting, notes, talk] = [file('meeting.mp3'), file('notes.txt'), file('talk.mp4')];
+    expect(checkFiles([meeting, notes, talk], LIMITS)).toEqual({
+      accepted: [meeting, talk],
+      rejection: '不支援這種格式：notes.txt（音檔可以用 MP3、WAV；影片可以用 MP4、WebM）',
+    });
+    expect(checkFiles([meeting, talk], LIMITS)).toEqual({ accepted: [meeting, talk], rejection: null });
+    // 不收的不只一個時，說最後一個的
+    expect(checkFiles([notes, file('empty.wav', 0)], LIMITS)).toEqual({ accepted: [], rejection: '檔案是空的：empty.wav' });
+  });
+
+  it('還沒讀到、讀不到清單時先不擋，檔案選擇器列出所有音訊與影片', () => {
+    const files = [file('voice.ogg'), file('empty.wav', 0)];
+    expect(checkFiles(files, null)).toEqual({ accepted: files, rejection: null });
+    expect(acceptAttribute(null)).toBe('audio/*,video/*');
   });
 });

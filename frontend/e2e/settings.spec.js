@@ -1,6 +1,6 @@
 import { test, expect } from './support/test.js'
 import { GEMINI_UPLOAD_NOTICE, GOOGLE_CONFIG, LOCAL_DATA, MASKED_KEY, PROVIDERS, reply } from './support/backend.js'
-import { openPage } from './support/steps.js'
+import { openPage, switchPage } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 /** 設定頁上某個供應商的卡片。 */
@@ -502,4 +502,82 @@ test('下載中斷時說明哪些會保留（#24）', async ({ page, mockBackend
     const local = providerCard(page, 'Local Models')
     await expect(local.getByText('請確認網路連線與磁碟空間，一直失敗的話請回報問題。已下載完成的檔案會保留，重新下載只補沒下載完的檔案。')).toBeVisible()
     await expect(local.getByRole('button', { name: '重試下載' })).toBeVisible()
+})
+
+const MOSS_REPO = 'OpenMOSS-Team/MOSS-Transcribe-Diarize'
+
+/** 還沒下載預設模型權重的電腦；download 蓋過下載狀態的欄位。 */
+const notDownloaded = (download = {}) => localStatus({
+    models: localStatus({}).models.map((m) => ({ ...m, downloaded: false })),
+    all_downloaded: false,
+    download: { ...localStatus({}).download, ...download },
+})
+
+/** 正在下載，已經下載了 bytes 個位元組。 */
+const downloading = (bytes) => notDownloaded({
+    state: 'downloading', target: 'moss-align', repo_index: 1, current_repo: MOSS_REPO,
+    downloaded_bytes: bytes, total_bytes: 3_680_402_102,
+})
+
+test('按下載之後進度自己更新，下載完按鈕消失；中途離開再回來，看到的是現在的進度', async ({ page, mockBackend }) => {
+    // 假的時鐘：不真的等兩次詢問之間的那幾秒
+    await page.clock.install()
+    const machine = { status: notDownloaded() }
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/status': () => machine.status,
+            'POST /setting/local-models/download': () => {
+                machine.status = downloading(0)
+                return { started: true, repos: [MOSS_REPO] }
+            },
+        },
+    })
+    await openPage(page, PAGES.settings)
+    const local = providerCard(page, 'Local Models')
+    const downloadButton = local.getByRole('button', { name: /下載/ })
+
+    await downloadButton.click()
+    await expect(local.getByText('已下載 0 MB / 3.7 GB')).toBeVisible()
+    await expect(downloadButton).toHaveCount(0)
+
+    machine.status = downloading(1_400_000_000)
+    await page.clock.runFor(2000)
+    await expect(local.getByText('已下載 1.4 GB / 3.7 GB')).toBeVisible()
+
+    await switchPage(page, PAGES.transcribe)
+    await expect(page).toHaveURL(PAGES.transcribe.path)
+    machine.status = downloading(2_000_000_000)
+    await switchPage(page, PAGES.settings)
+    await expect(local.getByText('已下載 2.0 GB / 3.7 GB')).toBeVisible()
+
+    machine.status = localStatus({ download: { ...downloading(3_680_402_102).download, state: 'completed' } })
+    await page.clock.runFor(2000)
+    await expect(local.getByRole('progressbar')).toHaveCount(0)
+    await expect(downloadButton).toHaveCount(0)
+    await expect(local.getByText('未下載')).toHaveCount(0)
+})
+
+test('不能開始下載時（例如磁碟空間不足）寫原因，再按一次就清掉', async ({ page, mockBackend }) => {
+    const reason = '磁碟空間不足：需要約 6 GB，目前剩餘 1.2 GB'
+    const machine = { status: notDownloaded(), full: true }
+    await mockBackend({
+        routes: {
+            'GET /setting/local-models/status': () => machine.status,
+            'POST /setting/local-models/download': () => {
+                if (machine.full) return reply(400, { detail: reason })
+                machine.status = downloading(0)
+                return { started: true, repos: [MOSS_REPO] }
+            },
+        },
+    })
+    await openPage(page, PAGES.settings)
+    const local = providerCard(page, 'Local Models')
+
+    await local.getByRole('button', { name: '下載模型權重 (~3.7 GB)' }).click()
+    await expect(local.getByText(reason)).toBeVisible()
+
+    machine.full = false
+    await local.getByRole('button', { name: '下載模型權重 (~3.7 GB)' }).click()
+    await expect(local.getByText('已下載 0 MB / 3.7 GB')).toBeVisible()
+    await expect(local.getByText(reason)).toHaveCount(0)
 })
