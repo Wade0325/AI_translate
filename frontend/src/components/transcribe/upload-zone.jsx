@@ -3,35 +3,22 @@ import { Upload, Button, Alert } from "antd"
 import { InboxOutlined, PlusOutlined } from "@ant-design/icons"
 import { AlertCircle } from "lucide-react"
 import { useUploadLimits } from "@/hooks/useUploadLimits"
-import { acceptAttribute, formatLabels, maxSizeLabel, rejectionOf } from "@/utils/uploadLimits"
+import { acceptAttribute, checkFiles, formatLabels, maxSizeLabel } from "@/utils/uploadLimits"
 
 const { Dragger } = Upload
-
-// 收哪些格式、最大多大由伺服器決定（GET /upload/limits）。還沒讀到、讀不到時檔案選擇器列出所有音訊
-// 與影片，加入時不先擋，交給伺服器上傳時檢查
-const FALLBACK_ACCEPT = "audio/*,video/*"
 
 export function UploadZone({ hasFiles, onFilesAdded }) {
     const [error, setError] = useState(null)
     const inputRef = useRef(null)
+    // 收哪些格式、最大多大由伺服器決定（GET /upload/limits）；檢查的規則在 utils/uploadLimits.js
     const limits = useUploadLimits()
-    const accept = limits ? acceptAttribute(limits) : FALLBACK_ACCEPT
+    const accept = acceptAttribute(limits)
 
     const handleFiles = useCallback(
         (fileList) => {
-            setError(null)
-            const valid = []
-            const files = Array.from(fileList)
-
-            for (const file of files) {
-                const rejection = limits && rejectionOf(file, limits)
-                if (rejection) {
-                    setError(rejection)
-                    continue
-                }
-                valid.push(file)
-            }
-            if (valid.length > 0) onFilesAdded(valid)
+            const { accepted, rejection } = checkFiles(Array.from(fileList), limits)
+            setError(rejection)
+            if (accepted.length > 0) onFilesAdded(accepted)
         },
         [onFilesAdded, limits]
     )
