@@ -8,6 +8,7 @@ import { TextWithLinks } from "../components/text-with-links"
 import { DiagnosticsCopy } from "../components/DiagnosticsCopy"
 import { LocalDataCard } from "../components/LocalDataCard"
 import { UploadNotice } from "../components/UploadNotice"
+import { PAGES } from "../constants/pages"
 import { PROVIDER_LIST_FAILED, useProviderList } from "../hooks/useProviderList"
 import { providerOptions, providerPromptDisabledReason, requiresApiKey, uploadNotice } from "../utils/providerList"
 import { downloadProgress } from "../utils/weightsDownload"
@@ -299,7 +300,7 @@ function LocalModelsCard() {
                     )}
                     {devices.length > 0 && (
                         <div>
-                            <Text style={{ color: '#8888a8', fontSize: 12 }}>這台電腦的裝置（轉錄時在轉錄頁選）：</Text>
+                            <Text style={{ color: '#8888a8', fontSize: 12 }}>這台電腦的裝置（轉錄時在{PAGES.transcribe.zhName}選）：</Text>
                             {/* 和轉錄頁的裝置選單同樣的文字與順序：能用的顯卡 → CPU → 停用的（寫原因） */}
                             <ul aria-label="這台電腦的裝置" style={{ margin: '4px 0 0', paddingLeft: 20 }}>
                                 {devices.map(d => (
@@ -399,7 +400,7 @@ function PromptTemplateField({ value, onChange, disabledReason }) {
             />
             <Text style={{ display: 'block', color: '#8888a8', fontSize: 12, marginTop: 4 }}>
                 The whole prompt sent for every file with this provider. Keep the instructions that ask for LRC format and timestamps, or transcription fails.
-                Leave it empty to use the built-in template. To add a line such as speaker names or terms to keep as written, use the prompt on New Transcription instead.
+                Leave it empty to use the built-in template. To add a line such as speaker names or terms to keep as written, use the prompt on {PAGES.transcribe.name} instead.
             </Text>
             <ReasonText reason={disabledReason} style={{ display: 'block', fontSize: 12, marginTop: 4 }} />
         </div>

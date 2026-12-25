@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../constants/errorCodes.js';
+import { PAGES } from '../constants/pages.js';
 import { describeFailure, failureOf, uploadFailure } from './failure.js';
 import { applyFileResult } from './fileResult.js';
 
@@ -23,15 +24,15 @@ describe('describeFailure：要顯示的原因、下一步與連結', () => {
       code: 'GEMINI_KEY_REJECTED',
       reason: ERROR_CODES.GEMINI_KEY_REJECTED.reason,
       nextStep: ERROR_CODES.GEMINI_KEY_REJECTED.nextStep,
-      action: { label: '前往設定頁', to: '/settings' },
+      action: { label: `前往${PAGES.settings.zhName}`, to: PAGES.settings.path },
       detail: '403 PERMISSION_DENIED: leaked',
     });
   });
 
   it('多半是程式的問題時，連結到設定頁的回報問題入口', () => {
     expect(describeFailure({ code: 'INTERNAL', detail: 'KeyError' }).action).toEqual({
-      label: '到設定頁回報問題',
-      to: '/settings',
+      label: `到${PAGES.settings.zhName}回報問題`,
+      to: PAGES.settings.path,
     });
   });
 

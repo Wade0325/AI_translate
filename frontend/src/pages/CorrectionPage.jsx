@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { Result, Spin } from "antd"
+import { PAGES } from "@/constants/pages"
 import { api } from "@/services/api"
 import { unavailableMessage } from "@/utils/correction"
 import { CorrectionView } from "@/components/correction/correction-view"
@@ -36,7 +37,7 @@ export default function CorrectionPage() {
                 title={<span style={{ fontSize: 16 }}>{unavailableMessage({
                     error: state.error, reason: state.transcript?.uncorrectable_reason,
                 })}</span>}
-                extra={<Link to="/history">回到 History</Link>}
+                extra={<Link to={PAGES.history.path}>回到 {PAGES.history.name}</Link>}
             />
         )
     }
