@@ -132,6 +132,8 @@ def _task_params(request_data: WebSocketTranscriptionRequest,
         service_tier=request_data.service_tier,
         session_id=request_data.session_id,
         device=request_data.device,
+        recorded_at=request_data.recorded_at,
+        file_modified_at=request_data.file_modified_at,
     ), capabilities
 
 

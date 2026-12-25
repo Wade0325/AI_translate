@@ -1,3 +1,4 @@
+import { utimes, writeFile } from 'node:fs/promises'
 import { test, expect, download } from './support/test.js'
 import {
     CPU_DEVICE, GEMINI_UPLOAD_NOTICE, GPU_DEVICE, QUEUED_TEXT, SUBMISSION_FAILED_TEXT, TRANSCRIPTS, UPLOAD_LIMITS,
@@ -1517,6 +1518,40 @@ test('批次不帶使用者文稿：沒有附加的按鈕，已經附加的標�
     await expect(page.getByRole('button', { name: '附加使用者文稿' })).toHaveCount(1)
     await expect(page.getByText(/批次不支援使用者文稿/)).toHaveCount(0)
 })
+
+// 檔名、伺服器上傳時讀到的錄音時間（第二個檔案沒有記），以及檔案在電腦上的修改時間
+const DATED_FILES = [
+    ['meeting.wav', '2025-03-14T10:00:00', '2025-03-20T08:15:30.000Z'],
+    ['interview.wav', null, '2025-03-21T09:00:00.000Z'],
+]
+
+for (const mode of ['standard', 'batch']) {
+    test(`送出時每個檔案帶自己的錄音時間與修改時間，畫面不顯示：${mode}（#441）`, async ({ page, mockBackend }, testInfo) => {
+        // 磁碟上真的檔案才有自己的修改時間
+        const paths = DATED_FILES.map(([name]) => testInfo.outputPath(name))
+        for (const [index, [, , modified]] of DATED_FILES.entries()) {
+            await writeFile(paths[index], AUDIO.buffer)
+            await utimes(paths[index], new Date(modified), new Date(modified))
+        }
+        const recorded = DATED_FILES.map(([, recordedAt]) => recordedAt)
+        const sent = []
+        await mockBackend({
+            routes: { 'POST /upload': () => ({ filename: 'upload.wav', recorded_at: recorded.shift() }) },
+            transcribe: async (request) => { sent.push(request) },
+            batch: async (request) => { sent.push(...request.files) },
+        })
+        await page.goto('/transcribe')
+        await page.getByLabel('供應商').selectOption('google')
+        await page.getByLabel('處理模式').selectOption(mode)
+        await page.locator('.ant-upload input[type=file]').setInputFiles(paths)
+        await expect(page.getByText('interview.wav')).toBeVisible()
+        await page.getByRole('button', { name: 'Start' }).click()
+
+        await expect.poll(() => sent.map((file) => [file.original_filename, file.recorded_at, file.file_modified_at]))
+            .toEqual(DATED_FILES)
+        await expect(page.getByText(/2025/)).toHaveCount(0)
+    })
+}
 
 test('去靜音與切點預覽是開發者工具：沒開時檔案卡沒有按鈕', async ({ page, mockBackend }) => {
     await mockBackend()

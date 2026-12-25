@@ -127,6 +127,12 @@ class Task:
     """舊的 Multi-Speaker 開關，只有接回人數做出來之前開始的任務時從任務紀錄讀回來；新任務不寫。"""
     device: Optional[str] = None
     """使用者替這個任務選的本機裝置（GLOSSARY「裝置」，#406）；None 是沒選。轉錄環境照它記用的裝置。"""
+    recorded_at: Optional[datetime] = None
+    """檔案裡記的錄音時間（GLOSSARY，:mod:`app.utils.recorded_at`）；None 是檔案沒有記，或記的不能用（看不懂、
+    不合理）。接回的任務（:meth:`TaskLifecycle.resume`）也是 None：已經記進任務紀錄了，``file_modified_at``
+    也一樣。"""
+    file_modified_at: Optional[datetime] = None
+    """檔案修改時間；None 是瀏覽器沒有送，或送來的不能用。"""
     recorded: bool = False
     """已經有任務紀錄了（送出時寫的，:meth:`TaskLifecycle.queue`；或接回的任務）：之後查不到就是使用者刪掉了，不再
     寫一筆。"""
@@ -692,6 +698,8 @@ class TaskLifecycle:
             "session_id": task.session_id,
             "file_uid": task.file_uid,
             "upload_filename": Path(task.file_path).name if task.file_path else None,
+            "recorded_at": task.recorded_at,
+            "file_modified_at": task.file_modified_at,
         }
 
     def _started_fields(self) -> dict:

@@ -21,6 +21,8 @@ init_db()，再和用目前 models.py 新建的資料庫比對欄位、型別、
 """
 
 import sys
+import uuid
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -150,6 +152,30 @@ def test_upgraded_database_matches_fresh_one(frozen, sqlite_engine, monkeypatch)
         "要把 SQLite 的升級步驟做進程式（見 backend/app/database/models.py 檔頭的"
         "遷移說明），不要改寫凍結檔。"
     )
+
+
+@pytest.mark.parametrize("frozen", FROZEN_SCHEMAS, ids=lambda path: path.stem)
+def test_tasks_from_before_the_upgrade_have_no_recorded_time(frozen, sqlite_engine, monkeypatch):
+    """升級之後，之前的任務照樣讀得到、錄音時間與檔案修改時間是空的，新的任務記得進去（#441）。"""
+    old, new = uuid.uuid4(), uuid.uuid4()
+
+    def build(engine):
+        _run_ddl(frozen.read_text(encoding="utf-8"))(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO transcription_logs (task_uuid, original_filename, status) VALUES (?, ?, ?)",
+                (old.hex, "voice.m4a", "COMPLETED"))
+
+    _upgrade(sqlite_engine("old.db"), monkeypatch, build)
+    recorded_at, modified_at = datetime(2025, 3, 14, 10, 0), datetime(2025, 3, 20, 16, 15, 30)
+    with session.SessionLocal() as db:
+        db.add(models.TranscriptionLog(task_uuid=new, recorded_at=recorded_at, file_modified_at=modified_at))
+        db.commit()
+
+    with session.SessionLocal() as db:
+        before, after = db.get(models.TranscriptionLog, old), db.get(models.TranscriptionLog, new)
+        assert (before.original_filename, before.recorded_at, before.file_modified_at) == ("voice.m4a", None, None)
+        assert (after.recorded_at, after.file_modified_at) == (recorded_at, modified_at)
 
 
 def _legacy_metadata(*, omit=(), retype=None, extra=(), unique=True) -> MetaData:

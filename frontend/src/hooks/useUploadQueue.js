@@ -206,8 +206,8 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
   const uploadFile = useCallback(async (file) => {
     const formData = new FormData();
     formData.append('file', file.originFileObj);
-    const { filename } = await api.upload(formData);
-    return filename;
+    const { filename, recorded_at: recordedAt } = await api.upload(formData);
+    return { serverFilename: filename, recordedAt };
   }, []);
 
   // 標準與 Flex 模式：每個 file uid 一條 WebSocket
@@ -220,7 +220,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
 
     const sessionId = beginSession(candidates, 'single');
 
-    const openTranscriptionSocket = (file, serverFilename) => {
+    const openTranscriptionSocket = (file, { serverFilename, recordedAt }) => {
       // 伺服器收到請求後一定先回一則：排隊中（任務派送了，帶著 task_uuid），或失敗（沒有派送）。之後的
       // 進度與結果都由訊息帶來；一則都還沒收到連線就被伺服器關了，任務就沒有送出
       let opened = false;
@@ -232,6 +232,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
           opened = true;
           const payload = buildSinglePayload({
             serverFilename: serverFilename ?? file.name,
+            recordedAt,
             file,
             provider,
             model,
@@ -287,8 +288,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
     // 先 upload 拿到伺服器檔名再開 WS
     for (const file of candidates) {
       try {
-        const serverFilename = await uploadFile(file);
-        openTranscriptionSocket(file, serverFilename);
+        openTranscriptionSocket(file, await uploadFile(file));
       } catch (error) {
         console.error(`上傳檔案 ${file.name} 失敗:`, error);
         updateFile(file.uid, {
@@ -315,8 +315,8 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
     const uploaded = [];
     for (const file of candidates) {
       try {
-        const serverFilename = await uploadFile(file);
-        uploaded.push({ ...file, serverFilename });
+        const { serverFilename, recordedAt } = await uploadFile(file);
+        uploaded.push({ ...file, serverFilename, recordedAt });
         updateFile(file.uid, {
           statusText: '檔案已上傳，等待批次處理...',
           serverFilename,
