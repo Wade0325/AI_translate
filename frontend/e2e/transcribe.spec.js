@@ -359,6 +359,60 @@ test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫�
     expect(downloads).toEqual([])
 })
 
+test('檔案卡的下載：批次裡轉錄失敗的檔案，取回之後請使用者到 History 頁面看原因，不叫人稍後再試（#423）', async ({ page, mockBackend }) => {
+    let submitted
+    let status = 'POLLING'
+    const failed = () => submitted.files[0]
+    const succeeded = () => submitted.files[1]
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'upload.wav' },
+            // 任務頁的批次清單：取回之後就不在上面了
+            'GET /batch/tasks': () => (submitted && status !== 'RETRIEVED' ? [{
+                batch_id: submitted.batch_id, status, file_count: 2, is_alive: status === 'POLLING',
+                created_at: null, elapsed_seconds: 0, session_id: submitted.session_id, recoverable: false,
+                files: submitted.files.map(({ file_uid, original_filename }) => ({ file_uid, original_filename })),
+            }] : []),
+            // 取回結果：後端只回完成的檔案，失敗的不在裡面
+            'POST /batch/:batch_id/recover': ({ params }) => {
+                status = 'RETRIEVED'
+                return {
+                    batch_id: params.batch_id,
+                    files: [{ ...succeeded(), status: 'COMPLETED', result: { transcripts: TRANSCRIPTS } }],
+                }
+            },
+            // 失敗的那個任務沒有完成，下載端點回 400
+            'GET /history/:task_uuid/download/:fmt': ({ params }) => (params.task_uuid === `task-${failed().file_uid}`
+                ? reply(400, { detail: '任務尚未完成，無法下載轉錄結果' })
+                : TRANSCRIPTS[params.fmt]),
+        },
+        batch: async (request, send) => {
+            submitted = request
+            uploadProgress(request).forEach(send)
+            send(batchSubmitted(request.batch_id))
+        },
+    })
+    const downloads = []
+    page.on('download', (d) => downloads.push(d.suggestedFilename()))
+    await page.clock.install()
+    await startBatchOfTwo(page)
+    await expect(page.getByText('批次已送出，等待處理中...')).toHaveCount(2)
+
+    // 整批結束了，其中 meeting.wav 失敗：送出之後就不再聽這一批的消息，轉錄頁不知道
+    status = 'COMPLETED'
+    await switchPage(page, PAGES.tasks)
+    await page.getByRole('button', { name: '取回結果' }).click()
+    await expect(page.getByText(/^已取回 1 /)).toBeVisible()
+    await switchPage(page, PAGES.transcribe)
+    await page.clock.runFor(30_000)
+    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toHaveCount(2)
+
+    await pickCardFormat(page, 'SRT')
+
+    await expect(page.getByText(`meeting.wav 沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看`)).toBeVisible()
+    expect(downloads).toEqual([])
+})
+
 /**
  * 標準模式的任務 task-1 失敗了，改用批次模式把同一個檔案再送一次，等檔案卡完成。batch 決定送出批次的連線怎麼回
  * （見 mockBackend）。下載端點的形狀照後端：task-1 沒有完成，回 400。

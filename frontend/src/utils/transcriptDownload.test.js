@@ -7,10 +7,12 @@ const SRT = '1\n00:00:00,000 --> 00:00:01,000\n校正後\n';
 
 /**
  * 假的後端 API：下載端點回 contents[task_uuid][fmt]；任務紀錄只有 records 裡的。其他的像後端一樣回錯誤：
- * 下載端點對沒有紀錄的任務、產生不出內容的格式都回 404，任務紀錄查不到時也是 404。failing 裡的任務
- * 連不上（不是 HTTP 錯誤）。下載的請求記在 calls。
+ * 下載端點對沒有紀錄的任務、產生不出內容的格式都回 404，任務紀錄查不到時也是 404。notCompleted 裡的任務有
+ * 紀錄、沒有完成，下載端點回 400；failing 裡的連不上（不是 HTTP 錯誤）。下載的請求記在 calls。
  */
-function fakeApi({ contents = {}, records = Object.keys(contents), failing = [] } = {}) {
+function fakeApi({
+  contents = {}, notCompleted = [], records = [...Object.keys(contents), ...notCompleted], failing = [],
+} = {}) {
   const calls = [];
   const notFound = (detail) => {
     throw new ApiError(404, detail);
@@ -23,6 +25,7 @@ function fakeApi({ contents = {}, records = Object.keys(contents), failing = [] 
         calls.push({ taskUuid, fmt, ...options });
         if (failing.includes(taskUuid)) throw new TypeError('Failed to fetch');
         if (!records.includes(taskUuid)) return notFound('找不到此任務紀錄');
+        if (notCompleted.includes(taskUuid)) throw new ApiError(400, '任務尚未完成，無法下載轉錄結果');
         return contents[taskUuid]?.[fmt] || notFound('無法產生此格式的字幕內容');
       },
     },
@@ -78,6 +81,14 @@ describe('fetchTranscripts：向下載端點拿校正後版本', () => {
     expect(fetched.missing).toBe('deleted');
   });
 
+  it('任務沒有完成（例如批次裡轉錄失敗的檔案）時，分得出是沒有完成，不當成下載失敗', async () => {
+    const api = fakeApi({ notCompleted: ['task-a'] });
+
+    const [fetched] = await fetchTranscripts([done('a.wav', 'task-a')], 'srt', api);
+
+    expect(fetched.missing).toBe('not-completed');
+  });
+
   it('連不上伺服器時是下載失敗，不當成沒有內容', async () => {
     const api = fakeApi({ contents: { 'task-a': { srt: SRT } }, failing: ['task-a'] });
 
@@ -120,6 +131,13 @@ describe('planFileDownload：下載一個檔案的一種輸出格式', () => {
     });
   });
 
+  it('任務沒有完成時請使用者到 History 頁面看原因，不叫人稍後再試', () => {
+    expect(planFileDownload(missing('meeting.wav', 'not-completed'), 'srt')).toEqual({
+      download: null,
+      notice: { type: 'warning', content: `meeting.wav 沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看` },
+    });
+  });
+
   it('下載失敗時請使用者稍後再試', () => {
     expect(planFileDownload(missing('meeting.wav', 'failed'), 'srt').notice)
       .toEqual({ type: 'warning', content: 'meeting.wav 下載失敗，請稍後再試' });
@@ -148,7 +166,7 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
   it('拿不到內容的檔案不打包，訊息只算實際打包的檔案，並依原因說明哪些沒打包', () => {
     const fetched = [
       got('a.wav'), missing('b.wav', 'empty'), missing('c.wav', 'no-task'),
-      missing('d.wav', 'deleted'), missing('e.wav', 'failed'), got('f.wav'),
+      missing('d.wav', 'deleted'), missing('e.wav', 'failed'), got('f.wav'), missing('g.wav', 'not-completed'),
     ];
     const plan = planZipDownload(fetched, 'srt', NOW);
 
@@ -156,6 +174,7 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
     expect(plan.notice).toEqual({
       type: 'warning',
       content: `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載；`
+        + `g.wav 沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看；`
         + `d.wav 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果；e.wav 下載失敗，請稍後再試`,
     });
   });
