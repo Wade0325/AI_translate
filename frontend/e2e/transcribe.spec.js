@@ -1,20 +1,18 @@
+import { utimes, writeFile } from 'node:fs/promises'
 import { test, expect, download } from './support/test.js'
 import {
     CPU_DEVICE, GEMINI_UPLOAD_NOTICE, GPU_DEVICE, QUEUED_TEXT, SUBMISSION_FAILED_TEXT, TRANSCRIPTS, UPLOAD_LIMITS,
     readiness, reply, transcriptionMessages,
 } from './support/backend.js'
-
-// 內容不重要：音檔只經過假後端，不會被解碼
-const AUDIO = { name: 'meeting.wav', mimeType: 'audio/wav', buffer: Buffer.from('RIFF0000WAVE') }
-
-async function addAudio(page) {
-    await page.locator('.ant-upload input[type=file]').setInputFiles(AUDIO)
-    await expect(page.getByText(AUDIO.name)).toBeVisible()
-}
+import {
+    AUDIO, addAudio, addFiles, audioFile, fileInput, openPage, openResults, startButton, startTranscription, switchPage,
+    waitUntilDone,
+} from './support/steps.js'
+import { PAGES } from '../src/constants/pages.js'
 
 test('處理模式預設是標準；選 Gemini 時仍可選 Flex 與批次（#18）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await expect(page.getByLabel('處理模式')).toHaveValue('standard')
     await page.getByLabel('供應商').selectOption('google')
@@ -25,7 +23,7 @@ test('處理模式預設是標準；選 Gemini 時仍可選 Flex 與批次（#18
 
 test('選 Gemini 時說明音檔會上傳到 Google 並連到條款原文；選本機時不顯示（#231 Q6）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await expect(page.getByLabel('供應商')).toHaveValue('local')
     await expect(page.getByText(/會上傳到 Google/)).toHaveCount(0)
@@ -39,7 +37,7 @@ test('選 Gemini 時說明音檔會上傳到 Google 並連到條款原文；選�
 
 test('費用估算只給按 token 計費的模型：選本機時只顯示檔案數與大小（#18）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     // Gemini 按 token 計費：估算時長、處理時間與費用
@@ -51,12 +49,12 @@ test('費用估算只給按 token 計費的模型：選本機時只顯示檔案�
     await expect(page.getByText('est.')).toHaveCount(0)
     await expect(page.getByText(/~\d+ min/)).toHaveCount(0)
     await expect(page.getByText(/^1 files$/)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    await expect(startButton(page)).toBeEnabled()
 })
 
 test('語言選單分官方支援與未驗證，沒有簡體中文；選了未驗證的語言，選單與檔案卡都標未驗證（ADR-0002、#14 Q2）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     // 選單是虛擬清單，只畫看得到的前幾列：Auto Detect、官方支援兩種、未驗證開頭的幾種
@@ -89,7 +87,7 @@ test('語言選單分官方支援與未驗證，沒有簡體中文；選了未�
 
 test('Speakers 是 Auto 與 1 到 8 的選單；沒有 Multi-Speaker 開關、人數滑桿與 Timestamps 開關（#351、#13 Q2）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
     const menu = page.locator('.ant-select-dropdown:visible')
 
@@ -114,7 +112,7 @@ test('Speakers 預設 Auto、記住上次：重新開頁還是上次選的人數
     // 以前打開過 Multi-Speaker 的人：舊的鍵不沿用，從 Auto 開始
     // eslint-disable-next-line no-restricted-syntax -- 測試先放舊版 Multi-Speaker 開關存的 true，不是金鑰
     await page.addInitScript(() => localStorage.setItem('ai_translate_last_multi_speaker', 'true'))
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     const speakers = page.getByRole('combobox', { name: 'Speakers', exact: true })
     const menu = page.locator('.ant-select-dropdown:visible')
     // antd 另有一個看不到的無障礙區塊也寫選到的值，只數看得到的
@@ -131,8 +129,8 @@ test('Speakers 預設 Auto、記住上次：重新開頁還是上次選的人數
     await expect(shown('2')).toHaveCount(1)
     await addAudio(page)
     await expect(page.getByText('Speakers: 2', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Start' }).click()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await startTranscription(page)
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ speaker_count: 2 })])
     expect(backend.transcriptionRequests[0]).not.toHaveProperty('multi_speaker')
 
@@ -146,7 +144,7 @@ test('Speakers 預設 Auto、記住上次：重新開頁還是上次選的人數
 
 test('每檔設定的 Speakers 優先於全域：選 1 人的檔案送出 1（#352）', async ({ page, mockBackend }) => {
     const backend = await mockBackend({ routes: { 'POST /upload': { filename: 'meeting_1.wav' } } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     const menu = page.locator('.ant-select-dropdown:visible')
     await addAudio(page)
 
@@ -160,8 +158,8 @@ test('每檔設定的 Speakers 優先於全域：選 1 人的檔案送出 1（#3
     await menu.locator('.ant-select-item-option[title="1"]').click()
 
     await expect(page.getByText('Speakers: 1', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Start' }).click()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await startTranscription(page)
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ speaker_count: 1 })])
 })
 
@@ -174,21 +172,21 @@ test('選的人數和結果不同時，結果頁的檔案卡多一行提醒（#3
             send({ ...completed, result: { ...completed.result, speaker_count: 3 } })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await page.getByRole('combobox', { name: 'Speakers', exact: true }).click()
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option[title="2"]').click()
-    await page.getByRole('button', { name: 'Start' }).click()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await startTranscription(page)
+    await waitUntilDone(page)
 
-    await page.getByRole('link', { name: 'Result Viewer' }).click()
+    await openResults(page)
     await expect(page.getByText('3 speaker(s)')).toBeVisible()
     await expect(page.getByTestId('speaker-count-notice')).toHaveText('選了 2 人，結果有 3 位說話者')
 })
 
 test('語言預設 Auto Detect、記住上次：重新開頁還是上次選的語言，送出的檔案照它（#261）', async ({ page, mockBackend }) => {
     const backend = await mockBackend({ routes: { 'POST /upload': { filename: 'meeting_1.wav' } } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     const language = page.getByRole('combobox', { name: 'Language', exact: true })
     const menu = page.locator('.ant-select-dropdown:visible')
     // antd 另有一個看不到的無障礙區塊也寫選到的值，只數看得到的
@@ -206,8 +204,8 @@ test('語言預設 Auto Detect、記住上次：重新開頁還是上次選的�
     await expect(shown('Japanese')).toHaveCount(1)
     await addAudio(page)
     await expect(shown('Japanese')).toHaveCount(2)
-    await page.getByRole('button', { name: 'Start' }).click()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await startTranscription(page)
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ source_lang: 'ja' })])
 
     // 選回 Auto Detect 也記住
@@ -232,16 +230,16 @@ test('選本機送出一個檔案，顯示處理中，完成後到結果頁下�
             send(completed)
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await page.getByLabel('供應商').selectOption('local')
     await page.getByLabel('模型').selectOption('moss-align')
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     await expect(page.getByText('轉錄中...')).toBeVisible()
     finish()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     // 轉到了結尾：沒有掉尾的提示（#257）
     await expect(page.getByTestId('tail-loss-notice')).toHaveCount(0)
     // 先上傳，再用上傳拿到的伺服器檔名開任務；本機不吃提示詞與使用者文稿，送出時不帶
@@ -258,8 +256,7 @@ test('選本機送出一個檔案，顯示處理中，完成後到結果頁下�
     ])
 
     // 從側欄換頁：轉錄頁的檔案清單只在這次瀏覽裡，重新載入就沒了
-    await page.getByRole('link', { name: 'Result Viewer' }).click()
-    await expect(page).toHaveURL(/\/result$/)
+    await openResults(page)
     await expect(page.getByText(AUDIO.name)).toBeVisible()
     // 說話者人數是後端從轉錄結果算的，不是轉錄頁選的人數（#13 Q1）；選 Auto 時不提醒人數不同（#351）
     await expect(page.getByText('2 speaker(s)')).toBeVisible()
@@ -281,18 +278,18 @@ test('轉錄結果可能掉尾：檔案卡與結果頁都寫出從哪裡起可�
             send({ ...completed, result: { ...completed.result, tail_loss_from_seconds: 3000.4 } })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const card = page.getByTestId('tail-loss-notice')
     await expect(card).toContainText('從 50:00 起可能沒有轉錄到')
     await expect(card).toContainText('只是音樂或環境音就不必理會')
     // 任務是完成，不是失敗：沒有失敗的說明
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     await expect(page.getByTestId('failure-notice')).toHaveCount(0)
 
-    await page.getByRole('link', { name: 'Result Viewer' }).click()
+    await openResults(page)
     await expect(page.getByTestId('tail-loss-notice')).toContainText('從 50:00 起可能沒有轉錄到')
     await page.getByRole('button', { name: 'Download', exact: true }).hover()
     expect(await download(page, () => page.getByText('SRT (Subtitles)').click()))
@@ -311,22 +308,22 @@ test('任務失敗時，檔案卡寫出原因、下一步與錯誤碼，可以�
             })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await page.getByLabel('供應商').selectOption('google')
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('Gemini 不接受這把 API 金鑰')).toBeVisible()
-    await expect(notice.getByText(/到設定頁的 Gemini 換一把可用的 API Key/)).toBeVisible()
+    await expect(notice.getByText(`到${PAGES.settings.zhName}頁的 Gemini 換一把可用的 API Key`)).toBeVisible()
     await expect(notice.getByText(`錯誤碼 GEMINI_KEY_REJECTED · ${detail}`)).toBeVisible()
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
     // 失敗的檔案可以重新轉錄
-    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    await expect(startButton(page)).toBeEnabled()
 
-    await notice.getByRole('link', { name: '前往設定頁' }).click()
-    await expect(page).toHaveURL(/\/settings$/)
+    await notice.getByRole('link', { name: `前往${PAGES.settings.zhName}頁` }).click()
+    await expect(page).toHaveURL(PAGES.settings.path)
 })
 
 test('失敗訊息沒帶錯誤碼時，檔案卡照狀態文字寫出原因', async ({ page, mockBackend }) => {
@@ -337,11 +334,11 @@ test('失敗訊息沒帶錯誤碼時，檔案卡照狀態文字寫出原因', as
             send({ task_uuid: 'task-1', status_code: 'FAILED', status_text: reason, file_uid: request.file_uid })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await page.getByLabel('供應商').selectOption('local')
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     await expect(page.getByTestId('failure-notice').getByText(reason)).toBeVisible()
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
@@ -350,10 +347,10 @@ test('失敗訊息沒帶錯誤碼時，檔案卡照狀態文字寫出原因', as
 test('上傳被拒絕時，檔案卡寫出伺服器說的原因（#24 門檻 4）', async ({ page, mockBackend }) => {
     const detail = '檔案是空的（0 位元組），請確認檔案沒有損壞'
     await mockBackend({ routes: { 'POST /upload': reply(400, { detail }) } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('檔案沒有上傳成功')).toBeVisible()
@@ -364,35 +361,35 @@ const SUPPORTED = '（音檔可以用 MP3、WAV、M4A、FLAC；影片可以用 M
 
 test('上傳區照伺服器的清單列出音檔與影片格式、上限，說明影片只轉錄聲音（#258）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await expect(page.getByText('音檔 MP3、WAV、M4A、FLAC，影片 MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG（上限 2 GB）')).toBeVisible()
     await expect(page.getByText('影片會先在這台電腦抽出聲音，只轉錄聲音，畫面不會送出')).toBeVisible()
-    await expect(page.locator('.ant-upload input[type=file]')).toHaveAttribute(
+    await expect(fileInput(page)).toHaveAttribute(
         'accept', '.mp3,.wav,.m4a,.flac,.mp4,.mov,.mkv,.webm,.avi,.wmv,.m4v,.3gp,.mpg,.mpeg')
 })
 
 test('影片可以直接加入並轉錄；瀏覽器沒給 MIME 類型也照副檔名收（#258）', async ({ page, mockBackend }) => {
     const backend = await mockBackend({ routes: { 'POST /upload': { filename: 'meeting_1.flac' } } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
-    await page.locator('.ant-upload input[type=file]').setInputFiles([
+    await addFiles(page, [
         { name: 'meeting.mp4', mimeType: 'video/mp4', buffer: Buffer.from('ftypisom') },
         { name: 'interview.M4A', mimeType: '', buffer: Buffer.from('ftypM4A ') },
     ])
     await expect(page.getByText('meeting.mp4')).toBeVisible()
     await expect(page.getByText('interview.M4A')).toBeVisible()
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
-    await expect(page.getByText('轉錄完成')).toHaveCount(2)
+    await waitUntilDone(page, 2)
     expect(backend.requests.filter((r) => r.path === '/upload')).toHaveLength(2)
 })
 
 test('加入伺服器不收的格式時，當場說明不支援並列出可以用的格式', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
-    await page.locator('.ant-upload input[type=file]').setInputFiles({
+    await addFiles(page, {
         name: 'voice.ogg', mimeType: 'audio/ogg', buffer: Buffer.from('OggS'),
     })
 
@@ -402,7 +399,7 @@ test('加入伺服器不收的格式時，當場說明不支援並列出可以�
 
 test('拖進不收的格式時也說明原因，不會默默沒反應（#258）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     const dropped = await page.evaluateHandle(() => {
         const transfer = new DataTransfer()
@@ -417,9 +414,9 @@ test('拖進不收的格式時也說明原因，不會默默沒反應（#258）'
 test('超過伺服器的大小上限時，當場說明檔案太大（#258）', async ({ page, mockBackend }) => {
     // 上限改成 1 MB：測試裡不必做出 2 GB 的檔案
     await mockBackend({ routes: { 'GET /upload/limits': { ...UPLOAD_LIMITS, max_bytes: 1024 ** 2 } } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
-    await page.locator('.ant-upload input[type=file]').setInputFiles({
+    await addFiles(page, {
         name: 'long.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(1.5 * 1024 ** 2),
     })
 
@@ -432,13 +429,13 @@ test('讀不到格式清單時照樣可以加入檔案，交給伺服器上傳�
     await mockBackend({
         routes: { 'GET /upload/limits': reply(500, { detail: 'Internal Server Error' }), 'POST /upload': reply(400, { detail }) },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
-    await page.locator('.ant-upload input[type=file]').setInputFiles({
+    await addFiles(page, {
         name: 'voice.ogg', mimeType: 'audio/ogg', buffer: Buffer.from('OggS'),
     })
     await expect(page.getByText('voice.ogg')).toBeVisible()
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     await expect(page.getByTestId('failure-notice').getByText(`錯誤碼 UPLOAD_FAILED · ${detail}`)).toBeVisible()
 })
@@ -457,14 +454,14 @@ test('排在別的任務後面時，檔案卡顯示排隊中，輪到時接著�
             send(completed)
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     await expect(page.getByText(QUEUED_TEXT)).toBeVisible()
     start()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
 })
 
 test('伺服器還沒回應就關掉連線時，檔案卡顯示提交失敗，可以重新轉錄（#24 門檻 4）', async ({ page, mockBackend }) => {
@@ -472,16 +469,16 @@ test('伺服器還沒回應就關掉連線時，檔案卡顯示提交失敗，�
         routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: async (request, send, close) => close(),
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('任務沒有送出')).toBeVisible()
     await expect(notice.getByText('錯誤碼 SUBMIT_FAILED · 伺服器還沒回應，連線就中斷了')).toBeVisible()
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    await expect(startButton(page)).toBeEnabled()
 })
 
 /** 一個之後才會放行的關卡：open() 之前，等它的地方都停住。 */
@@ -509,10 +506,10 @@ test('排隊中之後連線斷了：檔案卡寫出連線中斷，不再停在�
             send(messages.completed)
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('connection-notice')
     await expect(notice.getByText('和伺服器的連線中斷了')).toBeVisible()
@@ -523,7 +520,7 @@ test('排隊中之後連線斷了：檔案卡寫出連線中斷，不再停在�
     expect(backend.reattachments).toEqual([{ file_uid: messages.queued.file_uid, task_uuid: messages.queued.task_uuid }])
 
     reconnected.open()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     await expect(notice).toHaveCount(0)
     await expect(page.getByText('1 個任務已完成')).toBeVisible()
 })
@@ -541,17 +538,17 @@ test('斷線期間任務完成了：接回之後顯示結果，Result 頁看得�
         // 伺服器照任務紀錄補上結束時的宣告，和完成時廣播的一樣帶著結果
         reattach: async (task, send) => send({ ...messages.completed, status_text: '任務完成' }),
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     await expect(page.getByText('任務完成', { exact: true })).toBeVisible()
     await expect(page.getByTestId('connection-notice')).toHaveCount(0)
     await expect(page.getByText('1 個任務已完成')).toBeVisible()
 
     // 結果和連線沒斷時一樣：Result 頁看得到、下載得到
-    await page.getByRole('link', { name: 'Result Viewer' }).click()
+    await openResults(page)
     await expect(page.getByText('2 speaker(s)')).toBeVisible()
     await page.getByRole('button', { name: 'Download', exact: true }).hover()
     expect(await download(page, () => page.getByText('SRT (Subtitles)').click()))
@@ -585,16 +582,16 @@ test('連不上伺服器時說明要重新開啟 Mimiji；重新開啟之後自�
             })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('connection-notice')
     await expect(notice.getByText('連不上伺服器，Mimiji 可能已經關閉')).toBeVisible()
     await expect(notice.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toBeVisible()
-    await expect(notice.getByRole('link', { name: '任務頁' })).toHaveAttribute('href', '/tasks')
-    await expect(notice.getByRole('link', { name: '歷史紀錄' })).toHaveAttribute('href', '/history')
+    await expect(notice.getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
+    await expect(notice.getByRole('link', { name: PAGES.history.zhName })).toHaveAttribute('href', PAGES.history.path)
     await expect(page.getByText('連線中斷，連不上伺服器')).toBeVisible()
     await expect(page.getByText('轉錄中...')).toHaveCount(0)
 
@@ -619,15 +616,7 @@ test('整批沒有送出時，這批的檔案都標成失敗（#24 門檻 4）',
             close()
         },
     })
-    await page.goto('/transcribe')
-    await page.getByLabel('供應商').selectOption('google')
-    await page.getByLabel('處理模式').selectOption('batch')
-
-    await page.locator('.ant-upload input[type=file]').setInputFiles([
-        AUDIO, { ...AUDIO, name: 'interview.wav' },
-    ])
-    await expect(page.getByText('interview.wav')).toBeVisible()
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startBatchOfTwo(page)
 
     await expect(page.getByTestId('failure-notice').getByText('任務沒有送出')).toHaveCount(2)
     await expect(page.getByText('錯誤碼 SUBMIT_FAILED', { exact: true })).toHaveCount(2)
@@ -636,14 +625,12 @@ test('整批沒有送出時，這批的檔案都標成失敗（#24 門檻 4）',
 
 /** 選 Gemini 的批次模式，加入兩個檔案後按 Start。 */
 async function startBatchOfTwo(page) {
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await page.getByLabel('供應商').selectOption('google')
     await page.getByLabel('處理模式').selectOption('batch')
-    await page.locator('.ant-upload input[type=file]').setInputFiles([
-        AUDIO, { ...AUDIO, name: 'interview.wav' },
-    ])
+    await addFiles(page, [AUDIO, audioFile('interview.wav')])
     await expect(page.getByText('interview.wav')).toBeVisible()
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 }
 
 /** 批次送出時每個檔案的進度（檔案層級，形狀照後端的廣播）。 */
@@ -750,7 +737,7 @@ test('批次上傳時連不上伺服器：說明要重新開啟 Mimiji；重新�
     const notices = page.getByTestId('connection-notice')
     await expect(notices.getByText('連不上伺服器，Mimiji 可能已經關閉')).toHaveCount(2)
     await expect(notices.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toHaveCount(2)
-    await expect(notices.first().getByRole('link', { name: '任務頁' })).toHaveAttribute('href', '/tasks')
+    await expect(notices.first().getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
     await expect(page.getByText('連線中斷，連不上伺服器')).toHaveCount(2)
 
     restarted.open()
@@ -775,7 +762,7 @@ test('顯卡和 CPU 都用不了時仍預設本機：說明原因、停用 Start
             }),
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     await expect(page.getByLabel('供應商')).toHaveValue('local')
@@ -783,7 +770,7 @@ test('顯卡和 CPU 都用不了時仍預設本機：說明原因、停用 Start
     // CPU 照樣列出來，但停用並寫原因（Q2）
     await expect(page.getByRole('option', { name: 'CPU｜Intel Core i5-8250U（記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB）' }))
         .toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled()
+    await expect(startButton(page)).toBeDisabled()
     expect(backend.requests.find((r) => r.path === '/setting/local-models/readiness').query)
         .toEqual({ model: 'moss-align' })
 
@@ -793,7 +780,7 @@ test('顯卡和 CPU 都用不了時仍預設本機：說明原因、停用 Start
     await expect(page.getByLabel('供應商')).toHaveValue('google')
     await expect(page.getByText(NO_GPU)).toHaveCount(0)
     await expect(page.getByText(/音檔、提示詞與使用者文稿會上傳到 Google/)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    await expect(startButton(page)).toBeEnabled()
 
     await page.reload()
     await expect(page.getByLabel('供應商')).toHaveValue('google')
@@ -804,15 +791,15 @@ test('選的本機模型缺模型權重時，停用 Start 並指向設定頁', a
     await mockBackend({
         routes: { 'GET /setting/local-models/readiness': readiness({ ready: false, reason: 'missing_weights', message }) },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     await expect(page.getByText(message)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled()
+    await expect(startButton(page)).toBeDisabled()
     await expect(page.getByRole('button', { name: '改用 Gemini' })).toHaveCount(0)
 
-    await page.getByRole('link', { name: '到設定頁下載' }).click()
-    await expect(page).toHaveURL(/\/settings$/)
+    await page.getByRole('link', { name: `到${PAGES.settings.zhName}頁下載` }).click()
+    await expect(page).toHaveURL(PAGES.settings.path)
 })
 
 /**
@@ -850,18 +837,18 @@ test('缺模型權重：到設定頁下載完，從側欄回到轉錄頁（不�
             },
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await expect(page.getByText(message)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Start' })).toBeDisabled()
+    await expect(startButton(page)).toBeDisabled()
 
-    await page.getByRole('link', { name: '到設定頁下載' }).click()
+    await page.getByRole('link', { name: `到${PAGES.settings.zhName}頁下載` }).click()
     await page.getByRole('button', { name: /下載模型權重/ }).click()
     await expect(page.getByRole('button', { name: /下載模型權重/ })).toHaveCount(0)
-    await page.getByRole('link', { name: 'New Transcription' }).click()
+    await switchPage(page, PAGES.transcribe)
 
     await expect(page.getByText(message)).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    await expect(startButton(page)).toBeEnabled()
     // 每次進到轉錄頁問一次
     expect(readinessRequests(backend)).toHaveLength(2)
 })
@@ -884,13 +871,13 @@ test('回到轉錄頁重問時，回答之前照舊列出裝置，選好的裝�
             },
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     const device = page.getByLabel('裝置')
     await device.selectOption('cpu')
 
-    await page.getByRole('link', { name: 'Settings' }).click()
-    await expect(page).toHaveURL(/\/settings$/)
-    await page.getByRole('link', { name: 'New Transcription' }).click()
+    await switchPage(page, PAGES.settings)
+    await expect(page).toHaveURL(PAGES.settings.path)
+    await switchPage(page, PAGES.transcribe)
 
     // 重問還沒回來：照舊的回答列出裝置，不閃掉
     await expect.poll(() => asked).toBe(2)
@@ -913,13 +900,13 @@ test('第一次問不到（伺服器還沒準備好）時，回到轉錄頁會�
             },
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await expect.poll(() => asked).toBe(1)
     await expect(page.getByLabel('裝置')).toHaveCount(0)
 
-    await page.getByRole('link', { name: 'Settings' }).click()
-    await expect(page).toHaveURL(/\/settings$/)
-    await page.getByRole('link', { name: 'New Transcription' }).click()
+    await switchPage(page, PAGES.settings)
+    await expect(page).toHaveURL(PAGES.settings.path)
+    await switchPage(page, PAGES.transcribe)
 
     await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
 })
@@ -930,11 +917,11 @@ test('顯卡記憶體低於最低需求只提示，照樣可以按 Start；改�
     await mockBackend({
         routes: { 'GET /setting/local-models/readiness': readiness({ devices: [small, CPU_DEVICE], default_device: small.id }) },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     await expect(page.getByText(notice)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Start' })).toBeEnabled()
+    await expect(startButton(page)).toBeEnabled()
 
     await page.getByLabel('裝置').selectOption('cpu')
     await expect(page.getByText(notice)).toHaveCount(0)
@@ -945,15 +932,15 @@ test('有顯卡的電腦：選本機時模型旁邊列出顯卡與 CPU，預選�
         routes: { 'GET /setting/local-models/readiness': readiness({}), 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: (request, send) => send(transcriptionMessages(request).completed),
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     const device = page.getByLabel('裝置')
     await expect(device).toHaveValue(GPU_DEVICE.id)
     await expect(device.getByRole('option')).toHaveText([GPU_DEVICE.label, CPU_DEVICE.label])
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ provider: 'local', device: GPU_DEVICE.id })])
 })
 
@@ -965,14 +952,14 @@ test('沒有可用的顯卡：選單只有 CPU 並預選它，可以按 Start，
         },
         transcribe: (request, send) => send(transcriptionMessages(request).completed),
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     await expect(page.getByLabel('裝置')).toHaveValue('cpu')
     await expect(page.getByLabel('裝置').getByRole('option')).toHaveText([CPU_DEVICE.label])
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: 'cpu' })])
 })
 
@@ -989,7 +976,7 @@ test('好幾張顯卡的電腦：每張顯卡一列，CPU 之後列出停用的�
             }),
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     // 能用的顯卡（顯卡記憶體大的在前）→ CPU → 停用的；預選顯卡記憶體最大的那張
     const device = page.getByLabel('裝置')
@@ -1024,7 +1011,7 @@ test('視窗窄（640）時，裝置選單的右緣在卡片內：選著名稱�
             }),
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     const device = page.getByLabel('裝置')
     await expect(device).toHaveValue(laptopGpu.id)
@@ -1057,7 +1044,7 @@ test('1280 寬、沒有顯卡的筆電：裝置選單只有選著的 CPU 那麼�
             }),
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     // 那一列在 1280 寬時只剩約 30 px 的空間，量的結果看字型。Windows 上的選單本來就用 Arial；CI 在 Linux 上跑，系統的字型
     // 比較寬，所以固定成 Arial（Linux 上是同寬的 Liberation Sans），兩邊量到的寬度才一樣
     await page.addStyleTag({ content: "* { font-family: Arial, 'Liberation Sans', sans-serif !important; }" })
@@ -1082,7 +1069,7 @@ test('1280 寬、有顯卡也有內顯的電腦：選著的顯卡名稱完整看
             'GET /setting/local-models/readiness': readiness({ devices: [GPU_DEVICE, CPU_DEVICE, INTEL_GRAPHICS] }),
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     const device = page.getByLabel('裝置')
     await expect(device).toHaveValue(GPU_DEVICE.id)
@@ -1103,19 +1090,19 @@ test('就緒檢查還沒回來就按 Start：送出的請求帶記住的裝置�
     // 上次在這台有顯卡的電腦上改選了 CPU
     // eslint-disable-next-line no-restricted-syntax -- 測試先放使用者改選過的裝置識別 cpu，不是金鑰
     await page.addInitScript(() => localStorage.setItem('ai_translate_last_device', '"cpu"'))
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ provider: 'local', device: 'cpu' })])
 })
 
 test('改選的裝置會記住；記住的裝置跑不了時改回偵測的結果（#402 Q17）', async ({ page, mockBackend }) => {
     const answer = { current: readiness({}) }
     await mockBackend({ routes: { 'GET /setting/local-models/readiness': () => answer.current } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     // 沒改過時不記：照偵測的結果預選
     await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
@@ -1137,14 +1124,14 @@ test('Docker 模式不列裝置選單，送出的請求不帶裝置（#402 Q14�
         routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: (request, send) => send(transcriptionMessages(request).completed),
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     await expect(page.getByLabel('供應商')).toHaveValue('local')
     await expect(page.getByLabel('裝置')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([expect.objectContaining({ device: null })])
 })
 
@@ -1160,10 +1147,10 @@ test('Docker 模式的任務因為顯卡不支援而失敗：下一步不提「�
             })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await expect(page.getByLabel('裝置')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('目前的版本不支援這張顯卡')).toBeVisible()
@@ -1177,7 +1164,7 @@ const NO_GPU_USES_CPU = /^這台電腦沒有可用的 NVIDIA 顯卡，本機會�
 
 test('有顯卡的電腦改選 CPU：寫出 CPU 比顯卡慢很多，不放「改用 Gemini」；選回顯卡就不顯示（#410、#402 Q11）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: { 'GET /setting/local-models/readiness': readiness({}) } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
     await expect(page.getByText(CPU_IS_SLOWER)).toHaveCount(0)
@@ -1195,7 +1182,7 @@ test('沒有可用顯卡的電腦：預選 CPU，寫出這台電腦沒有可用�
     await mockBackend({
         routes: { 'GET /setting/local-models/readiness': readiness({ devices: [CPU_DEVICE], default_device: 'cpu' }) },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await expect(page.getByLabel('裝置')).toHaveValue('cpu')
     await expect(page.getByText(NO_GPU_USES_CPU)).toBeVisible()
@@ -1214,7 +1201,7 @@ test('正在用電池時建議接上電源；接上電源之後不必重新整�
             'GET /setting/local-models/power': () => power.current,
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await expect(page.getByText(NO_GPU_USES_CPU)).toBeVisible()
     await expect(page.getByText(ON_BATTERY)).toBeVisible()
@@ -1247,7 +1234,7 @@ test('分頁看不到時不問電源狀態，切回分頁時馬上問（#410）'
         },
     })
     const asked = () => backend.requests.filter((request) => request.path === '/setting/local-models/power').length
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await expect(page.getByText(ON_BATTERY)).toBeVisible()
 
     await showTab(page, false)
@@ -1275,10 +1262,10 @@ test('用顯卡轉到一半，顯卡記憶體被別的程式佔走：下一步�
             })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('顯卡的記憶體不夠')).toBeVisible()
@@ -1298,10 +1285,10 @@ test('用顯卡轉錄時配置不到這台電腦的記憶體：原因與下一�
             })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await expect(page.getByLabel('裝置')).toHaveValue(GPU_DEVICE.id)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('這台電腦的記憶體不夠')).toBeVisible()
@@ -1337,9 +1324,9 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
             send(transcriptionMessages(request).completed)
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('progress-notice')
     await expect(notice).toHaveText(LOW_MEMORY)
@@ -1352,7 +1339,7 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
     await expect(page.getByText('本機模型：準備音訊...')).toBeVisible()
     await expect(notice).toHaveCount(0)
     step[2].open()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
 })
 
 test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409）', async ({ page, mockBackend }) => {
@@ -1361,9 +1348,9 @@ test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409�
         routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: (request, send) => send(cpuProgress(request, '本機模型：MOSS 轉錄中 2/5 分鐘...', LOW_MEMORY)),
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
     const notice = page.getByTestId('progress-notice')
     await expect(notice).toHaveText(LOW_MEMORY)
@@ -1389,9 +1376,9 @@ test('帶著記憶體的提示時連線斷了：接回之後提示還在，不�
             })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
     await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 
     disconnecting.open()
@@ -1417,9 +1404,9 @@ test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的�
             })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
     await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 
     failing.open()
@@ -1444,9 +1431,9 @@ test('帶著記憶體的提示時按取消：提示消失，不留在已取消�
             send({ task_uuid: `task-${request.file_uid}`, status_code: 'CANCELLED', status_text: '任務已取消', file_uid: request.file_uid })
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
     await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 
     await page.getByRole('button', { name: '取消任務' }).click()
@@ -1464,7 +1451,7 @@ test('帶著記憶體的提示時按取消：提示消失，不留在已取消�
 test('選本機時，檔案卡不提供附加使用者文稿的按鈕；選 Gemini 時有（#66）', async ({ page, mockBackend }) => {
     // 按鈕只在所選的模型吃使用者文稿時才有（#13 Q4）
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     await page.getByLabel('供應商').selectOption('local')
@@ -1475,7 +1462,7 @@ test('選本機時，檔案卡不提供附加使用者文稿的按鈕；選 Gemi
 
 test('所選的模型吃使用者文稿時，附加的使用者文稿隨請求送出', async ({ page, mockBackend }) => {
     const backend = await mockBackend({ routes: { 'POST /upload': { filename: 'meeting_1.wav' } } })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await page.getByLabel('供應商').selectOption('google')
     // 假後端只模擬單檔任務
     await page.getByLabel('處理模式').selectOption('standard')
@@ -1488,9 +1475,9 @@ test('所選的模型吃使用者文稿時，附加的使用者文稿隨請求�
     await dialog.getByRole('textbox').fill('おはよう。')
     // antd 在兩個中文字的按鈕字中間插一個空格
     await dialog.getByRole('button', { name: /^保\s*存$/ }).click()
-    await page.getByRole('button', { name: 'Start' }).click()
+    await startTranscription(page)
 
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await waitUntilDone(page)
     expect(backend.transcriptionRequests).toEqual([
         expect.objectContaining({ provider: 'google', user_supplied_text: 'おはよう。' }),
     ])
@@ -1498,7 +1485,7 @@ test('所選的模型吃使用者文稿時，附加的使用者文稿隨請求�
 
 test('批次不帶使用者文稿：沒有附加的按鈕，已經附加的標成不會帶上（#66）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await page.getByLabel('供應商').selectOption('google')
     await page.getByLabel('處理模式').selectOption('standard')
     await addAudio(page)
@@ -1518,9 +1505,43 @@ test('批次不帶使用者文稿：沒有附加的按鈕，已經附加的標�
     await expect(page.getByText(/批次不支援使用者文稿/)).toHaveCount(0)
 })
 
+// 檔名、伺服器上傳時讀到的錄音時間（第二個檔案沒有記），以及檔案在電腦上的修改時間
+const DATED_FILES = [
+    ['meeting.wav', '2025-03-14T10:00:00', '2025-03-20T08:15:30.000Z'],
+    ['interview.wav', null, '2025-03-21T09:00:00.000Z'],
+]
+
+for (const mode of ['standard', 'batch']) {
+    test(`送出時每個檔案帶自己的錄音時間與修改時間，畫面不顯示：${mode}（#441）`, async ({ page, mockBackend }, testInfo) => {
+        // 磁碟上真的檔案才有自己的修改時間
+        const paths = DATED_FILES.map(([name]) => testInfo.outputPath(name))
+        for (const [index, [, , modified]] of DATED_FILES.entries()) {
+            await writeFile(paths[index], AUDIO.buffer)
+            await utimes(paths[index], new Date(modified), new Date(modified))
+        }
+        const recorded = DATED_FILES.map(([, recordedAt]) => recordedAt)
+        const sent = []
+        await mockBackend({
+            routes: { 'POST /upload': () => ({ filename: 'upload.wav', recorded_at: recorded.shift() }) },
+            transcribe: async (request) => { sent.push(request) },
+            batch: async (request) => { sent.push(...request.files) },
+        })
+        await openPage(page, PAGES.transcribe)
+        await page.getByLabel('供應商').selectOption('google')
+        await page.getByLabel('處理模式').selectOption(mode)
+        await addFiles(page, paths)
+        await expect(page.getByText('interview.wav')).toBeVisible()
+        await startTranscription(page)
+
+        await expect.poll(() => sent.map((file) => [file.original_filename, file.recorded_at, file.file_modified_at]))
+            .toEqual(DATED_FILES)
+        await expect(page.getByText(/2025/)).toHaveCount(0)
+    })
+}
+
 test('去靜音與切點預覽是開發者工具：沒開時檔案卡沒有按鈕', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
 
     await expect(page.getByRole('button', { name: '去靜音與切點預覽' })).toHaveCount(0)
@@ -1543,7 +1564,7 @@ const VAD_PREVIEW_ROUTES = {
 
 test('開了開發者工具時，預覽一個檔案並顯示找到的切點', async ({ page, mockBackend }) => {
     const backend = await mockBackend({ routes: VAD_PREVIEW_ROUTES })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     // Gemini 的模型去靜音
     await page.getByLabel('供應商').selectOption('google')
     await addAudio(page)
@@ -1560,7 +1581,7 @@ test('開了開發者工具時，預覽一個檔案並顯示找到的切點', as
 
 test('預覽依所選的模型說明正式轉錄：本機的模型不去靜音，切在靜音的正中間', async ({ page, mockBackend }) => {
     await mockBackend({ routes: VAD_PREVIEW_ROUTES })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await page.getByLabel('供應商').selectOption('local')
     await addAudio(page)
 
@@ -1574,7 +1595,7 @@ test('預覽依所選的模型說明正式轉錄：本機的模型不去靜音�
 
 test('轉錄頁記住上次選的供應商與模型：重新開頁還是同一組，存的只有名稱', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     // 第一次開頁照供應商清單的順序，用第一個供應商（本機）的預設模型
     await expect(page.getByLabel('供應商')).toHaveValue('local')
@@ -1596,7 +1617,7 @@ test('上次選的供應商已經不在清單上時，退回清單上的第一�
         // eslint-disable-next-line no-restricted-syntax -- 測試先放一組已經不在清單上的供應商與模型名稱，不是金鑰
         localStorage.setItem('ai_translate_last_selection', JSON.stringify({ provider: 'openai', model: 'whisper-1' }))
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
 
     await expect(page.getByLabel('供應商')).toHaveValue('local')
     await expect(page.getByLabel('模型')).toHaveValue('moss-align')
@@ -1610,7 +1631,7 @@ test('「編輯 API」只有一個金鑰欄位，保存時只送這一把', asyn
             'POST /setting/models': { success: true },
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await page.getByLabel('供應商').selectOption('google')
 
     await page.getByRole('button', { name: '編輯 API' }).click()
