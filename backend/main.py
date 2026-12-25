@@ -31,27 +31,43 @@ from app.runtime import run_mode
 from app.database.session import (
     init_db, SessionLocal, traceback_without_db_details, without_db_details)
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
-from app.tasks import batch_core, older_batches
+from app.services import audio_store
+from app.tasks import batch_core, older_batches, transcribe_core
 from app.transcription.local import model_process
 from app.utils.logger import setup_logger, start_log_file, stop_log_file
 
 logger = setup_logger(__name__)
 
 
-def end_stale_processing() -> None:
-    """啟動清掃孤兒紀錄：worker 中途被終止時，單檔任務會留下永遠 PROCESSING 的紀錄，記成失敗。
-    免安裝模式的任務跑在本行程內，重啟後必死 → 全掃（max_age=0）。出錯時只記 log，照樣啟動。"""
+def end_unfinished_tasks() -> None:
+    """上一次執行時沒有結束的單檔任務記成失敗。出錯時只記 log，照樣啟動。
+
+    免安裝模式的任務跑在本行程內，重新啟動之後一定已經停了：排隊中與處理中的都收，錄音搬進保留區。Docker 模式的
+    佇列在 Redis、轉錄在 worker，API 重新啟動時都還在：排隊中的不動，處理中的超過時限才當成 worker 中途被終止了。
+    """
     settings = get_settings()
     try:
-        stale_hours = 0 if settings.is_standalone \
-            else settings.stale_processing_max_age_hours
-        with SessionLocal() as db:
-            swept = TranscriptionLogRepository().mark_stale_processing_failed(
-                db, stale_hours)
-        if swept:
-            logger.info(f"啟動清掃：{swept} 筆逾時 PROCESSING 紀錄已標記為 FAILED")
+        if settings.is_standalone:
+            ended = transcribe_core.end_interrupted_tasks()
+        else:
+            with SessionLocal() as db:
+                ended = TranscriptionLogRepository().mark_stale_processing_failed(
+                    db, settings.stale_processing_max_age_hours)
+        if ended:
+            logger.info(f"啟動清掃：收拾了上一次沒有結束的 {ended} 個單檔任務")
     except Exception as e:
-        logger.warning(f"啟動清掃逾時 PROCESSING 紀錄失敗: {without_db_details(e)}")
+        logger.warning(f"啟動清掃沒有結束的單檔任務失敗: {without_db_details(e)}")
+
+
+def purge_stale_uploads() -> None:
+    """清掉暫存區裡逾時的上傳檔，還沒結束的單檔任務在用的除外；批次的只看時數。出錯時只記 log，照樣啟動；讀不到
+    哪些還在用時就不清。"""
+    try:
+        with SessionLocal() as db:
+            unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)
+        audio_store.purge_stale_uploads(in_use={name for _, name in unfinished if name})
+    except Exception as e:
+        logger.warning(f"清理暫存上傳檔失敗: {without_db_details(e)}")
 
 
 @asynccontextmanager
@@ -69,7 +85,8 @@ async def lifespan(app: FastAPI):
 
     init_db()
 
-    end_stale_processing()
+    # 在清理音檔與上傳檔之前：沒有結束的任務要先救回錄音，才不會被當成過期的、沒有人要的清掉
+    end_unfinished_tasks()
 
     # 舊版送出的批次補上每個檔案的列：之後和這一版的批次一樣復原、取回結果、在任務頁列出檔名
     try:
@@ -81,16 +98,11 @@ async def lifespan(app: FastAPI):
         logger.warning(f"替舊版送出的批次補列失敗: {without_db_details(e)}")
 
     # 清掉超過保留天數的保留音檔（它不是永久保存）
-    from app.services import audio_store
     try:
         audio_store.purge_expired()
     except Exception as e:
         logger.warning(f"清理過期音檔失敗: {e}")
-    # 清掉暫存區裡逾時的上傳檔：沒機會收尾的任務留下的（例如關閉時還在排隊）
-    try:
-        audio_store.purge_stale_uploads()
-    except Exception as e:
-        logger.warning(f"清理暫存上傳檔失敗: {e}")
+    purge_stale_uploads()
 
     # 依執行模式選一次轉接器，再啟動 WebSocket 狀態監聽器
     run_mode.get()

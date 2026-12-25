@@ -171,7 +171,7 @@ class TestRestartRetention:
 
 
 class TestPurgeStaleUploads:
-    """啟動清掃：沒機會收尾的任務（例如應用程式被直接關掉時還在排隊）留在暫存區的上傳檔。"""
+    """啟動清掃：留在暫存區、沒有任務會收尾的上傳檔（例如上傳之後沒有送出）。"""
 
     def test_removes_only_files_older_than_the_limit(self, store, upload):
         fresh = upload.parent / "fresh.wav"

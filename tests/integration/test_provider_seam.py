@@ -13,9 +13,10 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -24,7 +25,13 @@ import soundfile as sf
 from gevent import GreenletExit
 from starlette.websockets import WebSocketDisconnect
 
-from app.api.transcription import QUEUED_TEXT, REATTACHED_TEXT, SUBMISSION_FAILED_TEXT, TASK_GONE
+from app.api.transcription import (
+    QUEUED_TEXT,
+    REATTACHED_TEXT,
+    SUBMISSION_FAILED_TEXT,
+    TASK_GONE,
+    start_transcription_task_sync,
+)
 from app.core.default_prompt import build_prompt, build_user_text_prompt
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
@@ -33,6 +40,7 @@ from app.exceptions import TransientError
 from app.provider import registry
 from app.transcription.local import weights
 from app.runtime import run_mode
+from app.tasks import lifecycle
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Empty, Fail, Listen, ServedAs
 from tests.support import fake_cpu
@@ -161,6 +169,23 @@ class DispatchFails:
 
     def submit_batch(self, task_params_dict):
         raise ConnectionError(self.ERROR)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class HandedOverWithAnError:
+    """任務交出去、也開始了，交出去的那一步卻回報出錯（Docker 模式的 Redis 收下訊息之後才斷線），其餘照轉；
+    用 ``run_mode.use`` 換上。"""
+
+    def __init__(self, inner, started: threading.Event):
+        self._inner = inner
+        self._started = started
+
+    def submit_transcription(self, task_id, task_params_dict, queue):
+        self._inner.submit_transcription(task_id, task_params_dict, queue)
+        self._started.wait(TIMEOUT)
+        raise ConnectionError("Redis 沒有回應")
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -402,6 +427,7 @@ class TestSingleFileTask:
         record = api.get(f"/api/v1/history/{messages[-1]['task_uuid']}").json()
         assert record["status"] == TaskStatus.FAILED
         assert "模型壞掉了" in record["error_message"]
+        assert record["completed_at"] > record["request_timestamp"]  # 失敗也記下結束的時間（#426）
 
     # 按 token 計價的假模型套用預設價：音訊輸入每百萬 token 1.00 美元、輸出 2.50 美元
     # → 0.20 + 0.10；模型能力寫明免費的（例如本機）不收費，用量照記
@@ -2069,12 +2095,54 @@ class TestQueuedAndNotSubmitted:
             TaskStatus.FAILED, SUBMISSION_FAILED_TEXT)
         assert (failed["error_code"], failed["error_message"]) == (ErrorCode.SUBMIT_FAILED, None)
         assert closed.value.code == 1011
-        # 沒有任務：上傳檔不留在電腦上，取消端點也查不到任務
+        # 沒有任務：紀錄與上傳檔都不留在電腦上，取消端點也查不到任務
+        assert in_history(api, filename) == []
         assert leftovers(data_dir) == []
         cancel = api.post("/api/v1/transcription/uid-not-handed-over/cancel").json()
         assert cancel["reason"] == "not-started"
         # 原因只在 log
         assert "ConnectionError" in "\n".join(app_log)
+
+    def test_task_whose_record_cannot_be_written_is_not_handed_over(
+            self, api, fake, data_dir, test_engine, app_log):
+        # 先寫紀錄才交出去：寫不進去（例如磁碟滿了）時任務不會開始，畫面照樣收到固定的失敗訊息
+        filename = upload(api)
+        with writes_fail(test_engine, "transcription_logs", "INSERT"):
+            with api.websocket_connect("/api/v1/ws/uid-no-record") as ws:
+                submit(ws, filename)
+                messages = [receive(ws), receive(ws)]
+                with pytest.raises(WebSocketDisconnect):
+                    receive(ws)
+
+        queued, failed = messages
+        assert queued["status_text"] == QUEUED_TEXT
+        assert (failed["status_code"], failed["status_text"]) == (TaskStatus.FAILED, SUBMISSION_FAILED_TEXT)
+        assert run_mode.get().registered_task("uid-no-record") is None
+        assert fake.calls == []
+        assert leftovers(data_dir) == []
+        assert "database or disk is full" in "\n".join(app_log)
+
+    def test_task_that_started_although_the_hand_over_reported_an_error_is_left_alone(
+            self, api, fake, data_dir):
+        # Docker 模式的 Redis 收下了、回應卻沒送到：worker 已經開始轉錄，不能把它的紀錄與音檔收掉
+        fake.hold = threading.Event()
+        fake.script = list(SCRIPT)
+        filename = upload(api)
+        previous = run_mode.use(HandedOverWithAnError(run_mode.get(), fake.started))
+        try:
+            with api.websocket_connect("/api/v1/ws/uid-delivered") as ws:
+                submit(ws, filename)
+                receive(ws)  # 排隊中
+                assert fake.started.wait(TIMEOUT)
+                assert receive_until_terminal(ws)[-1]["status_text"] == SUBMISSION_FAILED_TEXT
+        finally:
+            run_mode.use(previous)
+
+        assert [task["status"] for task in in_history(api, filename)] == [TaskStatus.PROCESSING]
+        fake.hold.set()
+        wait_until(lambda: [task["status"] for task in in_history(api, filename)] == [TaskStatus.COMPLETED])
+        [task] = in_history(api, filename)
+        assert api.get(f"/api/v1/transcripts/{task['task_uuid']}/audio").content == synthetic_audio()
 
     def test_malformed_request_fails_without_dispatching(self, api, fake):
         with api.websocket_connect("/api/v1/ws/uid-malformed") as ws:
@@ -2114,6 +2182,213 @@ class TestQueuedAndNotSubmitted:
                            "error_code": ErrorCode.SUBMIT_FAILED, "error_message": None}
         assert closed.value.code == 1011
         assert leftovers(data_dir) == []
+
+
+# ─── 排隊中的任務紀錄（#426） ────────────────────────────────────────────────
+
+def in_history(api, keyword: str) -> list[dict]:
+    """歷史紀錄裡檔名含 keyword 的任務，照送出的先後（端點給的清單是新的在前）。"""
+    return api.get("/api/v1/history", params={"keyword": keyword}).json()["items"][::-1]
+
+
+def dispatched(file_uid: str) -> None:
+    """等到這個檔案的任務派送好了（登記了）。"""
+    wait_until(lambda: run_mode.get().registered_task(file_uid) is not None)
+
+
+def clock_stopped_at(moment: datetime) -> type[datetime]:
+    """一直停在 moment 的時鐘，換掉模組裡的 ``datetime``。"""
+
+    class StoppedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    return StoppedClock
+
+
+class TestQueuedTasksAreRecorded:
+    """送出的當下就寫下任務紀錄：還沒輪到的是排隊中，開始轉錄時才變成處理中。"""
+
+    def test_files_waiting_for_their_turn_are_listed_as_queued_in_the_order_they_were_sent(
+            self, api, fake):
+        fake.hold = threading.Event()
+        fake.script = list(SCRIPT) * 3
+        names = ["in-order-1.wav", "in-order-2.wav", "in-order-3.wav"]
+        with ExitStack() as connections:
+            cards = []
+            for name in names:
+                ws = connections.enter_context(api.websocket_connect(f"/api/v1/ws/uid-{name}"))
+                submit(ws, upload(api, name), original_filename=name)
+                dispatched(f"uid-{name}")
+                cards.append(ws)
+            assert fake.started.wait(TIMEOUT)
+
+            # GPU 佇列只有一個 worker：第一個在轉，後面兩個在排隊
+            assert [(task["original_filename"], task["status"]) for task in in_history(api, "in-order-")] == [
+                (names[0], TaskStatus.PROCESSING), (names[1], TaskStatus.QUEUED), (names[2], TaskStatus.QUEUED)]
+
+            fake.hold.set()
+            ends = [receive_until_terminal(ws)[-1] for ws in cards]
+
+        assert codes(ends) == [TaskStatus.COMPLETED] * 3
+        listed = in_history(api, "in-order-")
+        assert [(task["original_filename"], task["status"]) for task in listed] == [
+            (name, TaskStatus.COMPLETED) for name in names]
+        assert [task["task_uuid"] for task in listed] == [end["task_uuid"] for end in ends]
+
+    def test_the_order_is_kept_when_the_clock_does_not_tick_between_submissions(
+            self, api, fake, monkeypatch):
+        # Windows 的時鐘一格約 15.6 毫秒：連續送出的幾個檔案會讀到同一個時間，照送出的時間排就分不出先後
+        monkeypatch.setattr(lifecycle, "datetime", clock_stopped_at(datetime(2026, 12, 25, 9, 30)))
+        fake.hold = threading.Event()
+        fake.script = list(SCRIPT) * 3
+        names = ["same-tick-1.wav", "same-tick-2.wav", "same-tick-3.wav"]
+        for name in names:
+            with api.websocket_connect(f"/api/v1/ws/uid-{name}") as ws:
+                submit(ws, upload(api, name), original_filename=name)
+                dispatched(f"uid-{name}")
+
+        listed = in_history(api, "same-tick-")
+        assert [task["original_filename"] for task in listed] == names
+        sent_at = [task["request_timestamp"] for task in listed]
+        assert sent_at == sorted(set(sent_at))  # 一個比一個晚，沒有相同的
+
+    def test_a_page_that_is_slow_to_receive_does_not_hold_up_other_submissions(self, api, fake):
+        # 告訴畫面排隊中時要等瀏覽器收下：一個慢的連線不能擋住別的檔案送出
+        fake.script = list(SCRIPT) * 2
+        reached, received = threading.Event(), threading.Event()
+
+        def slow_page(task_uuid: str) -> None:
+            reached.set()
+            received.wait(TIMEOUT)
+
+        request = json.dumps({"filename": upload(api, "slow-page.wav"), "original_filename": "slow-page.wav",
+                              "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"})
+        slow = threading.Thread(target=start_transcription_task_sync, args=(request, "uid-slow-page", slow_page))
+        slow.start()
+        try:
+            assert reached.wait(TIMEOUT)
+            assert transcribe(api, "uid-not-held-up")[-1]["status_code"] == TaskStatus.COMPLETED
+            assert in_history(api, "slow-page.wav") == []  # 還沒輪到它寫紀錄
+        finally:
+            received.set()
+            slow.join(TIMEOUT)
+        wait_until(lambda: [task["status"] for task in in_history(api, "slow-page.wav")] == [TaskStatus.COMPLETED])
+
+    @pytest.fixture
+    def behind_a_running_task(self, api, fake):
+        """GPU 佇列只有一個 worker：先送出一個轉錄中的任務，之後送出的都排在它後面，直到呼叫 ``finish()``
+        讓它轉完。"""
+        fake.hold = threading.Event()
+        fake.script = list(SCRIPT) * 2
+        with api.websocket_connect("/api/v1/ws/uid-in-front") as ws:
+            submit(ws, upload(api, "in-front.wav"))
+            assert fake.started.wait(TIMEOUT)
+
+            def finish() -> None:
+                fake.hold.set()
+                assert receive_until_terminal(ws)[-1]["status_code"] == TaskStatus.COMPLETED
+
+            yield finish
+
+    def test_the_processing_time_does_not_include_the_wait(self, api, db_session, behind_a_running_task):
+        with api.websocket_connect("/api/v1/ws/uid-waited") as ws:
+            submit(ws, upload(api, "waited.wav"))
+            dispatched("uid-waited")
+            time.sleep(0.5)
+            behind_a_running_task()
+            end = receive_until_terminal(ws)[-1]
+
+        record = task_record(db_session, end["task_uuid"])  # 清單不回處理時間，只能從任務紀錄看
+        since_sent = (record.completed_at - record.request_timestamp).total_seconds()
+        assert 0 < record.processing_time_seconds < since_sent - 0.4
+
+    def test_cancelling_in_the_queue_is_recorded_at_once(self, api, fake, behind_a_running_task):
+        # worker 離線、收不到撤銷：不必等它回來，按下取消紀錄就是已取消
+        with api.websocket_connect("/api/v1/ws/uid-cancel-at-once") as ws:
+            submit(ws, upload(api, "cancel-at-once.wav"), original_filename="cancel-at-once.wav")
+            reachable = run_mode.use(RevokesLost(run_mode.get()))
+            try:
+                cancel_when_dispatched(api, "uid-cancel-at-once")
+                [task] = in_history(api, "cancel-at-once.wav")
+            finally:
+                run_mode.use(reachable)
+            assert (task["status"], task["error_message"]) == (TaskStatus.CANCELLED, "使用者取消任務")
+            assert task["completed_at"] is not None
+            behind_a_running_task()
+
+    def test_a_cancelled_task_does_not_start_even_when_it_cannot_see_the_cancel(
+            self, api, fake, data_dir, behind_a_running_task):
+        # 撤銷沒送到、任務也查不到取消旗標（例如旗標剛好在它查過之後才設）：紀錄已經是已取消，輪到時不開始
+        with api.websocket_connect("/api/v1/ws/uid-cancel-unseen") as ws:
+            submit(ws, upload(api, "cancel-unseen.wav"), original_filename="cancel-unseen.wav")
+            seen = run_mode.use(CancelFlagUnreadable(RevokesLost(run_mode.get())))
+            try:
+                cancel_when_dispatched(api, "uid-cancel-unseen")
+                receive_until_terminal(ws)  # 取消端點的廣播
+                behind_a_running_task()
+                own = receive_until_terminal(ws)
+            finally:
+                run_mode.use(seen)
+
+        # 沒有處理中的進度，也沒有呼叫供應商；收尾照做，音檔照樣保留
+        assert codes(own) == [TaskStatus.CANCELLED]
+        assert len(fake.calls) == 1
+        [task] = in_history(api, "cancel-unseen.wav")
+        assert task["status"] == TaskStatus.CANCELLED
+        assert api.get(f"/api/v1/transcripts/{task['task_uuid']}/audio").content == synthetic_audio()
+        assert leftovers(data_dir) == []
+
+    def test_a_withdrawn_task_does_not_come_back_when_its_turn_comes(
+            self, api, fake, data_dir, behind_a_running_task):
+        # 交出去的那一步回報出錯，任務其實已經在佇列裡：畫面說提交失敗、紀錄收掉了。使用者重新轉錄同一個檔案，
+        # 收回的那個輪到時不轉錄、不寫紀錄，也不把新的那個說成已取消（畫面照檔案代號收訊息）
+        delivered = threading.Event()
+        delivered.set()
+        previous = run_mode.use(HandedOverWithAnError(run_mode.get(), delivered))
+        try:
+            with api.websocket_connect("/api/v1/ws/uid-withdrawn") as ws:
+                submit(ws, upload(api, "withdrawn.wav"), original_filename="withdrawn.wav")
+                assert receive_until_terminal(ws)[-1]["status_text"] == SUBMISSION_FAILED_TEXT
+        finally:
+            run_mode.use(previous)
+        assert in_history(api, "withdrawn.wav") == []
+
+        with api.websocket_connect("/api/v1/ws/uid-withdrawn") as ws:
+            submit(ws, upload(api, "withdrawn.wav"), original_filename="withdrawn.wav")
+            dispatched("uid-withdrawn")
+            behind_a_running_task()
+            end = receive_until_terminal(ws)[-1]
+
+        assert end["status_code"] == TaskStatus.COMPLETED
+        assert [task["task_uuid"] for task in in_history(api, "withdrawn.wav")] == [end["task_uuid"]]
+        assert len(fake.calls) == 2
+        assert leftovers(data_dir) == []
+
+    @pytest.mark.parametrize("flag_seen", [True, False], ids=["cancel-seen", "cancel-unseen"])
+    def test_a_record_deleted_while_its_task_still_waits_is_not_written_again(
+            self, api, fake, data_dir, behind_a_running_task, flag_seen):
+        # 取消之後刪掉了紀錄，離線的 worker 才輪到它：不再寫一筆，也不留著刪掉的任務的音檔
+        name = f"deleted-{flag_seen}.wav"
+        with api.websocket_connect("/api/v1/ws/uid-deleted") as ws:
+            submit(ws, upload(api, name), original_filename=name)
+            unreachable = RevokesLost(run_mode.get())
+            previous = run_mode.use(unreachable if flag_seen else CancelFlagUnreadable(unreachable))
+            try:
+                cancel_when_dispatched(api, "uid-deleted")
+                receive_until_terminal(ws)  # 取消端點的廣播
+                [task] = in_history(api, name)
+                assert api.delete(f"/api/v1/history/{task['task_uuid']}").status_code == 200
+                behind_a_running_task()
+                transcribe(api, "uid-after-deleted")  # 一次只轉一個：後面的轉完了，它就輪過了
+            finally:
+                run_mode.use(previous)
+
+        assert len(fake.calls) == 2
+        assert in_history(api, name) == []
+        assert leftovers(data_dir) == []
+        assert not [name for name in retained_files(data_dir) if name.startswith(task["task_uuid"])]
 
 
 # ─── 連線中斷之後接回任務（#280） ───────────────────────────────────────────
@@ -2208,7 +2483,7 @@ class TestReattachAfterTheConnectionDrops:
         assert {m["task_uuid"] for m in turn} == {task_uuid}
 
     def test_task_unknown_to_the_server_is_reported_as_interrupted(self, api):
-        # 例如還在排隊時應用程式被強制關掉、又重新啟動：沒有登記，也沒有任務紀錄
+        # 例如紀錄已經刪掉了：沒有登記，也沒有任務紀錄
         task_uuid = "4f6c1b0e-6d1a-4a8e-9a43-3f0a2f1d7c55"
         with reattach(api, "uid-unknown", task_uuid) as ws:
             state = receive(ws)
@@ -2785,7 +3060,7 @@ class TestCancel:
                 api.websocket_connect(f"/api/v1/ws/{queued_uid}") as queued:
             submit(running, running_file)
             assert fake.started.wait(TIMEOUT)
-            # GPU 佇列只有一個 worker：第二個任務排在佇列裡，任務紀錄還沒建立
+            # GPU 佇列只有一個 worker：第二個任務排在佇列裡
             submit(queued, queued_file)
 
             cancel_when_dispatched(api, queued_uid)
@@ -2799,13 +3074,12 @@ class TestCancel:
             assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
             assert fake.cancelled == 1
 
-        # 能不能強制終止隨任務登記（派送時照模型能力）：還沒有任務紀錄的佇列中任務也照登記的送，
-        # 剛開始執行、紀錄還沒寫進去的任務才停得下來
+        # 能不能強制終止隨任務登記（派送時照模型能力）：排隊中的任務也照登記的送，剛好輪到、開始執行的才停得下來
         queued_revoke, running_revoke = run_mode_spy.revoked
         assert queued_revoke[1] is terminate
         assert running_revoke[1] is terminate
 
-        assert len(fake.calls) == 1  # 佇列中的那個從沒開始
+        assert len(fake.calls) == 1  # 排隊中的那個從沒開始
         running_log = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
         assert running_log["status"] == TaskStatus.CANCELLED
         assert stored_segments(api, task_end["task_uuid"]) == []
@@ -2894,6 +3168,23 @@ class TestCancel:
         record = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
         assert record["status"] == TaskStatus.CANCELLED
         assert stored_segments(api, task_end["task_uuid"]) == []
+
+    def test_a_record_deleted_right_after_the_cancel_leaves_no_audio_behind(self, api, fake, data_dir):
+        # 取消之後馬上在歷史紀錄刪掉它，供應商手上的這一段還沒轉完：任務停下時，不留著刪掉的任務的音檔
+        fake.ignores_cancel = True
+        fake.hold = threading.Event()
+        fake.script = list(SCRIPT) * 2
+        with api.websocket_connect("/api/v1/ws/uid-deleted-running") as ws:
+            submit(ws, upload(api))
+            assert fake.started.wait(TIMEOUT)
+            cancel_when_dispatched(api, "uid-deleted-running")
+            task_uuid = receive_until_terminal(ws)[-1]["task_uuid"]  # 取消端點的廣播
+            assert api.delete(f"/api/v1/history/{task_uuid}").status_code == 200
+            fake.hold.set()
+        transcribe(api, "uid-after-deleted-running")  # 一次只轉一個：後面的轉完了，它就停下了
+
+        assert leftovers(data_dir) == []
+        assert not [name for name in retained_files(data_dir) if name.startswith(task_uuid)]
 
     def test_cancel_during_a_chunk_stops_before_the_next_chunk(self, api, fake, data_dir):
         # 語音視圖約 7 秒、單次只能處理 5 秒：切成兩段。供應商不理會取消，照樣轉完手上這一段
@@ -3629,6 +3920,20 @@ class TestCompletingTheSameTaskAgain:
         # 日誌只寫任務 id，不寫內容
         assert [entry for entry in app_log if "保留原本的轉錄結果" in entry] == [
             f"任務已有校正紀錄或確認狀態，保留原本的轉錄結果 (task={task_uuid})"]
+
+    def test_its_usage_stays_on_the_day_it_first_started(self, api, fake, redelivery, monkeypatch):
+        # 隔天才重派：用量照舊算在第一次開始轉錄的那一天。那兩天沒有別的測試的任務
+        first_day = datetime.now() - timedelta(days=90)
+        next_day = first_day + timedelta(days=1)
+        fake.script = [list(FIRST_RUN), list(SECOND_RUN)]
+        monkeypatch.setattr(lifecycle, "datetime", clock_stopped_at(first_day))
+        done = transcribe(api, "uid-next-day")[-1]
+        monkeypatch.setattr(lifecycle, "datetime", clock_stopped_at(next_day))
+        redelivery.redeliver(done["task_uuid"])
+
+        files = {day["date"]: day["files"] for day in api.get("/api/v1/history/usage").json()["daily"]}
+        assert files.get(first_day.date().isoformat()) == 1
+        assert next_day.date().isoformat() not in files
 
     def test_failing_to_store_the_new_segments_leaves_the_old_ones_untouched(
             self, api, redelivery, task_uuid, test_engine):

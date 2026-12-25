@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { PAGES, START_LABEL } from '../../src/constants/pages.js'
 
 /**
@@ -42,10 +43,15 @@ export const providerMenu = ({ page }) => page.getByRole('combobox', { name: nam
 /** @param {Context} context @param {string} label 選單上的名稱；真的要轉錄時用「假供應商」（tools/recording_app.py） */
 export const chooseProvider = (context, label) => providerMenu(context).selectOption({ label })
 
-/** 放測試音檔，等它出現在清單上。 @param {Context} context */
-export async function addTestAudio({ page, files, expect }) {
-    await page.locator('.ant-upload input[type=file]').first().setInputFiles(files.audio)
-    await expect(page.getByText('meeting.wav').first()).toBeVisible()
+/**
+ * 放測試音檔，等它出現在清單上。names 是一次放進去的檔案各叫什麼，內容都是同一段測試音檔。
+ * @param {Context} context @param {string[]} [names]
+ */
+export async function addTestAudio({ page, files, expect }, names = ['meeting.wav']) {
+    const buffer = fs.readFileSync(files.audio)
+    await page.locator('.ant-upload input[type=file]').first()
+        .setInputFiles(names.map((name) => ({ name, mimeType: 'audio/wav', buffer })))
+    for (const name of names) await expect(page.getByText(name).first()).toBeVisible()
 }
 
 /** 按開始轉錄的按鈕。 @param {Context} context */

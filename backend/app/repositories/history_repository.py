@@ -2,10 +2,10 @@ import json
 from typing import Optional, List, Tuple
 from datetime import datetime, timedelta
 
-from sqlalchemy import case, or_, desc
+from sqlalchemy import case, func, or_, desc
 from sqlalchemy.orm import Session
 
-from app.core.task_status import TaskStatus
+from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import TranscriptionLog, BatchJob
 from app.database.session import without_db_details
 from app.utils.identifiers import coerce_uuid
@@ -92,22 +92,23 @@ class HistoryRepository:
     ) -> List[TranscriptionLog]:
         """
         取得單檔轉錄的「活躍」紀錄，供 Task 頁面顯示：
-          - 進行中：status=PROCESSING（不限時間）
-          - 已完成 / 失敗：status in (COMPLETED, FAILED) 且發起時間在 recent_hours 內
+          - 還沒結束：排隊中與處理中（不限時間）
+          - 已完成 / 失敗：結束的時間在 recent_hours 內；#426 之前的失敗沒有記結束的時間，照紀錄的時間
 
         排除屬於批次的任務 (is_batch=True)，避免與 BatchJob 區段重複。
-        以發起時間倒序排列。
+        以送出的時間倒序排列。
         """
-        # request_timestamp 由應用層的 datetime.now() 寫入（本地時間，見 models.py），cutoff 需用本地時間對齊
+        # 時間都由應用層的 datetime.now() 寫入（本地時間，見 models.py），cutoff 需用本地時間對齊
         cutoff = datetime.now() - timedelta(hours=recent_hours)
+        ended_at = func.coalesce(TranscriptionLog.completed_at, TranscriptionLog.request_timestamp)
         return (
             db.query(TranscriptionLog)
             .filter(TranscriptionLog.is_batch.is_(False))
             .filter(
                 or_(
-                    TranscriptionLog.status == TaskStatus.PROCESSING,
+                    TranscriptionLog.status.in_(UNFINISHED),
                     (TranscriptionLog.status.in_([TaskStatus.COMPLETED, TaskStatus.FAILED]))
-                    & (TranscriptionLog.request_timestamp >= cutoff),
+                    & (ended_at >= cutoff),
                 )
             )
             .order_by(desc(TranscriptionLog.request_timestamp))
@@ -175,17 +176,17 @@ class HistoryRepository:
     def get_usage(self, db: Session, days: int = 180) -> dict:
         """彙總最近 days 天內的每日與各模型用量，供 Billing 頁與轉錄頁的費用估算使用。
 
+        任務算在開始轉錄的那一天（``TranscriptionLog.began_at``）。
+
         token 與費用加總每個記了用量的任務，不只完成的：失敗與取消的任務，供應商已經回應的部分
         照樣收費（見 :mod:`app.tasks.lifecycle`）。檔案數只算完成的。沒有完成、也沒記到用量的任務
         （例如開始前就取消、還在處理中）不算，不會多出全是 0 的一天或一個模型；費用由 token 數算出，
         沒有 token 就沒有費用。
         """
-        from sqlalchemy import func
-
-        # request_timestamp 由應用層的 datetime.now() 寫入（本地時間；Docker 模式見 docker-compose 的 TZ），
+        # 兩個時間都由應用層的 datetime.now() 寫入（本地時間；Docker 模式見 docker-compose 的 TZ），
         # 因此窗口計算與 func.date() 分桶都必須用本地時間，不能用 utcnow()。
         since = datetime.now() - timedelta(days=days)
-        day = func.date(TranscriptionLog.request_timestamp)
+        day = func.date(TranscriptionLog.began_at)
         completed = TranscriptionLog.status == TaskStatus.COMPLETED
         completed_or_with_usage = or_(completed, TranscriptionLog.total_tokens > 0)
         files = func.sum(case((completed, 1), else_=0))
@@ -198,7 +199,7 @@ class HistoryRepository:
                 files,
             )
             .filter(completed_or_with_usage)
-            .filter(TranscriptionLog.request_timestamp >= since)
+            .filter(TranscriptionLog.began_at >= since)
             .group_by(day)
             .order_by(day)
             .all()
@@ -212,7 +213,7 @@ class HistoryRepository:
                 files,
             )
             .filter(completed_or_with_usage)
-            .filter(TranscriptionLog.request_timestamp >= since)
+            .filter(TranscriptionLog.began_at >= since)
             .group_by(TranscriptionLog.model_used)
             .order_by(desc(func.sum(TranscriptionLog.total_tokens)))
             .all()
@@ -240,10 +241,10 @@ class HistoryRepository:
         }
 
     def get_stats(self, db: Session) -> dict:
-        """取得統計總覽。"""
-        from sqlalchemy import func
-
-        total = db.query(func.count(TranscriptionLog.task_uuid)).scalar() or 0
+        """取得統計總覽。排隊中的不算進總數；開始轉錄了，或排隊時就取消、中斷了才算。"""
+        total = db.query(func.count(TranscriptionLog.task_uuid)).filter(
+            TranscriptionLog.status.is_distinct_from(TaskStatus.QUEUED)
+        ).scalar() or 0
         completed = db.query(func.count(TranscriptionLog.task_uuid)).filter(
             TranscriptionLog.status == TaskStatus.COMPLETED
         ).scalar() or 0

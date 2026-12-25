@@ -8,6 +8,8 @@ from enum import StrEnum
 
 
 class TaskStatus(StrEnum):
+    # 只用在任務紀錄：送出了，還沒開始轉錄（狀態廣播說的排隊中仍是 PROCESSING 加狀態文字）
+    QUEUED = "QUEUED"
     # 任務紀錄與狀態廣播共用
     PROCESSING = "PROCESSING"
     COMPLETED = "COMPLETED"
@@ -16,3 +18,7 @@ class TaskStatus(StrEnum):
     # 只用在批次的狀態廣播
     BATCH_SUBMITTED = "BATCH_SUBMITTED"
     BATCH_COMPLETED = "BATCH_COMPLETED"
+
+
+UNFINISHED = (TaskStatus.QUEUED, TaskStatus.PROCESSING)
+"""還沒結束的任務，任務紀錄的狀態：在排隊，或正在處理。"""

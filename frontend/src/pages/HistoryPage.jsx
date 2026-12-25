@@ -84,7 +84,7 @@ export default function HistoryPage() {
             fetchStats()
         } catch (error) {
             console.error("刪除時發生錯誤:", error)
-            message.error("刪除失敗")
+            message.error(`刪除失敗: ${error.message}`)
         }
     }
 

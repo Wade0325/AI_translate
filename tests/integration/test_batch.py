@@ -10,6 +10,7 @@ import json
 import threading
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -518,6 +519,27 @@ def test_files_finished_from_recovery_keep_their_environment_and_add_the_model_v
     assert json.loads(record.transcription_environment) == {
         **started, "model_versions": ["fake-model-002"]}
     assert record.sent_prompt == batch_fake.prompts[0]
+
+
+@pytest.mark.parametrize("started, hours", [(True, 1), (False, 2)], ids=["started-recorded", "older-version"])
+def test_the_processing_time_of_a_file_finished_from_recovery_starts_when_it_did(
+        api, in_process_run_mode, batch_fake, db_session, started, hours):
+    # 兩小時前的紀錄，一小時前開始；#426 之前的任務沒有記下開始的時間，紀錄是開始時才寫的，照紀錄的時間
+    batch_fake.script = [list(LINES)]
+    batch_fake.batch_polls = [Restart()]
+    name = f"started-{started}.wav"
+    submitted = submit_batch(api, in_process_run_mode, f"batch-started-{started}", [name])
+    task_uuid = of_file(submitted, name)[-1]["task_uuid"]
+    now = datetime.now()
+    record = task_record(db_session, task_uuid)
+    record.request_timestamp = now - timedelta(hours=2)
+    record.started_at = now - timedelta(hours=1) if started else None
+    db_session.commit()
+
+    recover(api, f"batch-started-{started}")
+    in_process_run_mode.close(wait=True)  # 等復原整個跑完再查
+
+    assert task_record(db_session, task_uuid).processing_time_seconds == pytest.approx(hours * 3600, abs=60)
 
 
 # ─── 語音視圖 ────────────────────────────────────────────────────────────────
@@ -1405,8 +1427,6 @@ def test_a_batch_that_failed_before_it_was_sent_is_listed_without_recovery(
 def test_a_failed_batch_leaves_the_task_page_a_day_after_it_failed(
         api, in_process_run_mode, batch_fake, db_session):
     # 和已取回的批次一樣，失敗的批次在任務頁只留 24 小時，從失敗的時候算起
-    from datetime import datetime, timedelta
-
     from app.database.models import BatchJob
 
     batch_fake.upload_errors = [RuntimeError("讀不到檔案")]
