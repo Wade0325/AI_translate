@@ -231,7 +231,7 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     if not log:
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
     if log.status in UNFINISHED and _can_be_cancelled(log):
-        raise HTTPException(status_code=409, detail="任務還沒結束，請先取消再刪除")
+        raise HTTPException(status_code=409, detail="任務還沒結束，結束或取消之後才能刪除")
 
     audio_filename = log.audio_filename
     CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
