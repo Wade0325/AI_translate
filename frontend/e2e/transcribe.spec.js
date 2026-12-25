@@ -1526,12 +1526,12 @@ for (const mode of ['standard', 'batch']) {
             transcribe: async (request) => { sent.push(request) },
             batch: async (request) => { sent.push(...request.files) },
         })
-        await page.goto('/transcribe')
+        await openPage(page, PAGES.transcribe)
         await page.getByLabel('供應商').selectOption('google')
         await page.getByLabel('處理模式').selectOption(mode)
-        await page.locator('.ant-upload input[type=file]').setInputFiles(paths)
+        await addFiles(page, paths)
         await expect(page.getByText('interview.wav')).toBeVisible()
-        await page.getByRole('button', { name: 'Start' }).click()
+        await startTranscription(page)
 
         await expect.poll(() => sent.map((file) => [file.original_filename, file.recorded_at, file.file_modified_at]))
             .toEqual(DATED_FILES)
