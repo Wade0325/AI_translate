@@ -7,7 +7,11 @@ const loadedFiles = () => [
   ...[...document.querySelectorAll('link')].map((link) => link.href),
 ];
 
-/** 伺服器現在是不是另一個版本。問不到（伺服器關著）時當成不是，下次再問。 */
+/**
+ * 伺服器現在是不是另一個版本。問不到（伺服器關著）時當成不是，下次再問。
+ *
+ * no-store：不拿瀏覽器存著的首頁來比。那可能還是 v0.1.0 的，比起來永遠不同，提示按了也不會消失。
+ */
 async function askServer() {
   try {
     const response = await fetch('/', { cache: 'no-store' });
