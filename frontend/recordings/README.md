@@ -55,6 +55,7 @@ node recordings/compare.js --flow transcribe --base d061ef8 --head e2806de --out
 | --- | --- | --- |
 | `transcribe` | 選假供應商、上傳測試音檔、轉錄並等任務完成、打開結果頁 | 轉錄頁、任務進度、結果頁 |
 | `correction` | 從結果頁打開校正頁，改一句的文字、標成已確認、只看還沒看過的片段 | 校正頁 |
+| `queue` | 一次送出三個檔案，第一個在轉、後面兩個在排隊時，看轉錄頁、任務頁與歷史頁 | 排隊中的任務、任務頁與歷史頁的清單 |
 | `gemini-models` | 轉錄頁選 Gemini、展開模型選單，再打開 Billing 頁的計費表；不送出任務 | Gemini 的模型清單、價格表、轉錄頁的模型選單、Billing 頁 |
 | `local-device` | 轉錄頁停在預設的本機（就緒提示與裝置選單）、改選 CPU，再打開設定頁的本機卡片；偵測的是跑錄影的那台電腦 | 本機的就緒提示、裝置選單、選 CPU 時的說明、設定頁的本機卡片 |
 
@@ -100,6 +101,7 @@ export const title = '從結果頁打開校正頁，改一句、標成已確認'
 export const transcript = {
     lines: [[0.5, 2.8, 0, '大家早安。'], [3.0, 5.2, 1, '好，我先報告。']],   // [起, 迄, 說話者編號, 文字]
     speaker_probs: { S1: { S1: 0.62, S0: 0.38 } },                         // 說話者機率（#388），可以省略
+    seconds: 12,                                                           // 每次轉錄花幾秒，可以省略（馬上轉完）
 }
 
 export default async function ({ page, step, files, side, expect }) {

@@ -75,23 +75,26 @@ class TestTranscript:
         assert transcript.lines == recording_app.DEFAULT_LINES
         assert {speaker for _, _, speaker, _ in transcript.lines} == {0, 1}
         assert transcript.speaker_probs == {}
+        assert transcript.seconds == 0
 
     def test_default_lines_end_within_the_test_audio(self):
         # 錄影比對沒給轉錄結果時送 30 秒的測試音檔（frontend/recordings/lib/audio.js 的
         # audioSecondsFor）：預設的片段要在音檔結束前就講完
         assert max(end for _, end, _, _ in recording_app.DEFAULT_LINES) <= 20
 
-    def test_reads_lines_and_speaker_probs(self, tmp_path):
+    def test_reads_lines_speaker_probs_and_seconds(self, tmp_path):
         path = tmp_path / "transcript.json"
         path.write_text(json.dumps({
             "lines": [[0, 2.5, 0, "第一句"], ["3", "4", "2", 5]],
             "speaker_probs": {"S2": {"S2": "0.62", "S0": 0.38}},
+            "seconds": "2.5",
         }, ensure_ascii=False), encoding="utf-8")
 
         transcript = recording_app.load_transcript(path)
 
         assert transcript.lines == [(0.0, 2.5, 0, "第一句"), (3.0, 4.0, 2, "5")]
         assert transcript.speaker_probs == {"S2": {"S2": 0.62, "S0": 0.38}}
+        assert transcript.seconds == 2.5
 
     def test_lines_fall_back_to_the_default(self, tmp_path):
         path = tmp_path / "transcript.json"
