@@ -1,9 +1,16 @@
+import hashlib
+import os
+from mimetypes import guess_type
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.staticfiles import NotModifiedResponse, PathLike
+from starlette.types import Scope
 from contextlib import asynccontextmanager
+from pathlib import Path
 from app.api import diagnostics
 from app.api import local_data
 from app.api import local_models
@@ -191,21 +198,51 @@ restrict_access(app, get_settings())
 class _SPAStaticFiles(StaticFiles):
     """服務前端 SPA：未知路徑退回 index.html，讓 react-router 處理。
 
-    /api/ 開頭的未知路徑維持 404 — 那是 API 錯誤，不是前端路由。
+    /api/ 與 /assets/ 底下沒有的維持 404：前者是 API 錯誤，後者是別的版本的 JS 或 CSS，都不是前端路由。
+
+    換了版本，瀏覽器就要拿到那一版的畫面（#379）。不寫 Cache-Control 時，瀏覽器照檔案時間自己推算可以留
+    多久，那段時間不問伺服器。/assets/ 是 Vite 建置的檔，檔名帶內容的雜湊，內容變了檔名就變，可以一直留著；
+    其他檔案（index.html、圖示）檔名不變，每次開這個網址都要問。按上一頁與還原上次的分頁時，瀏覽器不管 no-cache、
+    直接用手上的那一份，要重新整理才會換。
     """
 
-    async def get_response(self, path: str, scope):
+    @staticmethod
+    def _under(path: str, *folders: str) -> bool:
         # Windows 上 StaticFiles 的 path 以反斜線正規化，統一後再判斷
-        is_api = path.replace("\\", "/").startswith("api/")
+        return path.replace("\\", "/").startswith(folders)
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        may_be_page = not self._under(path, "api/", "assets/")
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as e:
-            if e.status_code == 404 and not is_api:
+            if e.status_code == 404 and may_be_page:
                 return await super().get_response("index.html", scope)
             raise
-        if response.status_code == 404 and not is_api:
+        if response.status_code == 404 and may_be_page:
             return await super().get_response("index.html", scope)
         return response
+
+    def file_response(self, full_path: PathLike, stat_result: os.stat_result, scope: Scope,
+                      status_code: int = 200) -> Response:
+        if self._under(self.get_path(scope), "assets/"):
+            response = super().file_response(full_path, stat_result, scope, status_code)
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return response
+        # 有沒有變看內容，不看檔案時間與大小：降版時新資料夾的檔案比較舊，而兩版的 index.html 常常一樣大。
+        # 也不把時間交給瀏覽器：v0.1.0 的伺服器看到瀏覽器的時間比較新就回「沒有變」，降回去會一直是新版的畫面
+        content = Path(full_path).read_bytes()  # 都很小：最大的圖示 2.6 KB
+        response = Response(content, status_code, media_type=guess_type(full_path)[0] or "text/plain", headers={
+            "Cache-Control": "no-cache", "ETag": f'"{hashlib.sha256(content).hexdigest()}"'})
+        if self.is_not_modified(response.headers, Headers(scope=scope)):
+            return NotModifiedResponse(response.headers)
+        return response
+
+    def is_not_modified(self, response_headers: Headers, request_headers: Headers) -> bool:
+        # 瀏覽器帶了 ETag 就只看 ETag（RFC 9110 第 13.1.3 節）；Starlette 在 ETag 不同時還會看時間
+        if "if-none-match" in request_headers:
+            request_headers = Headers({"if-none-match": request_headers["if-none-match"]})
+        return super().is_not_modified(response_headers, request_headers)
 
 
 # 免安裝模式：FastAPI 同源直接服務 frontend/dist（前端 API/WS 都是
