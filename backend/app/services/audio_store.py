@@ -95,8 +95,8 @@ def restart_retention(filename: Optional[str]) -> bool:
     """保留天數從現在重新起算：把保留音檔的修改時間改成現在，回傳有沒有改到。
 
     寫入校正或確認狀態時（``app.repositories.correction_repository``，#350），以及收拾應用程式關閉時還沒做完的
-    任務時（:meth:`app.tasks.lifecycle.TaskLifecycle.abandon`，#426）呼叫。過期清掃照舊只看修改時間，不查資料庫。檔案不在時不做任何事，也不會建出一個空檔；其他失敗只記 log、不往外丟，
-    校正照樣存。
+    任務時（:meth:`app.tasks.lifecycle.TaskLifecycle.abandon`，#426）呼叫。過期清掃照舊只看修改時間，不查
+    資料庫。檔案不在時不做任何事，也不會建出一個空檔；其他失敗只記 log、不往外丟，校正照樣存。
     """
     try:
         path = resolve(filename)
@@ -219,7 +219,7 @@ def purge_stale_uploads(in_use: Collection[str] = ()) -> int:
     """刪除暫存上傳區裡超過 ``temp_uploads_max_age_hours`` 小時的檔案，回傳刪除數量。
 
     任務結束時會自己保留或清理上傳檔；這裡收的是沒機會收尾的：沒有送出的、中途被終止的 worker 留下的
-    上傳檔與分段轉錄的暫存檔。只看檔案 mtime；``in_use`` 是還沒結束的任務在用的檔名，排隊再久也不刪。
+    上傳檔與分段轉錄的暫存檔。只看檔案 mtime；``in_use`` 是還沒結束的單檔任務在用的檔名，排隊再久也不刪。
     """
     settings = get_settings()
     directory = settings.temp_uploads_path

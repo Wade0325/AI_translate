@@ -196,7 +196,7 @@ class TranscriptionLogRepository:
             .filter(
                 TranscriptionLog.is_batch.isnot(True),
                 TranscriptionLog.status == TaskStatus.PROCESSING,
-                func.coalesce(TranscriptionLog.started_at, TranscriptionLog.request_timestamp) < cutoff,
+                TranscriptionLog.began_at < cutoff,
             )
             .update(
                 {

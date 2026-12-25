@@ -40,8 +40,9 @@
 - 先保留音檔，再清理：不論結果（連被強制終止也一樣），輸入音檔先搬進保留區。關掉保留
   音檔時刪掉上傳檔；開著卻保留不成時，上傳檔是唯一的一份，留在暫存區。最後清掉任務
   登記與取消旗標。收尾的每一步各自保護，失敗只記 log。
-- 不會再執行的任務也收尾（:meth:`TaskLifecycle.abandon`）：在佇列中被撤銷的、應用程式關閉時還在排隊的，
-  以及沒有正常關閉、下次啟動才收拾的，一樣留下紀錄、保留或清理上傳檔。
+- 不會再執行的任務也收尾（:meth:`TaskLifecycle.abandon`）：排隊時被撤銷的、應用程式關閉時還在排隊的，
+  以及沒有正常關閉、下次啟動才收拾的，一樣留下紀錄、保留或清理上傳檔。應用程式關閉時還沒結束的，音檔搬進
+  保留區之後才記成失敗：沒搬成、或搬到一半又被結束的，下次啟動再收。
 - 收尾之後才宣告結果：畫面收到完成、失敗或取消時，紀錄、片段與保留音檔都已就緒。
 - 失敗帶錯誤碼：讓任務失敗的例外由 :func:`app.core.error_codes.describe` 對應成錯誤碼與細節，
   一起記進任務紀錄、隨失敗的狀態廣播送給畫面；畫面照錯誤碼顯示原因與下一步（#24 門檻 4）。
@@ -207,7 +208,7 @@ class TaskLifecycle:
         self._environment = environment
         # 開始時記下的轉錄環境與提示詞（:meth:`_start`）；接回的任務沒有
         self._started: Optional[dict] = None
-        # 還沒開始，紀錄就不在了（使用者刪掉了，或提交失敗收回了）：收尾時不留著它的音檔，也不宣告
+        # 紀錄已經不在了（使用者取消之後刪掉了，或提交失敗收回了）：收尾時不留著它的音檔，也不宣告
         self._deleted = False
         self._records = TranscriptionLogRepository()
         # 轉接器設的提示（:meth:`ProgressAndCancel.set_notice`）：處理中的廣播都帶著它，直到拿掉
@@ -217,8 +218,8 @@ class TaskLifecycle:
     @classmethod
     def resume(cls, task_uuid: str, *, file_path: Optional[str],
                duration: float) -> Optional[TaskLifecycle]:
-        """接回一個已經開始的任務，接著結束它（:meth:`end`）：批次的檔案在結果回來時，可能已經是
-        另一個行程（重啟之後從復原入口）。
+        """接回一個已經有紀錄的任務，接著結束它：批次的檔案在結果回來時（:meth:`end`），可能已經是
+        另一個行程（重啟之後從復原入口）；上一次執行時沒有結束的單檔任務，下次啟動時收拾（:meth:`abandon`）。
 
         任務的資訊讀它自己的任務紀錄，處理時間從開始轉錄的時間算起；``file_path`` 與 ``duration``
         是開始時的輸入音檔與量到的長度。紀錄不在了（例如使用者把它刪掉了）時回 None。
@@ -248,11 +249,8 @@ class TaskLifecycle:
             multi_speaker=cast(Optional[bool], record.multi_speaker),
             recorded=True,
         )
-        # 沒有記下開始時間的舊任務，紀錄是開始時才寫的
-        started_at = (cast(Optional[datetime], record.started_at)
-                      or cast(Optional[datetime], record.request_timestamp))
         return cls(str(task_uuid), task, duration=duration,
-                   started_at=started_at.timestamp() if started_at else None,
+                   started_at=record.began_at.timestamp() if record.began_at else None,
                    environment=environment_manifest.from_record(
                        cast(Optional[str], record.transcription_environment)))
 
@@ -330,26 +328,24 @@ class TaskLifecycle:
         return outcome.broadcast_result if outcome.status == TaskStatus.COMPLETED else None
 
     def abandon(self, *, cancelled: bool) -> None:
-        """收尾一個不會再執行的任務：在佇列中被撤銷（``cancelled``），或應用程式關閉時還沒結束（關閉時還在
+        """收尾一個不會再執行的任務：排隊時被撤銷（``cancelled``），或應用程式關閉時還沒結束（關閉時還在
         排隊；或沒有正常關閉，下次啟動才收）。
 
-        留下任務紀錄（被撤銷的記成已取消，關閉時還沒結束的記成失敗），再照一般的收尾保留或清理上傳檔、
-        清掉登記與取消旗標。不宣告結果：撤銷時取消端點已經宣告過了，關閉時也沒有畫面在聽。
+        留下任務紀錄（被撤銷的記成已取消，關閉時還沒結束的記成失敗），照一般的收尾保留或清理上傳檔、
+        清掉登記與取消旗標。不宣告結果：撤銷時取消端點已經宣告過了，關閉時也沒有畫面在聽。出錯時只記 log。
         """
         with SessionLocal() as db:
-            try:
-                if cancelled:
-                    self._cancel_before_start(db)
-                else:
+            if not cancelled:
+                with self._best_effort("收拾沒有做完的任務"):
                     self._interrupt(db)
+                return
+            try:
+                self._cancel_before_start(db)
             except Exception as e:
                 logger.error(
                     f"任務 {self._task_uuid} 無法更新任務紀錄: {without_db_details(e)}")
             finally:
-                retained = self._finish(db)
-        if retained and not cancelled:
-            # 應用程式可能隔很久才再打開：保留天數從現在起算，剛救回來的錄音才不會馬上過期
-            audio_store.restart_retention(retained)
+                self._finish(db)
 
     # ── 狀態轉換 ──────────────────────────────────────────────────
     def _to_the_end(self, step: Callable[[Session], _Outcome]) -> _Outcome:
@@ -440,7 +436,7 @@ class TaskLifecycle:
             return False
         if task.session_id:
             logger.info(
-                f"TranscriptionLog created session_id={task.session_id} file_uid={task.file_uid}")
+                f"TranscriptionLog started session_id={task.session_id} file_uid={task.file_uid}")
         else:
             logger.warning(f"TranscriptionLog missing session_id file_uid={task.file_uid}")
         logger.info(f"Transcription task started. Task ID: {self._task_uuid}")
@@ -518,14 +514,15 @@ class TaskLifecycle:
         計費頁不能少算。
         """
         logger.info(f"Transcription task {self._task_uuid} cancelled by user.")
-        self._records.update_log(
+        record = self._records.update_log(
             db, self._task_uuid, {**self._cancelled_fields(), **self._usage(usage)})
+        self._deleted = record is None  # 取消之後，使用者馬上刪掉了紀錄
         return _cancelled()
 
     def _cancel_before_start(self, db: Session) -> _Outcome:
         """開始前就取消（或紀錄已經刪掉了）：任務紀錄是已取消，不呼叫供應商。
 
-        任務在佇列等待時被取消，revoke 卻沒送到 worker（例如 worker 當時離線），
+        任務排隊時被取消，revoke 卻沒送到 worker（例如 worker 當時離線），
         任務照樣會開始，靠取消旗標與任務紀錄在這裡攔下。不會再執行的任務（:meth:`abandon`）也記成這樣。
         """
         logger.info(
@@ -534,15 +531,29 @@ class TaskLifecycle:
         return _cancelled()
 
     def _interrupt(self, db: Session) -> None:
-        """應用程式關閉時還沒結束的任務：記成失敗，細節寫明那時在排隊還是在轉錄。"""
-        transcribing = self._records.current_status(db, self._task_uuid) == TaskStatus.PROCESSING
-        detail = ("應用程式在轉錄途中關閉或重新啟動了，任務沒有做完" if transcribing
+        """應用程式關閉時還沒結束的任務：先收尾，最後才記成失敗，細節寫明那時在排隊還是在轉錄。
+
+        記成失敗之後，下次啟動就不會再收它（``app.tasks.transcribe_core.end_interrupted_tasks``），留在暫存區的錄音會被
+        當成沒有人要的清掉。所以錄音搬不走、紀錄寫不進去，或收到一半行程又被結束時，紀錄都還是沒有結束，下次啟動再收。
+        """
+        # 批次的檔案開始時才寫紀錄：關閉時還在排隊的還沒有
+        status = self._records.current_status(db, self._task_uuid) if self._task.recorded else TaskStatus.QUEUED
+        self._deleted = status is None
+        retained = self._finish(db)
+        if self._task.recorded and self._input is not None and _is_upload(self._input):
+            logger.warning(f"任務 {self._task_uuid} 的上傳檔還在暫存區，下次啟動再收拾")
+            return
+        if retained:
+            # 應用程式可能隔很久才再打開：保留天數從現在起算，剛救回來的錄音才不會馬上過期
+            audio_store.restart_retention(retained)
+        detail = ("應用程式在轉錄途中關閉或重新啟動了，任務沒有做完" if status == TaskStatus.PROCESSING
                   else "應用程式關閉時任務還在排隊，沒有開始轉錄")
         logger.warning(f"任務 {self._task_uuid} 沒有做完就停了: {detail}")
         self._end_abandoned(db, {
             "status": TaskStatus.FAILED,
             **Failure(ErrorCode.INTERRUPTED, detail).fields(),
             "completed_at": datetime.now(),
+            **({"audio_filename": retained} if retained else {}),
         })
 
     def _end_abandoned(self, db: Session, fields: dict) -> None:
@@ -595,7 +606,7 @@ class TaskLifecycle:
         """
         # 音檔搬進保留區：成功要給校正介面重播，失敗／取消要留給再開任務與診斷；
         # 同一個任務再執行一次時（Docker 模式的重派、批次從復原入口再結束一次）從保留區找回它。
-        # 使用者在開始前就刪掉的任務沒有紀錄可以掛，不留
+        # 使用者刪掉的任務沒有紀錄可以掛，不留
         retained = None
         if self._input is not None and not self._deleted:
             with self._best_effort("保留音檔"):
@@ -905,8 +916,13 @@ def _resolve_input(file_path: Optional[str], task_uuid: str) -> Optional[Path]:
     return path
 
 
+def _is_upload(path: Path) -> bool:
+    """這是還在暫存區裡的上傳檔（已經搬進保留區、刪掉了的，或路徑異常的都不是）。"""
+    return path.exists() and is_temp_upload(path)
+
+
 def _delete_upload(path: Path) -> None:
     """刪掉沒有保留下來的上傳檔；只刪 temp_uploads 裡的，路徑異常時寧可不刪。"""
-    if path.exists() and is_temp_upload(path):
+    if _is_upload(path):
         path.unlink()
         logger.info(f"已清理上傳檔: {path.name}")

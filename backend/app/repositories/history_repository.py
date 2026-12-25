@@ -176,7 +176,7 @@ class HistoryRepository:
     def get_usage(self, db: Session, days: int = 180) -> dict:
         """彙總最近 days 天內的每日與各模型用量，供 Billing 頁與轉錄頁的費用估算使用。
 
-        任務算在開始轉錄的那一天；沒有記下開始時間的舊任務，紀錄是開始時才寫的，照紀錄的時間。
+        任務算在開始轉錄的那一天（``TranscriptionLog.began_at``）。
 
         token 與費用加總每個記了用量的任務，不只完成的：失敗與取消的任務，供應商已經回應的部分
         照樣收費（見 :mod:`app.tasks.lifecycle`）。檔案數只算完成的。沒有完成、也沒記到用量的任務
@@ -186,8 +186,7 @@ class HistoryRepository:
         # 兩個時間都由應用層的 datetime.now() 寫入（本地時間；Docker 模式見 docker-compose 的 TZ），
         # 因此窗口計算與 func.date() 分桶都必須用本地時間，不能用 utcnow()。
         since = datetime.now() - timedelta(days=days)
-        started_at = func.coalesce(TranscriptionLog.started_at, TranscriptionLog.request_timestamp)
-        day = func.date(started_at)
+        day = func.date(TranscriptionLog.began_at)
         completed = TranscriptionLog.status == TaskStatus.COMPLETED
         completed_or_with_usage = or_(completed, TranscriptionLog.total_tokens > 0)
         files = func.sum(case((completed, 1), else_=0))
@@ -200,7 +199,7 @@ class HistoryRepository:
                 files,
             )
             .filter(completed_or_with_usage)
-            .filter(started_at >= since)
+            .filter(TranscriptionLog.began_at >= since)
             .group_by(day)
             .order_by(day)
             .all()
@@ -214,7 +213,7 @@ class HistoryRepository:
                 files,
             )
             .filter(completed_or_with_usage)
-            .filter(started_at >= since)
+            .filter(TranscriptionLog.began_at >= since)
             .group_by(TranscriptionLog.model_used)
             .order_by(desc(func.sum(TranscriptionLog.total_tokens)))
             .all()
@@ -242,7 +241,7 @@ class HistoryRepository:
         }
 
     def get_stats(self, db: Session) -> dict:
-        """取得統計總覽。還在排隊的不算進總數，開始轉錄才算。"""
+        """取得統計總覽。排隊中的不算進總數；開始轉錄了，或排隊時就取消、中斷了才算。"""
         total = db.query(func.count(TranscriptionLog.task_uuid)).filter(
             TranscriptionLog.status.is_distinct_from(TaskStatus.QUEUED)
         ).scalar() or 0

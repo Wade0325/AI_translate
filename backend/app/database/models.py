@@ -7,10 +7,12 @@
 
 import uuid
 from datetime import datetime
+from typing import Optional, cast
 
 from sqlalchemy import (
     Boolean,
     Column,
+    ColumnElement,
     DateTime,
     Float,
     ForeignKey,
@@ -20,7 +22,9 @@ from sqlalchemy import (
     UUID,
     UniqueConstraint,
     event,
+    func,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -99,8 +103,7 @@ class TranscriptionLog(Base):
     # 送出的時間，歷史清單照它排先後：單檔任務在送出時就寫下紀錄（#426）。批次的檔案與 #426 之前的任務，
     # 開始轉錄時才寫紀錄
     request_timestamp = Column(DateTime, default=datetime.now, index=True)
-    # 第一次開始轉錄的時間，重派時不改：每日用量與 Docker 模式的啟動清掃照它算。還沒開始的與 #426 之前的
-    # 任務是 NULL，這時用 request_timestamp
+    # 第一次開始轉錄的時間，重派時不改。還沒開始的與 #426 之前的任務是 NULL；要用時讀 began_at
     started_at = Column(DateTime, nullable=True)
     status = Column(String, index=True)
     original_filename = Column(String)
@@ -163,6 +166,17 @@ class TranscriptionLog(Base):
     sent_prompt = Column(Text, nullable=True)
     # 附了使用者文稿；只記有附，內容不存
     user_supplied_text_attached = Column(Boolean, nullable=True)
+
+    @hybrid_property
+    def began_at(self) -> Optional[datetime]:
+        """開始轉錄的時間：處理時間、每日用量與 Docker 模式的啟動清掃都從它算起。沒有記下開始時間的舊任務，紀錄是
+        開始時才寫的，用紀錄的時間。"""
+        return cast(Optional[datetime], self.request_timestamp if self.started_at is None else self.started_at)
+
+    @began_at.inplace.expression
+    @classmethod
+    def _began_at(cls) -> ColumnElement[datetime]:
+        return func.coalesce(cls.started_at, cls.request_timestamp)
 
 
 class TranscriptSegment(Base):

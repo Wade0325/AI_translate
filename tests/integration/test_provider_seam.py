@@ -3060,7 +3060,7 @@ class TestCancel:
                 api.websocket_connect(f"/api/v1/ws/{queued_uid}") as queued:
             submit(running, running_file)
             assert fake.started.wait(TIMEOUT)
-            # GPU 佇列只有一個 worker：第二個任務排在佇列裡，任務紀錄還沒建立
+            # GPU 佇列只有一個 worker：第二個任務排在佇列裡
             submit(queued, queued_file)
 
             cancel_when_dispatched(api, queued_uid)
@@ -3074,13 +3074,12 @@ class TestCancel:
             assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
             assert fake.cancelled == 1
 
-        # 能不能強制終止隨任務登記（派送時照模型能力）：還沒有任務紀錄的佇列中任務也照登記的送，
-        # 剛開始執行、紀錄還沒寫進去的任務才停得下來
+        # 能不能強制終止隨任務登記（派送時照模型能力）：排隊中的任務也照登記的送，剛好輪到、開始執行的才停得下來
         queued_revoke, running_revoke = run_mode_spy.revoked
         assert queued_revoke[1] is terminate
         assert running_revoke[1] is terminate
 
-        assert len(fake.calls) == 1  # 佇列中的那個從沒開始
+        assert len(fake.calls) == 1  # 排隊中的那個從沒開始
         running_log = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
         assert running_log["status"] == TaskStatus.CANCELLED
         assert stored_segments(api, task_end["task_uuid"]) == []
@@ -3169,6 +3168,23 @@ class TestCancel:
         record = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
         assert record["status"] == TaskStatus.CANCELLED
         assert stored_segments(api, task_end["task_uuid"]) == []
+
+    def test_a_record_deleted_right_after_the_cancel_leaves_no_audio_behind(self, api, fake, data_dir):
+        # 取消之後馬上在歷史紀錄刪掉它，供應商手上的這一段還沒轉完：任務停下時，不留著刪掉的任務的音檔
+        fake.ignores_cancel = True
+        fake.hold = threading.Event()
+        fake.script = list(SCRIPT) * 2
+        with api.websocket_connect("/api/v1/ws/uid-deleted-running") as ws:
+            submit(ws, upload(api))
+            assert fake.started.wait(TIMEOUT)
+            cancel_when_dispatched(api, "uid-deleted-running")
+            task_uuid = receive_until_terminal(ws)[-1]["task_uuid"]  # 取消端點的廣播
+            assert api.delete(f"/api/v1/history/{task_uuid}").status_code == 200
+            fake.hold.set()
+        transcribe(api, "uid-after-deleted-running")  # 一次只轉一個：後面的轉完了，它就停下了
+
+        assert leftovers(data_dir) == []
+        assert not [name for name in retained_files(data_dir) if name.startswith(task_uuid)]
 
     def test_cancel_during_a_chunk_stops_before_the_next_chunk(self, api, fake, data_dir):
         # 語音視圖約 7 秒、單次只能處理 5 秒：切成兩段。供應商不理會取消，照樣轉完手上這一段

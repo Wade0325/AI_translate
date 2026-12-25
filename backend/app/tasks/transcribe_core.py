@@ -63,7 +63,7 @@ def _nothing_held() -> None:
 def abandon_transcription(task_params_dict: dict, task_uuid: str, *, cancelled: bool) -> None:
     """收尾一個不會再執行的單檔任務（見 :meth:`TaskLifecycle.abandon`）。
 
-    執行模式在任務不會再執行時呼叫：在佇列中被撤銷（``cancelled``），或應用程式關閉時還在排隊。
+    執行模式在任務不會再執行時呼叫：排隊時被撤銷（``cancelled``），或應用程式關閉時還在排隊。
     """
     params = TranscriptionTaskParams.model_validate(task_params_dict)
     TaskLifecycle(task_uuid, _task(params)).abandon(cancelled=cancelled)

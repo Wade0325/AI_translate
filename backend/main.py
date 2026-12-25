@@ -47,13 +47,14 @@ def end_unfinished_tasks() -> None:
                 ended = TranscriptionLogRepository().mark_stale_processing_failed(
                     db, settings.stale_processing_max_age_hours)
         if ended:
-            logger.info(f"啟動清掃：{ended} 個沒有結束的單檔任務記成失敗")
+            logger.info(f"啟動清掃：收拾了上一次沒有結束的 {ended} 個單檔任務")
     except Exception as e:
         logger.warning(f"啟動清掃沒有結束的單檔任務失敗: {without_db_details(e)}")
 
 
 def purge_stale_uploads() -> None:
-    """清掉暫存區裡逾時、沒有任務在用的上傳檔。出錯時只記 log，照樣啟動；讀不到哪些還在用時就不清。"""
+    """清掉暫存區裡逾時的上傳檔，還沒結束的單檔任務在用的除外；批次的只看時數。出錯時只記 log，照樣啟動；讀不到
+    哪些還在用時就不清。"""
     try:
         with SessionLocal() as db:
             unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)

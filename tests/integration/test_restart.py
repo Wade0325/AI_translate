@@ -26,6 +26,7 @@ import main
 from app.core.config import get_settings
 from app.core.task_status import TaskStatus
 from app.database.models import TranscriptionLog
+from app.services import audio_store
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL
 from tests.support.synthetic_audio import synthetic_audio
@@ -34,6 +35,13 @@ from tests.support.waiting import wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
+
+
+def make_forty_days_old(upload: Path) -> None:
+    """過了 40 天才再打開：早就超過暫存上傳檔的時限（24 小時）與保留天數（30 天），錄音照樣要救回來。"""
+    long_ago = time.time() - 40 * 86400
+    os.utime(upload, (long_ago, long_ago))
+
 
 # ─── 真的行程 ────────────────────────────────────────────────────────────────
 
@@ -142,10 +150,8 @@ def test_tasks_left_unfinished_are_interrupted_and_their_audio_can_be_played(tmp
             ("transcribing.wav", "PROCESSING"), ("queued-1.wav", "QUEUED"), ("queued-2.wav", "QUEUED")]
         stop(server)
 
-    # 過了 40 天才再打開：上傳檔早就超過暫存區的時限（24 小時）與保留天數（30 天），錄音照樣要救回來
-    for path in (tmp_path / "temp_uploads").iterdir():
-        long_ago = time.time() - 40 * 86400
-        os.utime(path, (long_ago, long_ago))
+    for upload in (tmp_path / "temp_uploads").iterdir():
+        make_forty_days_old(upload)
 
     with serve(tmp_path) as server:
         tasks = server.tasks()
@@ -202,6 +208,7 @@ def left_behind(db_session, data_dir):
         task_uuid = uuid.uuid4()
         upload = data_dir / "temp_uploads" / f"{uuid.uuid4().hex}.wav"
         upload.write_bytes(str(task_uuid).encode())
+        make_forty_days_old(upload)
         db_session.add(TranscriptionLog(**{
             "task_uuid": task_uuid, "status": status, "original_filename": "left-behind.wav", "is_batch": False,
             "file_uid": f"uid-{task_uuid}", "upload_filename": upload.name, **fields}))
@@ -212,6 +219,13 @@ def left_behind(db_session, data_dir):
     yield add
     db_session.query(TranscriptionLog).filter(TranscriptionLog.task_uuid.in_(added)).delete(synchronize_session=False)
     db_session.commit()
+
+
+def start_again() -> None:
+    """應用程式啟動時的收拾與兩個清掃，照 main.lifespan 的順序。"""
+    main.end_unfinished_tasks()
+    audio_store.purge_expired()
+    main.purge_stale_uploads()
 
 
 def ended_as(api, task_uuid: str) -> tuple:
@@ -226,7 +240,7 @@ def test_nothing_stays_on_the_computer_when_audio_is_not_kept(api, settings, mon
     monkeypatch.setattr(settings, "retain_audio", False)
     tasks = [left_behind(TaskStatus.PROCESSING), left_behind()]
 
-    main.end_unfinished_tasks()
+    start_again()
 
     assert [ended_as(api, task) for task in tasks] == [INTERRUPTED] * 2
     assert [api.get(f"/api/v1/transcripts/{task}/audio").status_code for task in tasks] == [404] * 2
@@ -241,7 +255,7 @@ def test_audio_already_moved_when_the_app_was_ended_is_found_again(api, settings
     (data_dir / "audio_store").mkdir()
     upload.rename(data_dir / "audio_store" / f"{task}.wav")
 
-    main.end_unfinished_tasks()
+    start_again()
 
     assert ended_as(api, task) == INTERRUPTED
     assert api.get(f"/api/v1/transcripts/{task}/audio").content == task.encode()
@@ -252,13 +266,28 @@ def test_one_that_cannot_be_ended_does_not_stop_the_others_and_is_ended_next_tim
     stuck, other = left_behind(), left_behind()
     with writes_fail(test_engine, "transcription_logs", "UPDATE",
                      when=f"OLD.task_uuid = '{uuid.UUID(stuck).hex}'"):
-        main.end_unfinished_tasks()
+        start_again()
     assert [ended_as(api, task) for task in (stuck, other)] == [("QUEUED", None), INTERRUPTED]
 
-    main.end_unfinished_tasks()
+    start_again()
 
     assert ended_as(api, stuck) == INTERRUPTED
     assert api.get(f"/api/v1/transcripts/{stuck}/audio").content == stuck.encode()
+
+
+def test_audio_that_cannot_be_moved_is_kept_and_moved_next_time(api, settings, data_dir, left_behind):
+    # 這一次保留區寫不進去：錄音只有暫存區的那一份
+    task = left_behind()
+    in_the_way = data_dir / "audio_store"
+    in_the_way.write_bytes(b"")  # 已經有同名的檔案，資料夾建不出來
+    start_again()
+    assert ended_as(api, task) == ("QUEUED", None)
+
+    in_the_way.unlink()
+    start_again()
+
+    assert ended_as(api, task) == INTERRUPTED
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == task.encode()
 
 
 def test_a_record_that_cannot_be_read_does_not_stop_the_others(api, settings, test_engine, left_behind):
@@ -267,7 +296,7 @@ def test_a_record_that_cannot_be_read_does_not_stop_the_others(api, settings, te
         db.execute(text("UPDATE transcription_logs SET request_timestamp = '-' WHERE task_uuid = :task"),
                    {"task": uuid.UUID(unreadable).hex})
 
-    main.end_unfinished_tasks()
+    start_again()
 
     assert ended_as(api, other) == INTERRUPTED
 
@@ -275,7 +304,7 @@ def test_a_record_that_cannot_be_read_does_not_stop_the_others(api, settings, te
 def test_a_task_started_before_uploads_were_recorded_is_ended_too(api, settings, left_behind):
     task = left_behind(TaskStatus.PROCESSING, upload_filename=None, is_batch=None)
 
-    main.end_unfinished_tasks()
+    start_again()
 
     assert ended_as(api, task) == INTERRUPTED
     assert api.get(f"/api/v1/transcripts/{task}/audio").status_code == 404

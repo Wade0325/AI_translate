@@ -255,14 +255,27 @@ class TestHistoryDelete:
         assert after == before - 1
 
     @pytest.mark.parametrize("status", ["QUEUED", "PROCESSING"])
-    def test_an_unfinished_task_cannot_be_deleted(self, client: TestClient, db_session: Session, status):
+    def test_an_unfinished_task_cannot_be_deleted(
+            self, client: TestClient, db_session: Session, in_process_run_mode, status):
         """還沒結束的任務要先取消（#426）：先刪了紀錄，之後轉錄的結果沒有地方記"""
-        task_uuid = str(_create_log(db_session, status=status).task_uuid)
+        task_uuid = str(_create_log(db_session, status=status, file_uid="uid-unfinished").task_uuid)
+        in_process_run_mode.register_task("uid-unfinished", task_uuid, can_terminate=False)
 
         response = client.delete(f"/api/v1/history/{task_uuid}")
 
         assert (response.status_code, response.json()["detail"]) == (409, "任務還沒結束，請先取消再刪除")
         assert client.get(f"/api/v1/history/{task_uuid}").json()["status"] == status
+
+    @pytest.mark.parametrize("status", ["QUEUED", "PROCESSING"])
+    def test_an_unfinished_task_that_can_no_longer_be_cancelled_can_be_deleted(
+            self, client: TestClient, db_session: Session, in_process_run_mode, status):
+        """取消要靠登記找到任務：登記已經不在時（例如 Docker 模式的登記只留 24 小時）取消不了，再不讓刪就永遠留著"""
+        task_uuid = str(_create_log(db_session, status=status, file_uid="uid-sent-again").task_uuid)
+        # 同一個檔案後來又送出了一次：登記的是新的任務
+        in_process_run_mode.register_task("uid-sent-again", str(uuid.uuid4()), can_terminate=False)
+
+        assert client.delete(f"/api/v1/history/{task_uuid}").status_code == 200
+        assert client.get(f"/api/v1/history/{task_uuid}").status_code == 404
 
 
 # ─── 任務頁的單檔任務 ─────────────────────────────────────────────────────────

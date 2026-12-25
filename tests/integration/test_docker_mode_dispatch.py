@@ -232,15 +232,20 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
             submit(ws, upload(api, "ahead.wav"))
             assert fake.started.wait(TIMEOUT)
             running = registered_task_id(docker_run_mode, "uid-docker-ahead")
-        waiting = upload(api, "waiting.wav")
+        waiting, unwanted = upload(api, "waiting.wav"), upload(api, "unwanted.wav")
         with api.websocket_connect("/api/v1/ws/uid-docker-waiting") as ws:
             submit(ws, waiting)
             queued = registered_task_id(docker_run_mode, "uid-docker-waiting")
-    # 排了兩天，超過暫存上傳檔的時限（24 小時）；旁邊有一個一樣久、沒有任務在用的
+        with api.websocket_connect("/api/v1/ws/uid-docker-unwanted") as ws:
+            submit(ws, unwanted)
+            given_up = registered_task_id(docker_run_mode, "uid-docker-unwanted")
+    # 排了兩天：超過暫存上傳檔的時限，任務的登記也過期了（都是 24 小時）。旁邊有一個一樣久、沒有任務在用的上傳檔
     (uploads / "abandoned.wav").write_bytes(b"")
     two_days_ago = time.time() - 2 * 86400
-    for name in (waiting, "abandoned.wav"):
+    for name in (waiting, unwanted, "abandoned.wav"):
         os.utime(uploads / name, (two_days_ago, two_days_ago))
+    docker_run_mode.task_ended("uid-docker-waiting", queued)
+    docker_run_mode.task_ended("uid-docker-unwanted", given_up)
 
     # API 重新啟動
     main.end_unfinished_tasks()
@@ -249,6 +254,8 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
     assert not (uploads / "abandoned.wav").exists()
     with api_client(test_engine) as api:
         assert [record(api, task)["status"] for task in (running, queued)] == ["PROCESSING", "QUEUED"]
+        # 登記過期的取消不了，照樣刪得掉：輪到它時不轉錄
+        assert api.delete(f"/api/v1/history/{given_up}").status_code == 200
         # 升級之前送出、還在 Redis 裡的訊息：沒有寫過任務紀錄，參數也沒有說寫過
         earlier = str(uuid.uuid4())
         docker_run_mode.submit_transcription(earlier, {
@@ -260,6 +267,7 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
                    == [TaskStatus.COMPLETED] * 3)
 
     assert len(fake.calls) == 3
+    assert not (uploads / unwanted).exists()
 
 
 def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_without_a_gap(
