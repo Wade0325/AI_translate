@@ -692,14 +692,14 @@ test('連不上伺服器時說明要重新開啟 Mimiji；重新開啟之後自�
             attempts += 1
             // 第一次：伺服器已經停了，一則都沒回就斷了
             if (attempts === 1) return close()
-            // 之後：重新開啟了。免安裝模式重新啟動時，伺服器上已經沒有這個任務
+            // 之後：重新開啟了。免安裝模式啟動時把沒做完的任務記成失敗，接回時照任務紀錄補上
             await restarted.opened
             send({
                 ...messages.processing,
                 status_code: 'FAILED',
-                status_text: '任務失敗: 伺服器上已經沒有這個任務：任務還沒做完，應用程式就關閉或重新啟動了',
+                status_text: '任務失敗: 應用程式在轉錄途中關閉或重新啟動了，任務沒有做完',
                 error_code: 'INTERRUPTED',
-                error_message: '伺服器上已經沒有這個任務：任務還沒做完，應用程式就關閉或重新啟動了',
+                error_message: '應用程式在轉錄途中關閉或重新啟動了，任務沒有做完',
             })
         },
     })

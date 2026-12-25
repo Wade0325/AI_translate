@@ -65,7 +65,7 @@ describe('接回之後收到任務的狀態：清掉連線中斷的記號', () =
     expect(card).not.toHaveProperty('connection');
   });
 
-  it('伺服器上已經沒有這個任務（例如還沒做完就重新啟動了）：顯示失敗與錯誤碼', () => {
+  it('伺服器上已經沒有這個任務（例如紀錄已經刪掉了）：顯示失敗與錯誤碼', () => {
     const card = applyFileResult(lost, {
       status_code: 'FAILED',
       status_text: '任務失敗: 伺服器上已經沒有這個任務',
