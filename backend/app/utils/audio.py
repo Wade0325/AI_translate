@@ -125,8 +125,8 @@ def has_video(path: Path) -> bool:
 def read_tags(path: Path, names: Sequence[str]) -> Dict[str, List[str]]:
     """檔案裡指定的這幾個標籤（``names``，小寫）寫了哪些值，照檔案裡的順序；沒寫或讀不了檔案時是空的清單。
 
-    同一個標籤可以寫好幾次：WAV 的 ffprobe 每個值各一行，MOV 與 FLAC 的用「;」接成一行，這裡都拆開。FLAC 的標籤
-    名稱不分大小寫。
+    同一個標籤可以寫好幾次：WAV 的 ffprobe 每個值各一行（FFmpeg 7 以前只給最後一個），MOV 與 FLAC 的用「;」接成
+    一行，這裡都拆開。FLAC 的標籤名稱不分大小寫。
 
     標籤常有人名、地點：ffprobe 只輸出指定的，``-v quiet`` 讓它不印任何訊息，所以讀不了檔案時 log 只有檔名與
     步驟，沒有原因（ADR 0005）。

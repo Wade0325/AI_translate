@@ -115,8 +115,8 @@ def uploaded_time(api, path):
 
 @pytest.fixture
 def ffprobe_9():
-    """要 ffprobe 9 才讀得到的標籤（使用者與 CI 用的是釘住的 9.0.2）：更舊的不讀 WMV 的時間，WAV 的兩個日期只給
-    後面那個。開發用的電腦裝的是舊版就跳過。"""
+    """要 ffprobe 9 才讀得到的標籤（免安裝版與 CI 用的是釘住的 9.0.2）：WMV 的時間 9 才讀，WAV 的兩個日期 8 才都給。
+    開發用的電腦裝的是舊版就跳過。"""
     printed = subprocess.run([ffprobe_bin(), "-version"], capture_output=True, text=True, timeout=30).stdout
     version = re.match(r"ffprobe version n?(\d+)\.", printed)
     if version and int(version[1]) < 9:
