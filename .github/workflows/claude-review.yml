@@ -3,15 +3,17 @@ name: Claude 審查
 # 開 PR（草稿除外）、草稿轉為 ready，或貼上 agent:review 標籤時，Claude 審查這個 PR 一次。只留言，不改程式、不推 commit。
 # 之後推的 commit 不會自動再審，要再審就貼 agent:review，開始時會自動拿掉。
 # 審查的步驟寫在 .claude/skills/pr-review/SKILL.md，它再叫起 .claude/skills/code-review（Matt Pocock 的原版）。
-# 用 pull_request_target：跑的一律是預設分支上的這份 workflow 與 skill，PR 有衝突時也照樣觸發。
+# 用 pull_request：GitHub 預設不准公開的 repo 用 pull_request_target，一觸發就啟動失敗（2026-12-26 實測）。
+# 審查 skill 一律取預設分支上的版本；改到這份 workflow 的 PR，跑的是 PR 裡的 workflow。
+# PR 有衝突時 GitHub 不觸發，解完衝突後貼 agent:review。
 # 要有 secret CLAUDE_CODE_OAUTH_TOKEN：claude setup-token 產生，一年到期，用的是產生它的那個 Claude 帳號的額度。
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, ready_for_review, labeled]
 
 jobs:
   review:
-    # head.repo 那一行擋掉 fork 開的 PR，不要刪：這個 workflow 拿得到 secret，少了它，外人開 PR 就能用你的 Claude 額度
+    # head.repo 那一行跳過 fork 開的 PR：它們拿不到 secret，跑了只會失敗留言
     if: >-
       github.event.pull_request.state == 'open'
       && github.event.pull_request.head.repo.full_name == github.repository
