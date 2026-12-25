@@ -327,10 +327,10 @@ test('檔案卡的下載：每一種輸出格式都拿得到檔案，內容是�
             send(completed)
         },
     })
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await addAudio(page)
-    await page.getByRole('button', { name: 'Start' }).click()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
+    await startTranscription(page)
+    await waitUntilDone(page)
 
     for (const [format, text] of Object.entries(corrected)) {
         expect(await download(page, () => pickCardFormat(page, format.toUpperCase())))
@@ -351,11 +351,11 @@ test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫�
     page.on('download', (d) => downloads.push(d.suggestedFilename()))
     await startBatchOfTwo(page)
     // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
-    await expect(page.getByText('批次結果已儲存，可在 History 頁面下載')).toHaveCount(2)
+    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toHaveCount(2)
 
     await pickCardFormat(page, 'SRT')
 
-    await expect(page.getByText('meeting.wav 的轉錄結果請到 History 頁面下載')).toBeVisible()
+    await expect(page.getByText(`meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
     expect(downloads).toEqual([])
 })
 
