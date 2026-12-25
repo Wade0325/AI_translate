@@ -457,6 +457,8 @@ export default function TranscribePage() {
                         key={file.uid}
                         config={{
                             id: file.uid,
+                            // 按「下載」時照它向下載端點拿轉錄結果（utils/transcriptDownload.js）；批次模式完成的檔案可能沒有
+                            task_uuid: file.task_uuid,
                             name: file.name,
                             size: file.size ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : "",
                             language: file.language || globalConfig.language,
