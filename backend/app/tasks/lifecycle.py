@@ -502,6 +502,7 @@ class TaskLifecycle:
         else:
             # 片段也不寫：沒有紀錄的片段找不到，Postgres 也會擋下
             logger.warning(f"找不到任務紀錄（可能在處理中被刪掉了）: {self._task_uuid}")
+            self._deleted = self._task.has_record
 
         response = kept or _completed_response(
             self._task_uuid, transcripts, tokens=tokens, cost=cost, model=self._task.model,
@@ -602,6 +603,8 @@ class TaskLifecycle:
         if not failed and self._is_record_cancelled(db):
             # 取消端點剛好先把紀錄記成已取消：失敗不蓋掉取消
             return self._cancel(db, usage)
+        # 開始時紀錄就寫不進資料庫的任務也查不到紀錄，它不是使用者刪掉的：照樣宣告失敗
+        self._deleted = not failed and self._task.has_record
         return _failed(failure, error)
 
     def _finish(self, db: Session) -> Optional[str]:
