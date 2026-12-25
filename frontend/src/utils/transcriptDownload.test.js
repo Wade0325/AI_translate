@@ -31,8 +31,8 @@ function fakeApi({ contents = {}, records = Object.keys(contents), failing = [] 
 
 // 檔案卡上已完成的檔案：單檔任務完成時，狀態訊息帶著任務紀錄的 id
 const done = (name, taskUuid) => ({ name, status: 'completed', task_uuid: taskUuid });
-// 批次模式完成的檔案：轉錄頁只知道批次結束了，不知道每個檔案的任務紀錄
-const batchDone = (name) => ({ name, status: 'completed', statusText: `批次結果已儲存，可在 ${PAGES.history.name} 頁面下載` });
+// 批次送出時連線斷了、沒收到任務紀錄的 id 的檔案：轉錄頁只知道批次結束了
+const doneWithoutId = (name) => ({ name, status: 'completed', statusText: `批次結果已儲存，可在 ${PAGES.history.name} 頁面下載` });
 
 describe('fetchTranscripts：向下載端點拿校正後版本', () => {
   it('每個檔案向它的任務紀錄拿那種格式的校正後版本', async () => {
@@ -55,10 +55,10 @@ describe('fetchTranscripts：向下載端點拿校正後版本', () => {
     expect(fetched.content).toBe(SRT);
   });
 
-  it('沒有任務紀錄的 id（批次模式完成）時不打下載端點', async () => {
+  it('沒有任務紀錄的 id（批次送出時連線斷了）時不打下載端點', async () => {
     const api = fakeApi();
 
-    const [fetched] = await fetchTranscripts([batchDone('a.wav')], 'srt', api);
+    const [fetched] = await fetchTranscripts([doneWithoutId('a.wav')], 'srt', api);
 
     expect(fetched.missing).toBe('no-task');
     expect(api.calls).toEqual([]);
@@ -99,7 +99,7 @@ describe('planFileDownload：下載一個檔案的一種輸出格式', () => {
     });
   });
 
-  it('批次模式完成的檔案不下載，請使用者到 History 頁面下載', () => {
+  it('沒有任務紀錄的 id 時不下載，請使用者到 History 頁面下載', () => {
     expect(planFileDownload(missing('meeting.wav', 'no-task'), 'srt')).toEqual({
       download: null,
       notice: { type: 'warning', content: `meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載` },

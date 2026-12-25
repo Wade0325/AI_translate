@@ -191,9 +191,11 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
               ...f,
               status: 'processing',
               statusText: '正在上傳檔案...',
-              // 失敗過的檔案可以直接再送：上一次的失敗原因與連線中斷的記號不能留到這一次
+              // 失敗過的檔案可以直接再送：上一次的失敗原因、連線中斷的記號與任務 id 不能留到這一次。這一次的任務
+              // id 由狀態訊息帶來，還沒收到時下載與校正不能指到上一個任務
               failure: null,
               connection: null,
+              task_uuid: null,
               sessionId,
               transcribeMode,
             }

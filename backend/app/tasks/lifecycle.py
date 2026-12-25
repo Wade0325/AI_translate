@@ -59,7 +59,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -133,7 +133,7 @@ class Task:
     也一樣。"""
     file_modified_at: Optional[datetime] = None
     """檔案修改時間；None 是瀏覽器沒有送，或送來的不能用。"""
-    recorded: bool = False
+    has_record: bool = False
     """已經有任務紀錄了（送出時寫的，:meth:`TaskLifecycle.queue`；或接回的任務）：之後查不到就是使用者刪掉了，不再
     寫一筆。"""
 
@@ -253,7 +253,7 @@ class TaskLifecycle:
             session_id=record.session_id,
             batch_id=record.batch_id,
             multi_speaker=cast(Optional[bool], record.multi_speaker),
-            recorded=True,
+            has_record=True,
         )
         return cls(str(task_uuid), task, duration=duration,
                    started_at=record.began_at.timestamp() if record.began_at else None,
@@ -436,7 +436,7 @@ class TaskLifecycle:
         kept = CorrectionRepository.touched_by_user(db, self._task_uuid)
         started = self._records.start_log(
             db, self._task_uuid, {"status": TaskStatus.PROCESSING, **({} if kept else self._started)},
-            started_at=datetime.now(), new_record=None if task.recorded else self._record_fields())
+            started_at=datetime.now(), new_record=None if task.has_record else self._record_fields())
         if not started:
             return False
         if task.session_id:
@@ -502,6 +502,7 @@ class TaskLifecycle:
         else:
             # 片段也不寫：沒有紀錄的片段找不到，Postgres 也會擋下
             logger.warning(f"找不到任務紀錄（可能在處理中被刪掉了）: {self._task_uuid}")
+            self._deleted = self._task.has_record
 
         response = kept or _completed_response(
             self._task_uuid, transcripts, tokens=tokens, cost=cost, model=self._task.model,
@@ -542,10 +543,10 @@ class TaskLifecycle:
         當成沒有人要的清掉。所以錄音搬不走、紀錄寫不進去，或收到一半行程又被結束時，紀錄都還是沒有結束，下次啟動再收。
         """
         # 批次的檔案開始時才寫紀錄：關閉時還在排隊的還沒有
-        status = self._records.current_status(db, self._task_uuid) if self._task.recorded else TaskStatus.QUEUED
+        status = self._records.current_status(db, self._task_uuid) if self._task.has_record else TaskStatus.QUEUED
         self._deleted = status is None
         retained = self._finish(db)
-        if self._task.recorded and self._input is not None and _is_upload(self._input):
+        if self._task.has_record and self._input is not None and _is_upload(self._input):
             logger.warning(f"任務 {self._task_uuid} 的上傳檔還在暫存區，下次啟動再收拾")
             return
         if retained:
@@ -563,7 +564,7 @@ class TaskLifecycle:
 
     def _end_abandoned(self, db: Session, fields: dict) -> None:
         """記下不會（再）執行的任務。已經有紀錄的只改那一筆：已經記成取消的照舊，已經刪掉的不再寫。"""
-        if not self._task.recorded:
+        if not self._task.has_record:
             self._records.insert_log(db, {"task_uuid": self._task_uuid, **self._record_fields(), **fields})
         elif not self._records.update_log_unless_cancelled(db, self._task_uuid, fields):
             self._deleted = self._records.current_status(db, self._task_uuid) is None
@@ -602,6 +603,8 @@ class TaskLifecycle:
         if not failed and self._is_record_cancelled(db):
             # 取消端點剛好先把紀錄記成已取消：失敗不蓋掉取消
             return self._cancel(db, usage)
+        # 開始時紀錄就寫不進資料庫的任務也查不到紀錄，它不是使用者刪掉的：照樣宣告失敗
+        self._deleted = not failed and self._task.has_record
         return _failed(failure, error)
 
     def _finish(self, db: Session) -> Optional[str]:
@@ -632,8 +635,9 @@ class TaskLifecycle:
                 with self._best_effort("清理上傳檔"):
                     _delete_upload(self._input)
         # 任務結束後登記與旗標都已無作用，清掉：取消端點才不會去撤銷早已結束的任務，
-        # 旗標也不會影響同一檔案之後再開的任務（同一檔案已經登記了新任務時不動它的）
-        with self._best_effort("清除任務登記與取消旗標"):
+        # 旗標也不會影響同一檔案之後再開的任務（同一檔案已經登記了新任務時不動它的）。應用程式正在關閉時，
+        # 它們已經跟著執行模式沒了，不必清
+        with self._best_effort("清除任務登記與取消旗標"), suppress(run_mode.RunModeClosedError):
             run_mode.get().task_ended(self._task.file_uid, self._task_uuid)
         return retained
 

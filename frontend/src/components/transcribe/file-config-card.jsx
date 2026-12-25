@@ -237,7 +237,7 @@ export function FileConfigCard({
                         <Dropdown
                             menu={{
                                 items: downloadFormats,
-                                // 沒有內容時（例如批次模式完成的檔案）由 onDownload 提示，不是點了沒反應
+                                // 拿不到內容時（原因見 utils/transcriptDownload.js）由 onDownload 提示，不是點了沒反應
                                 onClick: ({ key }) => onDownload(config, key),
                             }}
                         >

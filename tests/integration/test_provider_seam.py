@@ -3186,6 +3186,35 @@ class TestCancel:
         assert leftovers(data_dir) == []
         assert not [name for name in retained_files(data_dir) if name.startswith(task_uuid)]
 
+    @pytest.mark.parametrize("deleted_first", [True, False], ids=["deleted-then-resent", "resent-then-deleted"])
+    @pytest.mark.parametrize("old_end", [SCRIPT[0], Fail("模型壞掉了")], ids=["old-completes", "old-fails"])
+    def test_a_deleted_task_leaves_nothing_behind_when_its_file_is_transcribed_again(
+            self, api, fake, data_dir, old_end, deleted_first):
+        # 重新轉錄同一個檔案時會清掉取消旗標：供應商手上的那一段轉完（或失敗）時，舊任務不知道自己被取消過。它的
+        # 紀錄已經刪掉了，所以不留它的音檔，它的結果也不能送到新的檔案卡上（畫面照檔案代號收訊息）
+        fake.ignores_cancel = True
+        fake.hold = threading.Event()
+        fake.script = [old_end, SCRIPT[0]]
+        path = "/api/v1/ws/uid-deleted-again"
+        with api.websocket_connect(path) as ws:
+            submit(ws, upload(api))
+            assert fake.started.wait(TIMEOUT)
+            cancel_when_dispatched(api, "uid-deleted-again")
+            old = receive_until_terminal(ws)[-1]["task_uuid"]  # 取消端點的廣播
+        if deleted_first:
+            assert api.delete(f"/api/v1/history/{old}").status_code == 200
+        with api.websocket_connect(path) as ws:
+            submit(ws, upload(api))
+            new = receive(ws)["task_uuid"]  # 排隊中
+            if not deleted_first:
+                assert api.delete(f"/api/v1/history/{old}").status_code == 200
+            fake.hold.set()
+            end = receive_until_terminal(ws)[-1]
+
+        assert (end["task_uuid"], end["status_code"]) == (new, TaskStatus.COMPLETED)
+        assert retained_files(data_dir) == [f"{new}.wav"]
+        assert leftovers(data_dir) == []
+
     def test_cancel_during_a_chunk_stops_before_the_next_chunk(self, api, fake, data_dir):
         # 語音視圖約 7 秒、單次只能處理 5 秒：切成兩段。供應商不理會取消，照樣轉完手上這一段
         fake.model_capabilities = replace(fake.model_capabilities, single_pass_seconds=5.0)

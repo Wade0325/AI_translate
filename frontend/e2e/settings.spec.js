@@ -198,7 +198,9 @@ test('複製診斷資訊：按下才問後端，放進剪貼簿，並顯示複�
     await about.getByRole('button', { name: '複製診斷資訊' }).click()
 
     await expect(page.getByText('已複製診斷資訊，可以貼進 GitHub Issue')).toBeVisible()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(DIAGNOSTICS)
+    // Windows 的剪貼簿把換行存成 \r\n
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied.replaceAll('\r\n', '\n')).toBe(DIAGNOSTICS)
     await expect(about.getByText('已複製以下內容：')).toBeVisible()
     await expect(about.getByRole('textbox', { name: '診斷資訊' })).toHaveValue(DIAGNOSTICS)
     expect(diagnosticsRequests(backend)).toHaveLength(1)
@@ -253,7 +255,7 @@ test('資料與隱私：說明保留音檔留多久、放在哪，確認後立�
     await openPage(page, PAGES.settings)
 
     const card = providerCard(page, '資料與隱私')
-    await expect(card.getByText(/留 30 天，從上傳時算起；校正過或標過確認狀態的任務，從最後一次校正或標確認狀態起算。超過的在下次開啟 app 時刪除/)).toBeVisible()
+    await expect(card.getByText(/留 30 天：從上傳算起，校正或標過確認狀態的從最後一次算起，關閉 app 時沒做完的從記成失敗時算起。超過的在下次開啟 app 時刪除/)).toBeVisible()
     await expect(card.getByText('/app/audio_store')).toBeVisible()
     await expect(card.getByText('目前保留 2 個音檔，共 3.0 MB')).toBeVisible()
     // Docker 模式沒有單一的資料夾，不說明 data 資料夾

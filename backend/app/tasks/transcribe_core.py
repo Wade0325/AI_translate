@@ -28,7 +28,7 @@ logger = setup_logger(__name__)
 
 def queue_transcription(params: TranscriptionTaskParams, task_uuid: str, queue: str) -> None:
     """送出一個單檔任務：寫下排隊中的任務紀錄，再交給執行模式的 ``queue`` 佇列（見 :meth:`TaskLifecycle.queue`）。"""
-    params = params.model_copy(update={"recorded": True})
+    params = params.model_copy(update={"has_record": True})
     TaskLifecycle(task_uuid, _task(params)).queue(
         lambda: run_mode.get().submit_transcription(task_uuid, params.model_dump(), queue))
 
@@ -102,14 +102,16 @@ def abandon_transcription(task_params_dict: dict, task_uuid: str, *, cancelled: 
 
 
 def end_interrupted_tasks() -> int:
-    """上一次執行時沒有結束的單檔任務（排隊中與處理中）記成失敗，錄音搬進保留區，之後可以重新轉錄。回傳有幾個。
+    """上一次執行時沒有結束的單檔任務（排隊中與處理中）記成失敗，錄音搬進保留區，之後可以重新轉錄。回傳收掉了幾個。
 
     免安裝模式啟動時呼叫：任務跑在同一個行程裡，重新啟動之後一定已經停了；直接關掉啟動器的視窗時，伺服器來不及
-    收尾，平常就會走到這裡。一個一個收，某一個出錯時只記 log：它的紀錄還是沒有結束，下次啟動再收。
+    收尾，平常就會走到這裡。一個一個收，某一個出錯、或錄音還搬不走時只記 log：它的紀錄還是沒有結束，下次啟動再收，
+    這次不算。
     """
     uploads = get_settings().temp_uploads_path
+    records = TranscriptionLogRepository()
     with SessionLocal() as db:
-        unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)
+        unfinished = records.unfinished_single_tasks(db)
     for task_uuid, upload_filename in unfinished:
         try:
             task = TaskLifecycle.resume(
@@ -118,7 +120,8 @@ def end_interrupted_tasks() -> int:
                 task.abandon(cancelled=False)
         except Exception as e:
             logger.warning(f"收拾上一次沒有結束的任務失敗 (task={task_uuid}): {without_db_details(e)}")
-    return len(unfinished)
+    with SessionLocal() as db:
+        return len(unfinished) - len(records.unfinished_single_tasks(db))
 
 
 def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> Task:
@@ -137,5 +140,5 @@ def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> T
         device=params.device,
         recorded_at=params.recorded_at,
         file_modified_at=params.file_modified_at,
-        recorded=params.recorded,
+        has_record=params.has_record,
     )
