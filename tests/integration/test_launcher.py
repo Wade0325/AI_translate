@@ -204,6 +204,16 @@ def _wait(condition, timeout: float = 30) -> None:
         time.sleep(0.1)
 
 
+def _opened(log: str) -> list[str]:
+    """啟動器交給瀏覽器的網址，照順序：測試不真的打開（AIT_LAUNCHER_NO_BROWSER），網址寫在日誌裡。"""
+    return [line.split("開啟瀏覽器：", 1)[1] for line in log.splitlines() if "開啟瀏覽器：" in line]
+
+
+def _server_port(app: App) -> str:
+    [server] = app.calls()
+    return server[server.index("--port") + 1]
+
+
 LOG_FOLDER_HINT = "日誌在："
 
 
@@ -520,6 +530,37 @@ class TestIoErrors:
         assert "同一個資料夾" not in result.output
 
 
+class TestPageUrl:
+    """打開的網址帶著版本號（#379）：v0.1.0 沒有要瀏覽器每次都問伺服器，升級後開同一個網址會拿到之前存的舊畫面。"""
+
+    @pytest.mark.parametrize(("content", "version"), [
+        (b"v0.2.1.400\r\n", "v0.2.1.400"),  # build_release.ps1 寫的
+        (b"\r\n", "dev"), (None, "dev"),  # start.py 與後端（core/version.py）也是
+    ], ids=["release", "blank", "missing"])
+    def test_browser_opens_an_address_with_the_version(self, app, content, version):
+        (app.root / "backend" / "VERSION").unlink()
+        if content is not None:
+            (app.root / "backend" / "VERSION").write_bytes(content)
+
+        result = app.run(server="serve-then-exit:7")
+
+        page_url = f"http://127.0.0.1:{_server_port(app)}/?v={version}"
+        assert _opened(result.log) == [page_url]
+        assert f"伺服器已就緒：{page_url}" in result.output.splitlines()  # 視窗印的就是打開的那個
+
+    def test_address_file_keeps_the_format_older_launchers_read(self, app):
+        # 之前的啟動器只接受「http://127.0.0.1:埠」：讀不懂時會說還在啟動中，不打開瀏覽器
+        first, output = app.start(server="serve")
+        try:
+            _wait(lambda: "伺服器已就緒：" in _read(output))
+            address = (app.data / "launcher-url.txt").read_text(encoding="utf-8")
+        finally:
+            first.kill()
+            first.wait()
+
+        assert address == f"http://127.0.0.1:{_server_port(app)}"
+
+
 @windows_only
 class TestSingleInstance:
     def test_second_launch_opens_the_running_server_instead_of_starting_another(self, app):
@@ -533,6 +574,7 @@ class TestSingleInstance:
             assert second.returncode == 0
             assert "已經在執行，不會再啟動第二個" in second.output
             assert f"已在瀏覽器開啟：{url}" in second.output
+            assert _opened(second.log) == [url, url]  # 兩次雙擊打開的是同一個網址，都帶著版本號
             assert [call[0] for call in app.calls()] == ["python"]
             assert first.poll() is None  # 第一個照樣在跑
         finally:

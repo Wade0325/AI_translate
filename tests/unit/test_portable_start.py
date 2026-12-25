@@ -74,13 +74,17 @@ def _relative(value: str) -> str:
     return value
 
 
-def _package(tmp_path: Path, *, provisioned: bool = False, skip: tuple[str, ...] = ()) -> Path:
-    """在 tmp_path 做一個解壓後的發布包：start.py 啟動前檢查的檔案都在（skip 裡的除外）。"""
+def _package(tmp_path: Path, *, provisioned: bool = False, skip: tuple[str, ...] = (),
+             version: bytes | None = None) -> Path:
+    """在 tmp_path 做一個解壓後的發布包：start.py 啟動前檢查的檔案都在（skip 裡的除外）。
+    version 是 backend/VERSION 的內容。"""
     for rel in ("runtime/python.exe", "bin/uv.exe", "bin/prefetch_wheels.py", "backend/main.py",
                 "backend/requirements-standalone.txt"):
         if rel not in skip:
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / rel).write_bytes(b"x")
+    if version is not None:
+        (tmp_path / "backend" / "VERSION").write_bytes(version)
     if provisioned:
         start.provisioned_marker(tmp_path).write_text("done", encoding="utf-8")
     return tmp_path
@@ -336,6 +340,25 @@ class TestMain:
 
         assert serve.calls == [((root, 8267), {})]
         assert "http://127.0.0.1:8267" in capsys.readouterr().out
+
+    def test_address_to_open_carries_the_version(self, tmp_path, capsys):
+        # 和啟動器相同（#379）：換了版本就是瀏覽器沒開過的網址，不會拿到之前存的舊畫面
+        root = _package(tmp_path, provisioned=True, version=b"v0.2.1.400\r\n")
+
+        assert start.main(["8267"], root, run=_Calls(), serve=_Calls()) == 0
+
+        assert ("視窗出現「Uvicorn running on http://127.0.0.1:8267」之後，"
+                "用瀏覽器開啟 http://127.0.0.1:8267/?v=v0.2.1.400") in capsys.readouterr().out.splitlines()
+
+    @pytest.mark.parametrize("version", [None, b"\r\n", b"\xff\xfe"], ids=["missing", "blank", "unreadable"])
+    def test_unknown_version_does_not_stop_the_start(self, tmp_path, capsys, version):
+        root = _package(tmp_path, provisioned=True, version=version)
+        serve = _Calls()
+
+        assert start.main([], root, run=_Calls(), serve=serve) == 0
+
+        assert len(serve.calls) == 1
+        assert "用瀏覽器開啟 http://127.0.0.1:8000/?v=dev\n" in capsys.readouterr().out
 
     @pytest.mark.parametrize("arg", ["abc", "0", "65536"])
     def test_bad_port_stops_before_anything_runs(self, tmp_path, capsys, arg):
@@ -683,7 +706,8 @@ class TestSingleInstance:
     在 tests/integration/test_launcher.py 的 Windows 腿測。"""
 
     def test_running_instance_is_shown_instead_of_starting_another(self, tmp_path, capsys):
-        root = _package(tmp_path)  # 還沒佈建也一樣：佈建交給已在執行的那一個
+        # 還沒佈建也一樣：佈建交給已在執行的那一個
+        root = _package(tmp_path, version=b"v0.2.1.400\r\n")
         start.write_url_file(root, "http://127.0.0.1:8001")
         run, serve, probed = _Calls(), _Calls(), []
 
@@ -695,7 +719,7 @@ class TestSingleInstance:
         assert probed == ["http://127.0.0.1:8001"]
         out = capsys.readouterr().out
         assert "Mimiji 已經在執行，不會再啟動第二個" in out
-        assert "請用瀏覽器開啟 http://127.0.0.1:8001" in out
+        assert "請用瀏覽器開啟 http://127.0.0.1:8001/?v=v0.2.1.400\n" in out  # 帶著版本號（#379）
         assert "按任意鍵關閉" in out
         assert start.url_file(root).exists()  # 是那個實例的，不刪
 

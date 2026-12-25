@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
 from datetime import datetime
@@ -241,6 +242,21 @@ def read_url_file(root: Path) -> str | None:
     return text if match and 1 <= int(match.group(1)) <= 65535 else None
 
 
+def read_version(root: Path) -> str:
+    """發布包的版本號（build_release.ps1 寫的 backend\\VERSION）；沒有、空白或讀不了時是 dev，照樣啟動。"""
+    try:
+        text = (root / "backend" / "VERSION").read_text(encoding="utf-8-sig").strip()
+    except (OSError, UnicodeDecodeError):
+        return "dev"
+    return text or "dev"
+
+
+def page_url(root: Path, url: str) -> str:
+    """給使用者打開的網址，帶著版本號，和啟動器的 PageUrl 相同（#379）：升級後就是瀏覽器沒開過的網址，不會
+    拿到之前存的舊畫面。網址檔與就緒檢查照用不帶版本的 url。"""
+    return f"{url}/?v={urllib.parse.quote(read_version(root), safe='')}"
+
+
 def probe_health(url: str) -> bool:
     """伺服器有沒有在回應；本機位址不經過代理伺服器（和啟動器相同）。"""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -255,7 +271,7 @@ def show_running_instance(root: Path, probe: Callable[[str], bool]) -> None:
     url = read_url_file(root)
     if url is not None and probe(url):
         print(f"{APP_NAME} 已經在執行，不會再啟動第二個。")
-        print(f"請用瀏覽器開啟 {url}")
+        print(f"請用瀏覽器開啟 {page_url(root, url)}")
     else:
         print(f"{APP_NAME} 已經在另一個視窗啟動中，不會再啟動第二個。")
         print("首次佈建可能要數分鐘到數十分鐘，請切換到那個視窗查看進度。")
@@ -596,7 +612,7 @@ def _start(root: Path, port: int, run: Callable[..., int],
     write_url_file(root, url)
     print(f"正在啟動 {APP_NAME} 伺服器（port {port}）...")
     print("首次啟動需載入模型函式庫，可能需要一兩分鐘，請稍候。")
-    print(f"視窗出現「Uvicorn running on {url}」之後，用瀏覽器開啟 {url}")
+    print(f"視窗出現「Uvicorn running on {url}」之後，用瀏覽器開啟 {page_url(root, url)}")
     print(f"關閉此視窗即停止 {APP_NAME}。")
     print(flush=True)
     code = serve(root, port)
