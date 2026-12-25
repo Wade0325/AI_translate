@@ -100,6 +100,13 @@ describe('模型權重的下載：整個 app 是同一個', () => {
     expect(machine.asked).toBe(asked + 1);
     expect(settings.shown.status.download.downloaded_bytes).toBe(1_400_000_000);
     expect(transcribe.shown).toBe(settings.shown);
+
+    // 其中一頁關掉，另一頁照樣自己更新
+    settings.leave();
+    expect(store.getSnapshot()).toBe(transcribe.shown);
+    machine.status = status('completed');
+    await timers.fire();
+    expect(transcribe.shown.status.all_downloaded).toBe(true);
   });
 
   it('沒有人在看就停下；再打開時從頭問，不先給舊的', async () => {
