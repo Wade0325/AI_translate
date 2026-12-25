@@ -299,6 +299,69 @@ test('轉錄結果可能掉尾：檔案卡與結果頁都寫出從哪裡起可�
         .toEqual({ filename: 'meeting.srt', text: TRANSCRIPTS.srt })
 })
 
+/**
+ * 在第一張檔案卡的下載選單選一種輸出格式：下載只有圖示、沒有文字，滑過才展開。等選單收起來，下一次才不會點到
+ * 正在收的那個。
+ */
+async function pickCardFormat(page, name) {
+    await page.locator('button:has(.lucide-download)').first().hover()
+    const menu = page.locator('.ant-dropdown-menu').filter({ visible: true })
+    await menu.getByRole('menuitem', { name }).click()
+    await page.mouse.move(0, 0)
+    await expect(menu).toHaveCount(0)
+}
+
+test('檔案卡的下載：每一種輸出格式都拿得到檔案，內容是校正後版本（#423）', async ({ page, mockBackend }) => {
+    // 完成之後在校正頁改過第一句：下載端點給校正後版本，完成時送到畫面的還是原始轉錄
+    const corrected = Object.fromEntries(Object.entries(TRANSCRIPTS)
+        .map(([format, text]) => [format, text.replace('測試的第一句', '校正過的第一句')]))
+    let completed
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'meeting_1.wav' },
+            // 形狀照後端：沒有這個任務時回 404；version=original 給原始轉錄，其他（預設）給校正後版本
+            'GET /history/:task_uuid/download/:fmt': ({ params, query }) => {
+                if (params.task_uuid !== completed.task_uuid) return reply(404, { detail: '找不到此任務紀錄' })
+                return (query.version === 'original' ? TRANSCRIPTS : corrected)[params.fmt]
+            },
+        },
+        transcribe: async (request, send) => {
+            completed = transcriptionMessages(request).completed
+            send(completed)
+        },
+    })
+    await page.goto('/transcribe')
+    await addAudio(page)
+    await page.getByRole('button', { name: 'Start' }).click()
+    await expect(page.getByText('轉錄完成')).toBeVisible()
+
+    for (const [format, text] of Object.entries(corrected)) {
+        expect(await download(page, () => pickCardFormat(page, format.toUpperCase())))
+            .toEqual({ filename: `meeting.${format}`, text })
+    }
+})
+
+test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫明到 History 頁面下載（#423）', async ({ page, mockBackend }) => {
+    await mockBackend({
+        routes: { 'POST /upload': { filename: 'upload.wav' } },
+        // 任務 id 跟著每個檔案的上傳進度送來：還沒收到連線就斷了，接回時這一批已經送出給 Gemini，就沒有 id
+        batch: async (request, send, close) => close(),
+        batchReattach: async (batchId, send) => send({
+            client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '批次已送出，等待處理中...',
+        }),
+    })
+    const downloads = []
+    page.on('download', (d) => downloads.push(d.suggestedFilename()))
+    await startBatchOfTwo(page)
+    // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
+    await expect(page.getByText('批次結果已儲存，可在 History 頁面下載')).toHaveCount(2)
+
+    await pickCardFormat(page, 'SRT')
+
+    await expect(page.getByText('meeting.wav 的轉錄結果請到 History 頁面下載')).toBeVisible()
+    expect(downloads).toEqual([])
+})
+
 test('任務失敗時，檔案卡寫出原因、下一步與錯誤碼，可以前往設定頁處理（#24 門檻 4）', async ({ page, mockBackend }) => {
     const detail = '403 PERMISSION_DENIED: Your API key was reported as leaked.'
     await mockBackend({
