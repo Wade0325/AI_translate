@@ -33,11 +33,14 @@ function fullyVisible(container, index) {
  * 尋找（#356）：matches 是每個符合的片段裡符合的字（鍵是 seg_key），currentMatch 是現在跳到的那一個；revealMatch
  * （在 segments 裡的位置）換成新的物件時，把那一列捲到列表中間（沒畫出來的片段也找得到）。
  *
+ * @typedef {{ index: number, align?: 'auto' | 'center' }} Reveal
+ *   要捲到看得到的片段；align 是 center 時捲到列表中間（打開時從給的位置開始，#425），沒給時看得到就好
+ *
  * @param {{
  *   segments: any[],
  *   visible: number[],
  *   currentIndex: number,
- *   reveal: { index: number } | null,
+ *   reveal: Reveal | null,
  *   emptyText: string,
  *   activeSet: Set<number>,
  *   activeWords: Map<number, number>,
@@ -124,7 +127,7 @@ export function SegmentList({
         const container = containerRef.current
         const row = reveal ? rowOf.get(reveal.index) ?? -1 : -1
         if (row < 0 || !container || (following && reveal.index === followIndex)) return
-        if (!fullyVisible(container, row)) virtualizer.scrollToIndex(row, { align: "auto" })
+        if (!fullyVisible(container, row)) virtualizer.scrollToIndex(row, { align: reveal.align ?? "auto" })
         // 只在換片段（reveal 換了一個新的）時捲；列表內容變了不再捲一次
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [reveal])

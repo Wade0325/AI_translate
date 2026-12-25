@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect } from "react"
 import { Card, Button, Input, Typography, Row, Col, Spin, Divider, Progress, Alert } from "antd"
 import { Key, Save, Cpu, Download, CheckCircle2, Info } from "lucide-react"
 import { useModelManager } from "../components/ModelManager"
@@ -10,6 +10,7 @@ import { LocalDataCard } from "../components/LocalDataCard"
 import { UploadNotice } from "../components/UploadNotice"
 import { PAGES } from "../constants/pages"
 import { PROVIDER_LIST_FAILED, useProviderList } from "../hooks/useProviderList"
+import { useWeightsDownload } from "../hooks/useWeightsDownload"
 import { providerOptions, providerPromptDisabledReason, requiresApiKey, uploadNotice } from "../utils/providerList"
 import { downloadProgress } from "../utils/weightsDownload"
 import { deviceLabel } from "../utils/localDevices"
@@ -232,31 +233,12 @@ function AboutCard() {
  * Docker 模式下 status.standalone 為 false，整張卡不渲染。
  */
 function LocalModelsCard() {
-    const [status, setStatus] = useState(null)
-    const [starting, setStarting] = useState(false)
-    const [startError, setStartError] = useState(null)
-
-    const refresh = useCallback(async () => {
-        try {
-            setStatus(await api.localModels.status())
-        } catch {
-            /* 後端未支援此端點（舊版）時整卡隱藏 */
-        }
-    }, [])
-
-    useEffect(() => { refresh() }, [refresh])
-
-    // 下載進行中每 2 秒輪詢進度
-    const downloading = status?.download?.state === 'downloading'
-    useEffect(() => {
-        if (!downloading) return
-        const timer = setInterval(refresh, 2000)
-        return () => clearInterval(timer)
-    }, [downloading, refresh])
-
+    const { status, starting, startError, download } = useWeightsDownload()
+    // 還沒問到、後端未支援此端點（舊版）時也整卡隱藏
     if (!status?.standalone) return null
 
     const dl = status.download
+    const downloading = dl.state === 'downloading'
     // 只列、只下載預設模型（MOSS）所需的權重：選用模型（MOSS + Qwen3-ASR、舊版 VibeVoice）不在
     // 選單上，權重也不在這裡下載（#20）
     const requiredWeights = status.models.filter(m => m.required)
@@ -264,18 +246,6 @@ function LocalModelsCard() {
     // 也不必下載模型權重。用哪一個由使用者在轉錄頁選，這裡只列出來
     const devices = status.devices ?? []
     const defaultDevice = devices.find(d => d.id === status.default_device) ?? null
-    const handleDownload = async () => {
-        setStarting(true)
-        setStartError(null)
-        try {
-            await api.localModels.download()
-            await refresh()
-        } catch (err) {
-            setStartError(err.message)
-        } finally {
-            setStarting(false)
-        }
-    }
 
     return (
         <Col xs={24} lg={12}>
@@ -349,7 +319,7 @@ function LocalModelsCard() {
                             type="primary"
                             icon={<Download size={16} />}
                             loading={starting}
-                            onClick={() => handleDownload()}
+                            onClick={() => download()}
                             disabled={!defaultDevice}
                         >
                             {dl.state === 'failed' ? '重試下載' : `下載模型權重 (~${status.required_size_gb} GB)`}

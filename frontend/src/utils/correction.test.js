@@ -2,11 +2,27 @@ import { describe, it, expect } from 'vitest';
 import { PAGES } from '../constants/pages';
 import { ApiError } from '../services/api';
 import { PLAYBACK_RATES, correctionPath, unavailableMessage } from './correction';
+import { positionFromQuery } from './correctionPosition';
 
 describe('correctionPath：校正頁的網址帶任務 id', () => {
   it('重新整理或之後再開都是同一個網址', () => {
     expect(correctionPath('3f2a')).toBe('/correction/3f2a');
     expect(PAGES.correction.path).toBe('/correction/:taskUuid');
+  });
+
+  it('可以帶位置：從哪個片段、第幾秒開始，離開時有沒有跟著播放（#425）', () => {
+    expect(correctionPath('3f2a', { segKey: '0.0012' })).toBe('/correction/3f2a?segment=0.0012');
+    expect(correctionPath('3f2a', { segKey: '0.0012', seconds: 0 })).toBe('/correction/3f2a?segment=0.0012&t=0');
+    expect(correctionPath('3f2a', { segKey: '0.0012', seconds: 93.5, follow: undefined }))
+      .toBe('/correction/3f2a?segment=0.0012&t=93.5');
+    expect(correctionPath('3f2a', { segKey: '0.0012', seconds: 93.5, follow: 'now' }))
+      .toBe('/correction/3f2a?segment=0.0012&t=93.5&follow=now');
+  });
+
+  it('寫進網址的位置讀回來是同一個，秒數一位都不少', () => {
+    const position = /** @type {const} */ ({ segKey: '1.0007', seconds: 1834.2718820861678, follow: 'next' });
+    const { searchParams } = new URL(correctionPath('3f2a', position), 'http://127.0.0.1');
+    expect(positionFromQuery(searchParams)).toEqual(position);
   });
 });
 

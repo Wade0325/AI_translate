@@ -69,6 +69,18 @@ export const MEETING = [
 ]
 
 /**
+ * 100 秒的錄音，200 個片段、每個半秒：列表要捲才看得到後面的。長短不一，有的一行、有的好幾行高。給 openCorrection 與
+ * openOutside 的 options 用。
+ */
+export const LONG_RECORDING = {
+    segments: Array.from({ length: 200 }, (_, i) => (
+        segment(i, i * 0.5, i * 0.5 + 0.5, `S${i % 2}`, `第 ${i + 1} 句${'，後面還有一長串要換行的話'.repeat((i * 7) % 20)}`)
+    )),
+    seconds: 100,
+    fields: { audio_duration_seconds: 100 },
+}
+
+/**
  * task-1 的保留音檔：和後端的 FileResponse 一樣支援 Range（只回整個檔時 Chromium 不讓播放器跳到別的時間）。
  * 假後端只回 JSON 與文字，所以另外攔；比假後端晚註冊的攔截先處理。
  */
@@ -88,12 +100,27 @@ export async function serveAudio(page, seconds) {
 }
 
 /** 校正頁的假後端：任務 task-1 的片段與保留音檔，再加上 routes。 */
-export async function openCorrection(page, mockBackend, { segments = MEETING, fields = {}, seconds = 20, routes = {}, audio = true } = {}) {
+async function serveCorrection(page, mockBackend, { segments = MEETING, fields = {}, seconds = 20, routes = {}, audio = true }) {
     const backend = await mockBackend({
         routes: { 'GET /transcripts/task-1': transcript('task-1', segments, fields), ...routes },
     })
     if (audio) await serveAudio(page, seconds)
-    await openPage(page, correctionPage('task-1'))
+    return backend
+}
+
+/** 開 task-1 的校正頁，假後端見 serveCorrection。query 接在網址後面，例如 '?segment=0.0002&t=7.5'。 */
+export async function openCorrection(page, mockBackend, { query = '', ...options } = {}) {
+    const backend = await serveCorrection(page, mockBackend, options)
+    const target = correctionPage('task-1')
+    await openPage(page, { ...target, path: target.path + query })
+    return backend
+}
+
+/** 在假的外面打開 task-1 的校正頁（correction-outside.jsx），props 是外面給它的 back 與 startAt；假後端見 serveCorrection。 */
+export async function openOutside(page, mockBackend, props, options = {}) {
+    const backend = await serveCorrection(page, mockBackend, options)
+    await page.goto('/e2e/support/correction-outside.html')
+    await page.evaluate((given) => window.outside.open(given), props)
     return backend
 }
 
@@ -102,6 +129,10 @@ export const audioState = (page) => page.locator('audio').evaluate((a) => ({ tim
 export const row = (page, text) => page.locator('[data-index]', { hasText: text })
 /** 第 index 列（從 0 起）。 */
 export const rowAt = (page, index) => page.locator(`[data-index="${index}"]`)
+/** 目前這個片段（有框、快捷鍵作用的那個）那一列。 */
+export const currentRow = (page) => page.locator('[data-index]', { has: page.locator('[data-current]') })
+/** 保留音檔讀到之後，播放器停在第幾秒；還沒讀到時是 null。 */
+export const playerTime = (page) => page.locator('audio').evaluate((a) => (a.readyState > 0 ? a.currentTime : null))
 /** 那一列反白時找得到一個元素，沒有反白時是 0 個。 */
 export const highlight = (page, text) => row(page, text).locator('[data-active]')
 

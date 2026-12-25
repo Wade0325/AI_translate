@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useImperativeHandle, useRef, useState } from "react"
 import { Input, Modal } from "antd"
 import { speakerNameProblem } from "@/utils/speakers"
 
@@ -9,24 +9,39 @@ import { speakerNameProblem } from "@/utils/speakers"
  * 不合規則的名稱（太長、方括號、寫成 S 加數字）邊打邊寫出原因，不送出；後端擋下的（例如另一位說話者已經用了這個
  * 名稱）存的時候寫出後端給的原因，對話框留著讓使用者改。名稱沒變時直接關掉，不送請求。
  *
+ * 打的名稱存好了沒，用 ref 的 unsaved() 問（#425）。
+ *
+ * @typedef {{ unsaved: () => import("@/utils/segmentCorrections").Unsaved | null }} NameDialogHandle
+ *
  * @param {{
+ *   ref?: import("react").Ref<NameDialogHandle>,
  *   speaker: string,
  *   name: string | null,
  *   onSave: (speaker: string, name: string) => Promise<string | null>,
  *   onClose: () => void,
  * }} props onSave 回 null 表示存好了，否則是沒存的原因
  */
-export function SpeakerNameDialog({ speaker, name, onSave, onClose }) {
+export function SpeakerNameDialog({ ref, speaker, name, onSave, onClose }) {
     const [draft, setDraft] = useState(name ?? "")
     const [refused, setRefused] = useState(/** @type {string | null} */ (null))
     const [saving, setSaving] = useState(false)
     const inputRef = useRef(/** @type {import("antd").InputRef | null} */ (null))
     const problem = speakerNameProblem(draft)
     const shown = problem ?? refused
+    const unchanged = draft.trim() === (name ?? "")
+
+    useImperativeHandle(ref, () => ({
+        unsaved: () => {
+            // 同一個名稱再存一次時，上一次沒存進去的原因還留著
+            if (saving) return "saving"
+            if (refused) return "failed"
+            return unchanged ? null : "typing"
+        },
+    }), [refused, saving, unchanged])
 
     const save = async () => {
         if (problem || saving) return
-        if (draft.trim() === (name ?? "")) {
+        if (unchanged) {
             onClose()
             return
         }
