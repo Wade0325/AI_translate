@@ -416,10 +416,7 @@ class TestEndpointHitsADatabaseError:
         assert_logged_without(app_log, FILENAME, TRANSCRIPT)
 
     def test_deleting_a_record_gives_a_fixed_message_and_logs_the_reason(
-            self, client: TestClient, stale_task, db_session, test_engine, app_log):
-        # 還沒結束的不能刪除
-        db_session.query(TranscriptionLog).filter_by(task_uuid=stale_task).update({"status": TaskStatus.FAILED})
-        db_session.commit()
+            self, client: TestClient, stale_task, in_process_run_mode, test_engine, app_log):
         with writes_fail(test_engine, "transcription_logs", "DELETE",
                          rejected_row("transcription_logs", str(stale_task))):
             response = client.delete(f"/api/v1/history/{stale_task}")
