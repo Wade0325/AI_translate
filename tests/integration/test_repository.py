@@ -294,9 +294,12 @@ class TestHistoryRepository:
 class TestTranscriptionLogRepositoryStaleSweep:
     """mark_stale_processing_failed — 孤兒 PROCESSING 紀錄的啟動清掃"""
 
-    def setup_method(self):
+    @pytest.fixture(autouse=True)
+    def count_only_own_records(self, db_session: Session):
+        """別的測試可能留下超過時限的紀錄：先掃掉，每個測試數到的就只有自己放的。"""
         from app.repositories.transcription_log_repository import TranscriptionLogRepository
         self.repo = TranscriptionLogRepository()
+        self.repo.mark_stale_processing_failed(db_session, max_age_hours=12)
 
     def test_stale_processing_marked_failed(self, db_session: Session):
         """超過時限的單檔 PROCESSING 紀錄應標記為 FAILED 並附錯誤訊息"""

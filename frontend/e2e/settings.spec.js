@@ -198,7 +198,9 @@ test('複製診斷資訊：按下才問後端，放進剪貼簿，並顯示複�
     await about.getByRole('button', { name: '複製診斷資訊' }).click()
 
     await expect(page.getByText('已複製診斷資訊，可以貼進 GitHub Issue')).toBeVisible()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(DIAGNOSTICS)
+    // Windows 的剪貼簿把換行存成 \r\n
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied.replaceAll('\r\n', '\n')).toBe(DIAGNOSTICS)
     await expect(about.getByText('已複製以下內容：')).toBeVisible()
     await expect(about.getByRole('textbox', { name: '診斷資訊' })).toHaveValue(DIAGNOSTICS)
     expect(diagnosticsRequests(backend)).toHaveLength(1)
