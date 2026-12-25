@@ -41,7 +41,7 @@ async function openAndAsk(page, open) {
     return asks
 }
 /** 等第 count 次回答，再等畫面照它更新完。 */
-async function answered(page, asks, count) {
+async function waitForAnswer(page, asks, count) {
     await expect.poll(() => asks.answered).toBe(count)
     await page.waitForTimeout(100)
 }
@@ -122,6 +122,32 @@ test('提示在頁首底下自己佔一條，不蓋住內容；捲到下面時�
     await expect(refreshButton(page)).toBeInViewport()
 })
 
+test('捲到下面時才出現：內容照樣往下讓出一條，原本看得到的不會被蓋住，表格固定在右邊的欄也不會畫到它上面', async ({ page, mockBackend }) => {
+    const items = Array.from({ length: 10 }, (_, i) => ({
+        task_uuid: `task-${i}`, original_filename: `客戶訪談_${i}.wav`, status: 'COMPLETED', model_used: 'moss-align', total_tokens: 0, cost: 0,
+        request_timestamp: '2026-10-20T10:00:00', completed_at: '2026-10-20T10:03:00', audio_duration_seconds: 300, is_batch: false,
+    }))
+    await mockBackend({ routes: { 'GET /history': { items, total: 10, page: 1, page_size: 10, total_pages: 1 } } })
+    await page.setViewportSize({ width: 1280, height: 420 })
+    await openAndAsk(page, () => openPage(page, PAGES.history))
+    const topRow = page.getByRole('row', { name: '客戶訪談_1.wav' })
+    await topRow.evaluate((row) => window.scrollBy(0, row.getBoundingClientRect().top))
+    expect((await topRow.boundingBox()).y).toBeCloseTo(0, 0)
+    await anotherVersion(page)
+
+    await focusWindow(page)
+
+    const strip = page.getByRole('status')
+    await expect(strip).toBeInViewport({ ratio: 1 })
+    expect((await topRow.boundingBox()).y).toBeCloseTo((await strip.boundingBox()).height, 0)
+    const paintedOver = await strip.evaluate((element) => {
+        const { left, width, top, height } = element.getBoundingClientRect()
+        return Array.from({ length: Math.floor(width / 10) }, (_, i) => left + i * 10 + 5)
+            .filter((x) => !element.contains(document.elementFromPoint(x, top + height / 2)))
+    })
+    expect(paintedOver).toEqual([])
+})
+
 test('伺服器還是同一個版本：不提示', async ({ page, mockBackend }) => {
     await mockBackend()
     const asks = await openAndAsk(page, () => openPage(page, PAGES.history))
@@ -132,7 +158,7 @@ test('伺服器還是同一個版本：不提示', async ({ page, mockBackend })
 
     await focusWindow(page)
 
-    await answered(page, asks, 2)
+    await waitForAnswer(page, asks, 2)
     await expect(notice(page)).toHaveCount(0)
 })
 
@@ -142,7 +168,7 @@ test('伺服器關著，問不到：當沒事，下次再問；提示已經出�
 
     await closeServer(page)
     await focusWindow(page)
-    await answered(page, asks, 2)
+    await waitForAnswer(page, asks, 2)
     await expect(notice(page)).toHaveCount(0)
 
     await anotherVersion(page)

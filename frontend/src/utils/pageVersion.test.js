@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { isAnotherVersion } from './pageVersion.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isAnotherVersion, servesAnotherVersion } from './pageVersion.js';
 
 /** 建置好的首頁（Vite 的輸出）：JS 與 CSS 的檔名帶內容的雜湊。 */
 const builtPage = ({ js = 'Xbn9JF0K', css = 'DGbzGfMH' } = {}) => `<!DOCTYPE html>
@@ -45,5 +45,24 @@ describe('isAnotherVersion：伺服器現在給的頁面，和正在跑的這一
 
   it('回來的不是這個 app 的頁面：不知道換了沒有，當成沒有', () => {
     expect(isAnotherVersion('<html><body><h1>502 Bad Gateway</h1></body></html>', RUNNING)).toBe(false);
+  });
+});
+
+describe('servesAnotherVersion：問伺服器現在是不是另一個版本（#379）', () => {
+  /** 瀏覽器的 fetch：存著 stored 這一份首頁，沒有說不要用它的時候就拿它來回答。 */
+  const browser = ({ stored, served }) => vi.stubGlobal('fetch', async (url, { cache = 'default' } = {}) => (
+    new Response(url === '/' && cache === 'no-store' ? served : stored)));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('瀏覽器還存著 v0.1.0 的首頁：比的是伺服器現在給的，不是它', async () => {
+    browser({ stored: builtPage({ js: 'AAAAAAAA' }), served: builtPage() });
+
+    expect(await servesAnotherVersion(RUNNING)).toBe(false);
+  });
+
+  it('伺服器換了版本，瀏覽器存著的還是正在跑的這一版', async () => {
+    browser({ stored: builtPage(), served: builtPage({ js: 'BBBBBBBB' }) });
+
+    expect(await servesAnotherVersion(RUNNING)).toBe(true);
   });
 });

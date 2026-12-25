@@ -13,3 +13,19 @@ export function isAnotherVersion(served, running) {
   const files = served.match(BUILT_FILE) ?? [];
   return files.some((file) => !running.some((url) => url.endsWith(file)));
 }
+
+/**
+ * 問伺服器現在是不是另一個版本。問不到（伺服器關著）時當成不是，下次再問。
+ *
+ * no-store：不拿瀏覽器存著的首頁來比。那可能還是 v0.1.0 的，比起來永遠不同，提示按了也不會消失。
+ *
+ * @param {string[]} running 正在跑的這一頁載入的檔案（網址）
+ */
+export async function servesAnotherVersion(running) {
+  try {
+    const response = await fetch('/', { cache: 'no-store' });
+    return isAnotherVersion(await response.text(), running);
+  } catch {
+    return false;
+  }
+}

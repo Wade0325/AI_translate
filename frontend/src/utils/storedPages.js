@@ -1,4 +1,5 @@
-import { PAGES } from '../constants/pages';
+/** v0.1.0 的每一頁。寫在這裡，不從 constants/pages.js 拿：之後頁面換了網址，瀏覽器存著的還是這幾個。 */
+const STORED_ADDRESSES = ['/', '/transcribe', '/result', '/tasks', '/history', '/billing', '/settings'];
 
 /**
  * 把 v0.1.0 存在瀏覽器裡的頁面換成這一版（#379）。
@@ -13,6 +14,5 @@ import { PAGES } from '../constants/pages';
  */
 export async function refreshStoredPages(search) {
   if (!new URLSearchParams(search).has('v')) return;
-  const addresses = Object.values(PAGES).map((page) => page.path).filter((path) => !path.includes(':'));
-  await Promise.allSettled(['/', ...addresses].map((address) => fetch(address, { cache: 'reload' })));
+  await Promise.allSettled(STORED_ADDRESSES.map((address) => fetch(address, { cache: 'reload' })));
 }

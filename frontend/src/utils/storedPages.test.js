@@ -14,7 +14,7 @@ function recordRequests(answer = async () => new Response('')) {
 describe('refreshStoredPages：把 v0.1.0 存在瀏覽器裡的頁面換成這一版（#379）', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('啟動器打開的網址帶著版本號：首頁與每一個網址固定的頁面，都不看存著的那一份，重新抓一次', async () => {
+  it('啟動器打開的網址帶著版本號：v0.1.0 的每一頁都不看存著的那一份，重新抓一次', async () => {
     const requests = recordRequests();
 
     await refreshStoredPages('?v=v0.2.1.400');

@@ -30,7 +30,7 @@ test('啟動器打開的網址帶著版本號，進到轉錄頁就拿掉：重�
     await expect(page).toHaveURL(PAGES.history.path)
 })
 
-test('用啟動器打開的網址，每一頁都重新抓一次，換掉瀏覽器存著的 v0.1.0 的畫面；平常打開不抓（#379）', async ({ page, mockBackend }) => {
+test('用啟動器打開的網址，把瀏覽器存著的 v0.1.0 的每一頁重新抓一次；平常打開不抓（#379）', async ({ page, mockBackend }) => {
     await mockBackend()
     const fetched = []
     page.on('request', (request) => {
@@ -45,8 +45,7 @@ test('用啟動器打開的網址，每一頁都重新抓一次，換掉瀏覽�
     await page.goto('/?v=v0.2.1.400')
 
     await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
-    await expect.poll(() => new Set(fetched)).toEqual(
-        new Set(['/', '/transcribe', '/result', '/tasks', '/history', '/billing', '/settings']))
+    await expect.poll(() => fetched.length).toBeGreaterThan(1) // 抓哪幾頁見 src/utils/storedPages.test.js
 })
 
 test('Usage & Billing 頁拿掉入口後仍能直接開，頁首不提訂閱（#18）', async ({ page, mockBackend }) => {
