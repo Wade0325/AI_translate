@@ -8,14 +8,17 @@ Docker 模式由 `app.celery.task.transcribe_media_task` 包裝執行，免安�
 
 from typing import Optional
 
+from app import language_model
 from app.celery.models import TranscriptionTaskParams
 from app.core.config import get_settings
 from app.core.default_prompt import Prompt
 from app.database.session import SessionLocal, without_db_details
+from app.language_model import LanguageModelNotReleased
 from app.provider.base import LOCAL_QUEUE
 from app.provider.registry import UnsupportedModelError, model_capabilities
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.runtime import keep_awake, run_mode
+from app.runtime.run_mode import RunModeClosedError
 from app.tasks.lifecycle import Task, TaskLifecycle
 from app.transcription.pipeline import task_prompt, transcribe_audio
 from app.utils.logger import setup_logger
@@ -40,8 +43,16 @@ def run_transcription(task_params_dict: dict, task_uuid: str) -> dict:
     params = TranscriptionTaskParams.model_validate(task_params_dict)
     # 只組一次：送出的和任務紀錄記下的是同一份（#343）
     prompt = task_prompt(params)
-    release = keep_awake.hold() if _runs_locally(params) else _nothing_held
+    local = _runs_locally(params)
+    release = keep_awake.hold() if local else _nothing_held
     try:
+        if local:
+            try:
+                _before_local_task(task_uuid, params.file_uid)
+            except RunModeClosedError:
+                # 等到一半應用程式關閉了：任務還沒開始，和還在排隊的一樣收尾
+                abandon_transcription(task_params_dict, task_uuid, cancelled=False)
+                raise
         return TaskLifecycle(task_uuid, _task(params, prompt)).run(
             lambda audio, progress: transcribe_audio(params, task_uuid, audio, progress, prompt))
     finally:
@@ -60,10 +71,31 @@ def _nothing_held() -> None:
     pass
 
 
+def _before_local_task(task_uuid: str, file_uid: str) -> None:
+    """每個本機的任務開始之前要做的事都在這裡，用顯卡與用 CPU 的都一樣：請語言模型讓出顯示卡（ADR 0016）。
+
+    沒有讓出時照樣轉錄，只在日誌寫一行。使用者取消時直接返回，由任務生命週期收尾。
+
+    Raises:
+        RunModeClosedError: 等到一半應用程式關閉了。
+    """
+    try:
+        model = language_model.current()
+        if model is not None:
+            model.release(cancelled=lambda: run_mode.get().is_cancel_requested(file_uid))
+    except RunModeClosedError:
+        raise
+    except Exception as e:
+        # 別的例外只寫類型：原文可能帶著會議的內容
+        reason = str(e) if isinstance(e, LanguageModelNotReleased) else type(e).__name__
+        logger.warning(f"任務 {task_uuid}：語言模型沒有讓出顯示卡（{reason}），照樣轉錄")
+
+
 def abandon_transcription(task_params_dict: dict, task_uuid: str, *, cancelled: bool) -> None:
     """收尾一個不會再執行的單檔任務（見 :meth:`TaskLifecycle.abandon`）。
 
-    執行模式在任務不會再執行時呼叫：排隊時被撤銷（``cancelled``），或應用程式關閉時還在排隊。
+    執行模式在任務不會再執行時呼叫：排隊時被撤銷（``cancelled``），或應用程式關閉時還在排隊。關閉時還在等
+    語言模型讓出顯示卡的任務也一樣，由 :func:`run_transcription` 呼叫。
     """
     params = TranscriptionTaskParams.model_validate(task_params_dict)
     TaskLifecycle(task_uuid, _task(params)).abandon(cancelled=cancelled)

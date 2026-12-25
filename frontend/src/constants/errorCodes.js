@@ -101,6 +101,19 @@ export const ERROR_CODES = Object.freeze({
     reason: '這台電腦的記憶體不夠',
     nextStep: '關掉其他程式再重新轉錄。選 CPU 時，這台電腦的記憶體總量不夠的話（細節寫在下面），請改用顯卡或 Gemini。',
   },
+  // ── 語言模型 ──
+  LANGUAGE_MODEL_SETTINGS: {
+    reason: '語言模型的位址或名稱不對',
+    nextStep: '檢查 .env 裡語言模型的位址與名稱，改好之後重新啟動 Mimiji。',
+  },
+  LANGUAGE_MODEL_BAD_ANSWER: {
+    reason: '語言模型回覆的格式不對',
+    nextStep: '再試一次。',
+  },
+  LANGUAGE_MODEL_FAILED: {
+    reason: '語言模型沒有回覆完',
+    nextStep: '再試一次。',
+  },
   // ── 音檔與轉錄結果 ──
   AUDIO_UNREADABLE: {
     reason: '讀不出這個音檔',

@@ -14,6 +14,7 @@ from pathlib import Path
 from app.api import diagnostics
 from app.api import local_data
 from app.api import local_models
+from app.api import meetings
 from app.api import model_manager
 from app.api import providers
 from app.api import transcription
@@ -188,6 +189,8 @@ app.include_router(history.router, prefix="/api/v1/history", tags=["History"])
 app.include_router(transcripts.router, prefix="/api/v1/transcripts",
                    tags=["Transcripts"])
 app.include_router(vad.router, prefix="/api/v1/vad", tags=["VAD"])
+app.include_router(meetings.status_router, prefix="/api/v1/meetings", tags=["Meetings"])
+app.include_router(meetings.router, prefix="/api/v1/meetings", tags=["Meetings"])
 app.include_router(local_data.router, prefix="/api/v1/local-data", tags=["Local Data"])
 app.include_router(diagnostics.router, prefix="/api/v1/diagnostics", tags=["Health"])
 
