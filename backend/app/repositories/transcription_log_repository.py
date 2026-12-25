@@ -1,9 +1,10 @@
 import uuid
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional, Tuple
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.error_codes import ErrorCode
-from app.core.task_status import TaskStatus
+from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import TranscriptionLog
 from app.utils.identifiers import coerce_uuid
 
@@ -63,6 +64,44 @@ class TranscriptionLogRepository:
             return log_to_update
         return None
 
+    def start_log(self, db: Session, task_uuid, fields: Dict[str, Any], *,
+                  started_at: datetime, new_record: Optional[Dict[str, Any]]) -> bool:
+        """任務開始轉錄：紀錄改成 ``fields``，回傳任務能不能開始。已經取消的不改，回 False。
+
+        還沒有紀錄的任務這時新增一筆，``new_record`` 是它其他的欄位；送出時就寫過紀錄的給 None，紀錄不在就是被刪掉了，
+        回 False。其他狀態照改：Docker 模式重派時，同一個任務會再開始一次，``started_at`` 留著第一次的。
+        """
+        first_start = func.coalesce(TranscriptionLog.started_at, started_at)
+        if self.update_log_unless_cancelled(db, task_uuid, {**fields, "started_at": first_start}):
+            return True
+        if new_record is None or self.current_status(db, task_uuid) is not None:
+            return False
+        self.insert_log(db, {"task_uuid": task_uuid, "started_at": started_at, **new_record, **fields})
+        return True
+
+    def withdraw_queued(self, db: Session, task_uuid) -> bool:
+        """收掉一筆還在排隊的紀錄，回傳這個任務現在是不是沒有紀錄了。已經開始或結束的不動，回 False。"""
+        db.query(TranscriptionLog).filter(
+            TranscriptionLog.task_uuid == self._coerce_task_uuid(task_uuid),
+            TranscriptionLog.status == TaskStatus.QUEUED,
+        ).delete(synchronize_session=False)
+        db.commit()
+        return self.current_status(db, task_uuid) is None
+
+    def unfinished_single_tasks(self, db: Session) -> List[Tuple[uuid.UUID, Optional[str]]]:
+        """還沒結束（排隊中或處理中）的單檔任務，照送出的先後：任務 id 與上傳檔的檔名（#426 之前的任務沒有
+        記，是 None）。批次有自己的 recover 機制，不在此列。"""
+        rows = (
+            db.query(TranscriptionLog.task_uuid, TranscriptionLog.upload_filename)
+            .filter(
+                TranscriptionLog.is_batch.isnot(True),
+                TranscriptionLog.status.in_(UNFINISHED),
+            )
+            .order_by(TranscriptionLog.request_timestamp)
+            .all()
+        )
+        return [(row.task_uuid, row.upload_filename) for row in rows]
+
     def get(self, db: Session, task_uuid) -> Optional[TranscriptionLog]:
         uuid_val = self._coerce_task_uuid(task_uuid)
         if uuid_val is None:
@@ -108,10 +147,10 @@ class TranscriptionLogRepository:
             db.commit()
         return bool(updated)
 
-    def update_log_if_processing(
+    def update_log_if_unfinished(
         self, db: Session, task_uuid, update_data: Dict[str, Any]
     ) -> bool:
-        """僅當紀錄仍在 PROCESSING 時更新，回傳是否有更新。
+        """僅當任務還沒結束（排隊中或處理中）時更新，回傳是否有更新。
 
         已經結束的紀錄不再改寫：例如取消端點已經記成 CANCELLED，任務之後才跑完，
         不能把它蓋回 COMPLETED。
@@ -123,7 +162,7 @@ class TranscriptionLogRepository:
             db.query(TranscriptionLog)
             .filter(
                 TranscriptionLog.task_uuid == uuid_val,
-                TranscriptionLog.status == TaskStatus.PROCESSING,
+                TranscriptionLog.status.in_(UNFINISHED),
             )
             .update(update_data, synchronize_session=False)
         )
@@ -131,36 +170,33 @@ class TranscriptionLogRepository:
             db.commit()
         return bool(updated)
 
-    def mark_cancelled_if_processing(self, db: Session, task_uuid) -> bool:
-        """僅當紀錄仍在 PROCESSING 時標記為 CANCELLED，回傳是否有更新。
+    def mark_cancelled_if_unfinished(self, db: Session, task_uuid) -> bool:
+        """僅當任務還沒結束（排隊中或處理中）時標記為 CANCELLED，回傳是否有更新。
 
         供取消端點使用：被 revoke/terminate 掉的任務不會再回報狀態，
         由端點直接補寫；條件式更新避免與剛完成的任務競爭時覆寫結果。
         """
-        return self.update_log_if_processing(db, task_uuid, {
+        return self.update_log_if_unfinished(db, task_uuid, {
             "status": TaskStatus.CANCELLED,
             "error_message": "使用者取消任務",
             "completed_at": datetime.now(),
         })
 
     def mark_stale_processing_failed(self, db: Session, max_age_hours: int) -> int:
-        """把卡在 PROCESSING 超過 max_age_hours 的單檔紀錄標記為 FAILED，回傳筆數。
+        """把開始轉錄超過 max_age_hours、還卡在 PROCESSING 的單檔紀錄標記為 FAILED，回傳筆數。
 
         worker 行程中途被終止（斷電、手動砍掉）不會回來更新狀態，這類紀錄
-        會永遠顯示「處理中」。批次有自己的 recover 機制，不在此處理。
-
-        max_age_hours 是 0 時全掃（免安裝模式啟動時：任務跑在同一個行程裡，重新啟動之後一定已經停了），
-        細節照實寫應用程式在轉錄途中關閉了；畫面接回任務時會顯示這個細節（#280）。
+        會永遠顯示「處理中」。還在排隊的不動：Docker 模式的佇列在 Redis，輪到時照樣轉錄。
+        批次有自己的 recover 機制，不在此處理。
         """
         cutoff = datetime.now() - timedelta(hours=max_age_hours)
-        detail = ("應用程式在轉錄途中關閉或重新啟動了，任務沒有做完" if max_age_hours == 0
-                  else f"超過 {max_age_hours} 小時仍在處理中，轉錄途中程式可能關閉或重新啟動了")
+        detail = f"超過 {max_age_hours} 小時仍在處理中，轉錄途中程式可能關閉或重新啟動了"
         updated = (
             db.query(TranscriptionLog)
             .filter(
                 TranscriptionLog.is_batch.isnot(True),
                 TranscriptionLog.status == TaskStatus.PROCESSING,
-                TranscriptionLog.request_timestamp < cutoff,
+                TranscriptionLog.began_at < cutoff,
             )
             .update(
                 {

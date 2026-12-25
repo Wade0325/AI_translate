@@ -209,9 +209,8 @@ describe('batchDisplayStatus：任務卡片顯示的狀態', () => {
 });
 
 describe('isSingleProcessing／isSingleCompleted：單檔任務還在處理，或已經結束', () => {
-  it('PROCESSING 是還在處理', () => {
-    expect([isSingleProcessing({ status: 'PROCESSING' }), isSingleCompleted({ status: 'PROCESSING' })])
-      .toEqual([true, false]);
+  it.each(['QUEUED', 'PROCESSING'])('%s 是還在處理', (status) => {
+    expect([isSingleProcessing({ status }), isSingleCompleted({ status })]).toEqual([true, false]);
   });
 
   it.each(['COMPLETED', 'FAILED'])('%s 是已經結束', (status) => {
@@ -241,10 +240,10 @@ describe('sessionHasProcessing：一組裡還有沒有在處理的任務', () =>
     expect(sessionHasProcessing(session)).toBe(false);
   });
 
-  it('有單檔任務還在處理', () => {
+  it.each(['QUEUED', 'PROCESSING'])('有單檔任務還在處理：%s', (status) => {
     const [session] = buildTaskSessions(
       [batch({ session_id: 'session-1', status: 'COMPLETED' })],
-      [single({ session_id: 'session-1', status: 'PROCESSING' })],
+      [single({ session_id: 'session-1', status })],
     );
     expect(sessionHasProcessing(session)).toBe(true);
   });

@@ -320,7 +320,7 @@ def test_cancelling_a_queued_gemini_task_still_terminates_it(
                       "provider": "Google", "model": "gemini-4-hydrogen", "source_lang": "ja"})
         cancel_when_dispatched(client, "uid-gemini-queued")
 
-    # 任務紀錄還沒建立（任務可能下一刻就開始）：照派送時登記的模型能力送出強制終止
+    # 還在排隊，可能下一刻就開始：照派送時登記的模型能力送出強制終止
     assert [terminate for _, terminate in queued.revoked] == [True]
 
 

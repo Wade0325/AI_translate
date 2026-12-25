@@ -18,7 +18,6 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
 
 from app.api import batch, transcription
 from app.database.models import BatchFile, BatchJob, ModelConfiguration
@@ -170,15 +169,13 @@ class TestConnectionUsesStoredKey:
 # ─── 任務：缺少金鑰或只帶遮罩值時改用資料庫的金鑰 ───────────────────────────
 
 @pytest.fixture
-def task_env(tmp_path, monkeypatch, test_engine, in_process_run_mode):
+def task_env(tmp_path, monkeypatch, task_db, in_process_run_mode):
     """WS 派發流程的測試環境：上傳目錄、測試資料庫、記錄派發參數。"""
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     (uploads / "ok.mp3").write_bytes(b"audio")
     for module in (transcription, batch):
         monkeypatch.setattr(module, "TEMP_UPLOADS_DIR", uploads)
-        monkeypatch.setattr(module, "SessionLocal",
-                            sessionmaker(autocommit=False, autoflush=False, bind=test_engine))
 
     calls = []
     monkeypatch.setattr(in_process_run_mode, "submit_transcription",

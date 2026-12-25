@@ -13,10 +13,12 @@
 
 --transcript 的 JSON（都可以省略）：
     {"lines": [[起, 迄, 說話者編號, "文字"], ...],
-     "speaker_probs": {"S0": {"S0": 0.6, "S1": 0.4}}}
+     "speaker_probs": {"S0": {"S0": 0.6, "S1": 0.4}},
+     "seconds": 12}
 lines 是每次轉錄回的片段（時間以秒計，說話者編號是整數）；speaker_probs 是說話者機率（#388），
-照說話者編號附在片段上，舊版的假供應商沒有這個功能時略過。預設的片段在 20 秒內結束：錄影工具送的測試音檔
-至少 30 秒，改長預設時兩邊要一起改。
+照說話者編號附在片段上，舊版的假供應商沒有這個功能時略過；seconds 是每次轉錄花幾秒，預設是 0（馬上轉完），
+要錄「一個在轉、其他在排隊」時用。預設的片段在 20 秒內結束：錄影工具送的測試音檔至少 30 秒，改長預設時
+兩邊要一起改。
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import dataclasses
 import json
 import os
 import sys
+import time
 from collections.abc import MutableMapping, Sequence
 from pathlib import Path
 
@@ -49,6 +52,7 @@ SCRIPT_STEPS = 500
 class Transcript:
     lines: list[tuple[float, float, int, str]]
     speaker_probs: dict[str, dict[str, float]]
+    seconds: float = 0
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -88,7 +92,7 @@ def load_transcript(path: Path | None) -> Transcript:
              for start, end, speaker, text in data.get("lines") or DEFAULT_LINES]
     probs = {str(label): {str(k): float(v) for k, v in row.items()}
              for label, row in (data.get("speaker_probs") or {}).items()}
-    return Transcript(lines, probs)
+    return Transcript(lines, probs, float(data.get("seconds") or 0))
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -107,7 +111,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     from app.provider import registry
     from tests.support import fake_provider
 
-    fake = fake_provider.FakeProvider([transcript.lines] * SCRIPT_STEPS)
+    class Provider(fake_provider.FakeProvider):
+        """每次轉錄花 transcript.seconds 秒，使用者取消時不等。"""
+
+        def transcribe(self, audio_path, request, progress):
+            done_at = time.monotonic() + transcript.seconds
+            while time.monotonic() < done_at and not progress.cancel_requested():
+                time.sleep(0.05)
+            return super().transcribe(audio_path, request, progress)
+
+    fake = Provider([transcript.lines] * SCRIPT_STEPS)
     # 不去靜音：容器沒有 silero_vad，兩邊也才一致
     fake.model_capabilities = dataclasses.replace(fake_provider.CAPABILITIES, remove_silence=False)
     if transcript.speaker_probs and hasattr(fake, "speaker_probs"):

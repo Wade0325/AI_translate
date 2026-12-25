@@ -115,13 +115,18 @@ class Settings(TranscriptionTuning):
     # 一般使用者用不到，預設關閉；開了要重新啟動
     dev_tools: bool = False
 
+    # 語言模型（整理會議紀錄用，ADR 0016）：使用者電腦上語言模型程式的位址，與語言模型的名稱；沒填位址時，會議的
+    # 功能不出現。三個條件見 app/language_model/__init__.py 的 current；改了要重新啟動
+    language_model_url: str = ""
+    language_model_name: str = ""
+
     # 轉錄完成後留下保留音檔（校正介面要能重播）；到期後由啟動清掃刪除
     retain_audio: bool = True
     audio_store_dir: str = "audio_store"
     audio_retention_days: int = 30
-    # 暫存上傳區裡超過此時數的檔案在啟動時刪除：沒機會收尾的任務（例如應用程式被直接關掉時
-    # 還在排隊）留下的上傳檔。Docker 模式重啟 API 時 worker 可能還在排隊或轉錄，需大於最長的
-    # 排隊加轉錄時間（取消旗標與任務登記也只留 24 小時）；0 = 停用
+    # 暫存上傳區裡超過此時數的檔案在啟動時刪除：沒有任務會收尾的（例如上傳之後沒有送出）。還沒結束的單檔任務
+    # 用的上傳檔不刪；批次的上傳檔與分段轉錄的暫存檔只看時數，重新啟動時批次可能還在等結果、Docker 模式的
+    # worker 可能還在轉錄，需大於這兩種時間（取消旗標與任務登記也只留 24 小時）；0 = 停用
     temp_uploads_max_age_hours: int = 24
 
     # 允許跨來源呼叫 API 的前端來源（逗號分隔，例如 http://192.168.1.10:5173）。
@@ -185,7 +190,7 @@ class Settings(TranscriptionTuning):
     # Batch / Flex 推論的費用折扣率（0.5 表示原價 50%）
     batch_cost_discount: float = 0.5
     flex_cost_discount: float = 0.5
-    # 單檔紀錄卡在 PROCESSING 超過此時數即視為孤兒（worker 中斷後不會回寫狀態），
+    # Docker 模式的單檔任務開始轉錄之後，卡在 PROCESSING 超過此時數即視為孤兒（worker 中斷後不會回寫狀態），
     # 後端啟動時標記為 FAILED；需大於最長的合理轉錄時間（本機跑長檔可達數小時）
     stale_processing_max_age_hours: int = 12
 

@@ -1,12 +1,20 @@
+import hashlib
+import os
+from mimetypes import guess_type
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.staticfiles import NotModifiedResponse, PathLike
+from starlette.types import Scope
 from contextlib import asynccontextmanager
+from pathlib import Path
 from app.api import diagnostics
 from app.api import local_data
 from app.api import local_models
+from app.api import meetings
 from app.api import model_manager
 from app.api import providers
 from app.api import transcription
@@ -24,27 +32,43 @@ from app.runtime import run_mode
 from app.database.session import (
     init_db, SessionLocal, traceback_without_db_details, without_db_details)
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
-from app.tasks import batch_core, older_batches
+from app.services import audio_store
+from app.tasks import batch_core, older_batches, transcribe_core
 from app.transcription.local import model_process
 from app.utils.logger import setup_logger, start_log_file, stop_log_file
 
 logger = setup_logger(__name__)
 
 
-def end_stale_processing() -> None:
-    """啟動清掃孤兒紀錄：worker 中途被終止時，單檔任務會留下永遠 PROCESSING 的紀錄，記成失敗。
-    免安裝模式的任務跑在本行程內，重啟後必死 → 全掃（max_age=0）。出錯時只記 log，照樣啟動。"""
+def end_unfinished_tasks() -> None:
+    """上一次執行時沒有結束的單檔任務記成失敗。出錯時只記 log，照樣啟動。
+
+    免安裝模式的任務跑在本行程內，重新啟動之後一定已經停了：排隊中與處理中的都收，錄音搬進保留區。Docker 模式的
+    佇列在 Redis、轉錄在 worker，API 重新啟動時都還在：排隊中的不動，處理中的超過時限才當成 worker 中途被終止了。
+    """
     settings = get_settings()
     try:
-        stale_hours = 0 if settings.is_standalone \
-            else settings.stale_processing_max_age_hours
-        with SessionLocal() as db:
-            swept = TranscriptionLogRepository().mark_stale_processing_failed(
-                db, stale_hours)
-        if swept:
-            logger.info(f"啟動清掃：{swept} 筆逾時 PROCESSING 紀錄已標記為 FAILED")
+        if settings.is_standalone:
+            ended = transcribe_core.end_interrupted_tasks()
+        else:
+            with SessionLocal() as db:
+                ended = TranscriptionLogRepository().mark_stale_processing_failed(
+                    db, settings.stale_processing_max_age_hours)
+        if ended:
+            logger.info(f"啟動清掃：收拾了上一次沒有結束的 {ended} 個單檔任務")
     except Exception as e:
-        logger.warning(f"啟動清掃逾時 PROCESSING 紀錄失敗: {without_db_details(e)}")
+        logger.warning(f"啟動清掃沒有結束的單檔任務失敗: {without_db_details(e)}")
+
+
+def purge_stale_uploads() -> None:
+    """清掉暫存區裡逾時的上傳檔，還沒結束的單檔任務在用的除外；批次的只看時數。出錯時只記 log，照樣啟動；讀不到
+    哪些還在用時就不清。"""
+    try:
+        with SessionLocal() as db:
+            unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)
+        audio_store.purge_stale_uploads(in_use={name for _, name in unfinished if name})
+    except Exception as e:
+        logger.warning(f"清理暫存上傳檔失敗: {without_db_details(e)}")
 
 
 @asynccontextmanager
@@ -62,7 +86,8 @@ async def lifespan(app: FastAPI):
 
     init_db()
 
-    end_stale_processing()
+    # 在清理音檔與上傳檔之前：沒有結束的任務要先救回錄音，才不會被當成過期的、沒有人要的清掉
+    end_unfinished_tasks()
 
     # 舊版送出的批次補上每個檔案的列：之後和這一版的批次一樣復原、取回結果、在任務頁列出檔名
     try:
@@ -74,16 +99,11 @@ async def lifespan(app: FastAPI):
         logger.warning(f"替舊版送出的批次補列失敗: {without_db_details(e)}")
 
     # 清掉超過保留天數的保留音檔（它不是永久保存）
-    from app.services import audio_store
     try:
         audio_store.purge_expired()
     except Exception as e:
         logger.warning(f"清理過期音檔失敗: {e}")
-    # 清掉暫存區裡逾時的上傳檔：沒機會收尾的任務留下的（例如關閉時還在排隊）
-    try:
-        audio_store.purge_stale_uploads()
-    except Exception as e:
-        logger.warning(f"清理暫存上傳檔失敗: {e}")
+    purge_stale_uploads()
 
     # 依執行模式選一次轉接器，再啟動 WebSocket 狀態監聽器
     run_mode.get()
@@ -169,6 +189,8 @@ app.include_router(history.router, prefix="/api/v1/history", tags=["History"])
 app.include_router(transcripts.router, prefix="/api/v1/transcripts",
                    tags=["Transcripts"])
 app.include_router(vad.router, prefix="/api/v1/vad", tags=["VAD"])
+app.include_router(meetings.status_router, prefix="/api/v1/meetings", tags=["Meetings"])
+app.include_router(meetings.router, prefix="/api/v1/meetings", tags=["Meetings"])
 app.include_router(local_data.router, prefix="/api/v1/local-data", tags=["Local Data"])
 app.include_router(diagnostics.router, prefix="/api/v1/diagnostics", tags=["Health"])
 
@@ -179,21 +201,51 @@ restrict_access(app, get_settings())
 class _SPAStaticFiles(StaticFiles):
     """服務前端 SPA：未知路徑退回 index.html，讓 react-router 處理。
 
-    /api/ 開頭的未知路徑維持 404 — 那是 API 錯誤，不是前端路由。
+    /api/ 與 /assets/ 底下沒有的維持 404：前者是 API 錯誤，後者是別的版本的 JS 或 CSS，都不是前端路由。
+
+    換了版本，瀏覽器就要拿到那一版的畫面（#379）。不寫 Cache-Control 時，瀏覽器照檔案時間自己推算可以留
+    多久，那段時間不問伺服器。/assets/ 是 Vite 建置的檔，檔名帶內容的雜湊，內容變了檔名就變，可以一直留著；
+    其他檔案（index.html、圖示）檔名不變，每次開這個網址都要問。按上一頁與還原上次的分頁時，瀏覽器不管 no-cache、
+    直接用手上的那一份，要重新整理才會換。
     """
 
-    async def get_response(self, path: str, scope):
+    @staticmethod
+    def _under(path: str, *folders: str) -> bool:
         # Windows 上 StaticFiles 的 path 以反斜線正規化，統一後再判斷
-        is_api = path.replace("\\", "/").startswith("api/")
+        return path.replace("\\", "/").startswith(folders)
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        may_be_page = not self._under(path, "api/", "assets/")
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as e:
-            if e.status_code == 404 and not is_api:
+            if e.status_code == 404 and may_be_page:
                 return await super().get_response("index.html", scope)
             raise
-        if response.status_code == 404 and not is_api:
+        if response.status_code == 404 and may_be_page:
             return await super().get_response("index.html", scope)
         return response
+
+    def file_response(self, full_path: PathLike, stat_result: os.stat_result, scope: Scope,
+                      status_code: int = 200) -> Response:
+        if self._under(self.get_path(scope), "assets/"):
+            response = super().file_response(full_path, stat_result, scope, status_code)
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return response
+        # 有沒有變看內容，不看檔案時間與大小：降版時新資料夾的檔案比較舊，而兩版的 index.html 常常一樣大。
+        # 也不把時間交給瀏覽器：v0.1.0 的伺服器看到瀏覽器的時間比較新就回「沒有變」，降回去會一直是新版的畫面
+        content = Path(full_path).read_bytes()  # 都很小：最大的圖示 2.6 KB
+        response = Response(content, status_code, media_type=guess_type(full_path)[0] or "text/plain", headers={
+            "Cache-Control": "no-cache", "ETag": f'"{hashlib.sha256(content).hexdigest()}"'})
+        if self.is_not_modified(response.headers, Headers(scope=scope)):
+            return NotModifiedResponse(response.headers)
+        return response
+
+    def is_not_modified(self, response_headers: Headers, request_headers: Headers) -> bool:
+        # 瀏覽器帶了 ETag 就只看 ETag（RFC 9110 第 13.1.3 節）；Starlette 在 ETag 不同時還會看時間
+        if "if-none-match" in request_headers:
+            request_headers = Headers({"if-none-match": request_headers["if-none-match"]})
+        return super().is_not_modified(response_headers, request_headers)
 
 
 # 免安裝模式：FastAPI 同源直接服務 frontend/dist（前端 API/WS 都是
