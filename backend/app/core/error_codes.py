@@ -72,6 +72,13 @@ class ErrorCode(StrEnum):
     LOCAL_NOT_ENOUGH_MEMORY = "LOCAL_NOT_ENOUGH_MEMORY"
     """這台電腦的記憶體不夠（#406）：選了 CPU、記憶體總量卻低於門檻，或轉錄時配置不到這台電腦的記憶體。後者不限用 CPU：
     用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡。"""
+    # ── 語言模型 ──
+    LANGUAGE_MODEL_SETTINGS = "LANGUAGE_MODEL_SETTINGS"
+    """語言模型的位址或模型名稱不對，或語言模型的程式要金鑰（HTTP 401、403、404）。"""
+    LANGUAGE_MODEL_BAD_ANSWER = "LANGUAGE_MODEL_BAD_ANSWER"
+    """語言模型的回答不合要求的格式，重問一次還是不合。"""
+    LANGUAGE_MODEL_FAILED = "LANGUAGE_MODEL_FAILED"
+    """語言模型沒有答完：它的程式回報錯誤、太久沒有回應，或答到一半斷線。"""
     # ── 音檔與轉錄結果 ──
     AUDIO_UNREADABLE = "AUDIO_UNREADABLE"
     """讀不出、切不開音檔，或供應商處理不了上傳的音檔。"""

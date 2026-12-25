@@ -356,3 +356,48 @@ def embedder(no_real_embedder):
     previous = speaker_alignment.use_embedder(fake_embedder)
     yield fake_embedder
     speaker_alignment.use_embedder(previous)
+
+
+@pytest.fixture(autouse=True)
+def no_real_language_model(monkeypatch):
+    """測試不連真的語言模型（#442）：開發的電腦上它可能正開著，連過去會讓它載入模型或讓出顯示卡，打斷正在用它的人。
+
+    兩道都擋：``.env`` 裡填的位址與模型名稱一律當成沒填；轉接器真的去連線時當成連不上，而且那個測試算失敗。
+    回傳試著連過的（主機, 埠）：要看連到哪裡的測試（例如有沒有走代理）看完之後自己清空。
+    """
+    import anyio
+
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "language_model_url", "")
+    monkeypatch.setattr(settings, "language_model_name", "")
+    attempts: list[tuple[str, int]] = []
+
+    async def refuse(remote_host, remote_port, **_):
+        attempts.append((remote_host, remote_port))
+        raise OSError("測試不連真的語言模型")
+
+    monkeypatch.setattr(anyio, "connect_tcp", refuse)
+    yield attempts
+    assert not attempts, (f"測試去連了真的語言模型：{attempts}。改用假的 Strata（tests/support/fake_strata.py）"
+                          "或假的語言模型")
+
+
+@pytest.fixture
+def fake_language_model(no_real_language_model, monkeypatch):
+    """換上假的語言模型（tests/support/fake_language_model.py），會議的功能像使用者設定好了一樣開著：免安裝模式，
+    ``.env`` 填了這台電腦上的位址。測試結束後換回原本的。"""
+    from app import language_model
+    from app.core.config import get_settings
+    from tests.support.fake_language_model import FakeLanguageModel
+
+    monkeypatch.setattr(get_settings(), "app_mode", "standalone")
+    monkeypatch.setattr(get_settings(), "language_model_url", "http://127.0.0.1:8080")
+    model = FakeLanguageModel()
+    previous = language_model.use(model)
+    yield model
+    if model.hold is not None:
+        # 放行還停著的提問與讓出，worker 執行緒才結束得了
+        model.hold.set()
+    language_model.use(previous)

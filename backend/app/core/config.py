@@ -115,6 +115,11 @@ class Settings(TranscriptionTuning):
     # 一般使用者用不到，預設關閉；開了要重新啟動
     dev_tools: bool = False
 
+    # 語言模型（整理會議紀錄用，ADR 0016）：使用者電腦上語言模型程式的位址與模型名稱；沒填位址時，會議的功能
+    # 不出現。三個條件見 app/language_model/__init__.py 的 current；改了要重新啟動
+    language_model_url: str = ""
+    language_model_name: str = ""
+
     # 轉錄完成後留下保留音檔（校正介面要能重播）；到期後由啟動清掃刪除
     retain_audio: bool = True
     audio_store_dir: str = "audio_store"
