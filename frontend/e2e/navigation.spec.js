@@ -18,16 +18,16 @@ test('首頁直接開轉錄頁；側欄沒有 Dashboard、Usage & Billing 與假
 
 test('啟動器打開的網址帶著版本號，進到轉錄頁就拿掉：重新整理照樣開得到，按上一頁也不會停在它（#379）', async ({ page, mockBackend }) => {
     await mockBackend()
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
     await page.goto('/?v=v0.2.1.400')
-    await expect(page).toHaveURL(/\/transcribe$/)
+    await expect(page).toHaveURL(PAGES.transcribe.path)
 
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'New Transcription' })).toBeVisible()
-    await expect(page).toHaveURL(/\/transcribe$/)
+    await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
+    await expect(page).toHaveURL(PAGES.transcribe.path)
 
     await page.goBack()
-    await expect(page).toHaveURL(/\/history$/)
+    await expect(page).toHaveURL(PAGES.history.path)
 })
 
 test('Usage & Billing 頁拿掉入口後仍能直接開，頁首不提訂閱（#18）', async ({ page, mockBackend }) => {
