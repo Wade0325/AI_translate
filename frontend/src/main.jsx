@@ -3,7 +3,10 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { ConfigProvider, theme } from 'antd'
 import App from './App'
+import { refreshStoredPages } from './utils/storedPages'
 import './index.css'
+
+refreshStoredPages(window.location.search)
 
 createRoot(document.getElementById('root')).render(
     <StrictMode>
