@@ -362,7 +362,8 @@ def embedder(no_real_embedder):
 def no_real_language_model(monkeypatch):
     """測試不連真的語言模型（#442）：開發的電腦上它可能正開著，連過去會讓它載入模型或讓出顯示卡，打斷正在用它的人。
 
-    兩道都擋：``.env`` 裡填的位址與模型名稱一律當成沒填；轉接器真的去連線時當成連不上，而且那個測試算失敗。
+    兩道都擋：``.env`` 與環境變數裡的位址一律當成沒填，測試另外起的伺服器行程也一樣；轉接器真的去連線時當成
+    連不上，而且那個測試算失敗。
     回傳試著連過的（主機, 埠）：要看連到哪裡的測試（例如有沒有走代理）看完之後自己清空。
     """
     import anyio
@@ -372,6 +373,8 @@ def no_real_language_model(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "language_model_url", "")
     monkeypatch.setattr(settings, "language_model_name", "")
+    # 測試起的伺服器行程（tests/integration/test_restart.py）沿用這裡的環境變數，資料夾裡沒有 .env
+    monkeypatch.delenv("LANGUAGE_MODEL_URL", raising=False)
     attempts: list[tuple[str, int]] = []
 
     async def refuse(remote_host, remote_port, **_):
