@@ -47,7 +47,7 @@ test('還在排隊的單檔任務在任務頁寫「排隊中」，輪到它時�
     })
     await mockBackend({ routes: { 'GET /history/active': () => [first, second] } })
     await page.clock.install()
-    await page.goto('/tasks')
+    await openPage(page, PAGES.tasks)
 
     await expect(page.getByText('處理中', { exact: true })).toHaveCount(1)
     await expect(page.getByText('排隊中', { exact: true })).toHaveCount(1)
@@ -62,7 +62,7 @@ test('只剩排隊中的任務時，任務頁也會自動更新（#426）', asyn
     let task = singleTask({ status: 'QUEUED', completed_at: null })
     await mockBackend({ routes: { 'GET /history/active': () => [task] } })
     await page.clock.install()
-    await page.goto('/tasks')
+    await openPage(page, PAGES.tasks)
     await expect(page.getByText('排隊中', { exact: true })).toBeVisible()
     await expect(page.getByText('有任務處理中，將自動更新')).toBeVisible()
 

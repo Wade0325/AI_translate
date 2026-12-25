@@ -142,7 +142,7 @@ test('還在排隊的任務在清單上標「排隊中」，也能照這個狀�
             },
         },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
     await expect(recordRow(page, 'lecture.wav')).toContainText('排隊中')
     await expect(recordRow(page, 'meeting.wav')).not.toContainText('排隊中')
 
@@ -161,7 +161,7 @@ test('任務還沒結束而不能刪除時，寫出後端的原因，紀錄還�
             'DELETE /history/task-3': reply(409, { detail: '任務還沒結束，請先取消再刪除' }),
         },
     })
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await recordRow(page, 'lecture.wav').getByRole('button', { name: 'delete' }).click()
     await page.locator('.ant-popconfirm').filter({ visible: true }).getByRole('button', { name: /^確\s?定$/ }).click()
