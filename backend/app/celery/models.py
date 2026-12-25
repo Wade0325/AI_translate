@@ -32,6 +32,9 @@ class TranscriptionTaskParams(BaseModel):
     # 使用者替這個任務選的本機裝置（GLOSSARY「裝置」，#406）；None 是沒選，照轉錄那台電腦偵測的結果。評測指令
     # （python -m tools.eval transcribe --device）也從這裡帶（#402 Q12、Q17）
     device: Optional[str] = None
+    # 送出時已經寫下任務紀錄（#426）：輪到時查不到紀錄就是使用者刪掉了，不再寫一筆。升級前就排在佇列裡的訊息
+    # 沒有這個欄位，也沒有紀錄，照舊在開始時寫
+    recorded: bool = False
 
 
 class BatchFileItemParams(BaseModel):

@@ -254,6 +254,56 @@ class TestHistoryDelete:
         after = client.get("/api/v1/history").json()["total"]
         assert after == before - 1
 
+    @pytest.mark.parametrize("status", ["QUEUED", "PROCESSING"])
+    def test_an_unfinished_task_cannot_be_deleted(self, client: TestClient, db_session: Session, status):
+        """還沒結束的任務要先取消（#426）：先刪了紀錄，之後轉錄的結果沒有地方記"""
+        task_uuid = str(_create_log(db_session, status=status).task_uuid)
+
+        response = client.delete(f"/api/v1/history/{task_uuid}")
+
+        assert (response.status_code, response.json()["detail"]) == (409, "任務還沒結束，請先取消再刪除")
+        assert client.get(f"/api/v1/history/{task_uuid}").json()["status"] == status
+
+
+# ─── 任務頁的單檔任務 ─────────────────────────────────────────────────────────
+
+class TestActiveTasks:
+    @staticmethod
+    def _listed(client: TestClient, *logs: TranscriptionLog) -> list[bool]:
+        """GET /history/active（預設最近 6 小時）列不列出這些任務。"""
+        active = {task["task_uuid"] for task in client.get("/api/v1/history/active").json()}
+        return [str(log.task_uuid) in active for log in logs]
+
+    def test_unfinished_tasks_are_listed_however_long_ago_they_were_sent(
+            self, client: TestClient, db_session: Session):
+        # 超過 6 小時；不到 12 小時，別的測試跑啟動清掃時才不會多掃到它們
+        sent = datetime.now() - timedelta(hours=8)
+        queued, running = (_create_log(db_session, status=status, request_timestamp=sent)
+                           for status in ("QUEUED", "PROCESSING"))
+
+        assert self._listed(client, queued, running) == [True, True]
+
+    @pytest.mark.parametrize("status", ["COMPLETED", "FAILED"])
+    def test_finished_tasks_are_listed_for_hours_after_they_ended(
+            self, client: TestClient, db_session: Session, status):
+        # 送出之後可能排隊很久（#426）：照結束的時間算，剛轉完的才看得到
+        now = datetime.now()
+        just_ended, ended_long_ago = (
+            _create_log(db_session, status=status, request_timestamp=now - timedelta(hours=20),
+                        completed_at=now - timedelta(hours=hours))
+            for hours in (1, 7))
+
+        assert self._listed(client, just_ended, ended_long_ago) == [True, False]
+
+    def test_a_failure_without_an_end_time_is_listed_by_the_time_of_its_record(
+            self, client: TestClient, db_session: Session):
+        # #426 之前的失敗沒有記結束的時間
+        recent, old = (
+            _create_log(db_session, status="FAILED", request_timestamp=datetime.now() - timedelta(hours=hours))
+            for hours in (1, 7))
+
+        assert self._listed(client, recent, old) == [True, False]
+
 
 # ─── 字幕下載 ─────────────────────────────────────────────────────────────────
 
@@ -777,6 +827,19 @@ class TestHistoryUsage:
         data = client.get("/api/v1/history/usage").json()
         assert noon.date().isoformat() not in [d["date"] for d in data["daily"]]
         assert model not in [m["model"] for m in data["by_model"]]
+
+    def test_usage_counts_a_task_on_the_day_its_transcription_started(
+            self, client: TestClient, db_session: Session):
+        # 任務紀錄在送出時就寫了（#426）：排隊過了午夜才開始轉錄的，照舊算在開始轉錄的那一天，最近幾天的
+        # 範圍也照開始的時間。沒有記下開始時間的舊紀錄照紀錄的時間，見上面的測試
+        model = "usage-test-model-past-midnight"
+        sent, started = _noon_days_ago(106), _noon_days_ago(103)
+        _create_log(db_session, model_used=model, total_tokens=700, cost=0.07,
+                    request_timestamp=sent, started_at=started)
+
+        data = client.get("/api/v1/history/usage?days=105").json()
+        assert [d["tokens"] for d in data["daily"] if d["date"] == started.date().isoformat()] == [700]
+        assert [m["tokens"] for m in data["by_model"] if m["model"] == model] == [700]
 
     def test_usage_daily_has_expected_fields(self, client: TestClient, db_session: Session):
         _create_log(db_session, model_used="usage-test-model-daily",

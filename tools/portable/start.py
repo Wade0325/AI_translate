@@ -12,9 +12,9 @@ bin\\prefetch_wheels.py 下載 PyTorch，斷線時可以接著下載；再以 uv
 
 單一實例也和啟動器共用：同名的 mutex 與 data\\launcher-url.txt，所以同一個資料夾的 Mimiji.exe
 與 start.bat 合起來只會跑一個伺服器（tests/integration/test_launcher.py 在 Windows 上兩個方向都測）。
-這不只是避免開兩個視窗：伺服器啟動時會先把資料庫裡「處理中」的任務記成失敗（backend/main.py 的
-啟動清掃），之後才綁埠，所以第二個實例就算綁不到埠，也已經把第一個實例正在轉錄的任務記成失敗
-（#267 在 Windows 10 上實測到）。伺服器也和啟動器一樣放進「關閉時結束全部」的 Job Object：只有
+這不只是避免開兩個視窗：伺服器啟動時會先把資料庫裡還沒結束的任務記成失敗、搬走它們的音檔
+（backend/main.py 的啟動清掃），之後才綁埠，所以第二個實例就算綁不到埠，也已經把第一個實例正在轉錄的
+任務記成失敗（#267 在 Windows 10 上實測到）。伺服器也和啟動器一樣放進「關閉時結束全部」的 Job Object：只有
 start.py 被結束時（例如在工作管理員），伺服器跟著結束，不會留著跑而單一實例已經讓出。
 
 為什麼不寫在 start.bat 裡：cmd 讀批次檔時，遇到多位元組字元（chcp 65001 下的 UTF-8 中文）會算錯

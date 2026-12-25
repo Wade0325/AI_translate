@@ -9,12 +9,25 @@ Docker 模式由 `app.celery.task.transcribe_media_task` 包裝執行，免安�
 from typing import Optional
 
 from app.celery.models import TranscriptionTaskParams
+from app.core.config import get_settings
 from app.core.default_prompt import Prompt
+from app.database.session import SessionLocal, without_db_details
 from app.provider.base import LOCAL_QUEUE
 from app.provider.registry import UnsupportedModelError, model_capabilities
-from app.runtime import keep_awake
+from app.repositories.transcription_log_repository import TranscriptionLogRepository
+from app.runtime import keep_awake, run_mode
 from app.tasks.lifecycle import Task, TaskLifecycle
 from app.transcription.pipeline import task_prompt, transcribe_audio
+from app.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+def queue_transcription(params: TranscriptionTaskParams, task_uuid: str, queue: str) -> None:
+    """送出一個單檔任務：寫下排隊中的任務紀錄，再交給執行模式的 ``queue`` 佇列（見 :meth:`TaskLifecycle.queue`）。"""
+    params = params.model_copy(update={"recorded": True})
+    TaskLifecycle(task_uuid, _task(params)).queue(
+        lambda: run_mode.get().submit_transcription(task_uuid, params.model_dump(), queue))
 
 
 def run_transcription(task_params_dict: dict, task_uuid: str) -> dict:
@@ -56,6 +69,26 @@ def abandon_transcription(task_params_dict: dict, task_uuid: str, *, cancelled: 
     TaskLifecycle(task_uuid, _task(params)).abandon(cancelled=cancelled)
 
 
+def end_interrupted_tasks() -> int:
+    """上一次執行時沒有結束的單檔任務（排隊中與處理中）記成失敗，錄音搬進保留區，之後可以重新轉錄。回傳有幾個。
+
+    免安裝模式啟動時呼叫：任務跑在同一個行程裡，重新啟動之後一定已經停了；直接關掉啟動器的視窗時，伺服器來不及
+    收尾，平常就會走到這裡。一個一個收，某一個出錯時只記 log：它的紀錄還是沒有結束，下次啟動再收。
+    """
+    uploads = get_settings().temp_uploads_path
+    with SessionLocal() as db:
+        unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)
+    for task_uuid, upload_filename in unfinished:
+        try:
+            task = TaskLifecycle.resume(
+                str(task_uuid), file_path=str(uploads / upload_filename) if upload_filename else None, duration=0.0)
+            if task is not None:
+                task.abandon(cancelled=False)
+        except Exception as e:
+            logger.warning(f"收拾上一次沒有結束的任務失敗 (task={task_uuid}): {without_db_details(e)}")
+    return len(unfinished)
+
+
 def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> Task:
     return Task(
         file_path=params.file_path,
@@ -70,4 +103,5 @@ def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> T
         session_id=params.session_id,
         prompt=prompt,
         device=params.device,
+        recorded=params.recorded,
     )

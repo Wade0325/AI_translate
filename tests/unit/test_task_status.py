@@ -21,6 +21,7 @@ def _frontend_task_status(source: str) -> dict[str, str]:
 def test_status_strings_are_unchanged():
     # 存在資料庫裡、送到前端的字串，改了就會讓舊紀錄或前端判斷失效
     assert {s.value for s in TaskStatus} == {
+        "QUEUED",
         "PROCESSING",
         "COMPLETED",
         "FAILED",

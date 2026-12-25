@@ -23,6 +23,7 @@ from app.repositories.transcription_log_repository import TranscriptionLogReposi
 from app.services import audio_store
 from app.services.api_keys import PlaintextApiKeyError, refuse_plaintext_api_keys, resolve_api_key
 from app.tasks.lifecycle import ended_status
+from app.tasks.transcribe_core import queue_transcription
 from app.utils.logger import setup_logger
 from app.utils.paths import MissingUploadError, UnsafeUploadFilenameError, existing_upload_path
 from app.websocket.manager import manager
@@ -77,21 +78,28 @@ def start_transcription_task_sync(
     """
     request_data = WebSocketTranscriptionRequest.model_validate_json(
         payload_str)
+    task_id = str(uuid.uuid4())
     try:
-        task_id, capabilities = _submit(request_data, file_uid, announce_queued)
+        task_params, capabilities = _task_params(request_data, file_uid)
+        # 清掉上一次執行殘留的取消旗標（例如被 revoke 掉、沒機會自行清理的任務），
+        # 否則同一檔案再開的任務會被誤取消
+        run_mode.get().clear_cancel(file_uid)
+        announce_queued(task_id)
     except BaseException:
         audio_store.discard_upload(request_data.filename, TEMP_UPLOADS_DIR)
         raise
-    # 派送之後立刻登記，能不能強制終止照模型能力一起登記：取消時不必再查任務紀錄（可能還沒
-    # 建立）或模型清單（模型可能已經拿掉）。不能先登記：還沒交給執行模式的任務查不到存活，
-    # 這時按取消會被當成已經結束、清掉登記，任務之後就取消不了
+    # 交不出去時它自己收掉紀錄與上傳檔。告訴畫面的那一步在它之前：等瀏覽器收下時，別的檔案照樣送得出去
+    queue_transcription(task_params, task_id, capabilities.queue)
+    # 派送之後立刻登記，能不能強制終止照模型能力一起登記：取消時不必再查模型清單（模型可能已經
+    # 拿掉）。不能先登記：還沒交給執行模式的任務查不到存活，這時按取消會被當成已經結束、清掉登記，
+    # 任務之後就取消不了
     run_mode.get().register_task(file_uid, task_id, can_terminate=capabilities.can_terminate)
     logger.info(f"已為 file_uid: {file_uid} 啟動轉錄任務（queue={capabilities.queue}）。")
 
 
-def _submit(request_data: WebSocketTranscriptionRequest, file_uid: str,
-            announce_queued: Callable[[str], None]) -> tuple[str, ModelCapabilities]:
-    """驗證請求、組出任務，告訴畫面排進佇列了，再交給執行模式；回傳任務 ID 與模型能力。"""
+def _task_params(request_data: WebSocketTranscriptionRequest,
+                 file_uid: str) -> tuple[TranscriptionTaskParams, ModelCapabilities]:
+    """驗證請求、組出任務；回傳任務的參數與模型能力。"""
     # 先驗證再碰檔案：不符的組合不能默默跑到別的供應商，模型不吃的輸入也不能默默丟掉
     refuse_plaintext_api_keys(request_data.api_keys)
     provider, capabilities = check_request(
@@ -107,7 +115,7 @@ def _submit(request_data: WebSocketTranscriptionRequest, file_uid: str,
         # 提示詞範本也從設定讀（#144）：用派送這個檔案時設定頁存的範本，接上請求帶的補充說明
         prompt_template = stored_prompt_template(db, provider)
 
-    task_params = TranscriptionTaskParams(
+    return TranscriptionTaskParams(
         file_path=server_file_path,
         provider=provider,
         model=request_data.model,
@@ -124,24 +132,15 @@ def _submit(request_data: WebSocketTranscriptionRequest, file_uid: str,
         service_tier=request_data.service_tier,
         session_id=request_data.session_id,
         device=request_data.device,
-    )
-
-    # 清掉上一次執行殘留的取消旗標（例如被 revoke 掉、沒機會自行清理的任務），
-    # 否則同一檔案再開的任務會被誤取消
-    mode = run_mode.get()
-    mode.clear_cancel(file_uid)
-    task_id = str(uuid.uuid4())
-    announce_queued(task_id)
-    mode.submit_transcription(task_id, task_params.model_dump(), capabilities.queue)
-    return task_id, capabilities
+    ), capabilities
 
 
 @router.post("/transcription/{file_uid}/cancel", name="Cancel Transcription")
 def cancel_transcription(file_uid: str):
     """取消單檔轉錄任務；要取消的任務與能不能強制終止都讀派送時的登記，不由前端告知。
 
-    - 佇列中（紀錄還沒建立）：revoke 讓任務不會啟動，沒開始的任務照樣收尾
-      （旗標另作保險，攔截撤銷沒送達的情況）
+    - 排隊中：revoke 讓任務不會啟動，沒開始的任務照樣收尾（紀錄已經記成已取消，加上旗標另作
+      保險，攔截撤銷沒送達的情況）
     - 執行中：模型能力允許強制終止的直接終止；不允許的（例如本機的 GPU worker）
       靠合作式檢查點在數秒內自行中止並釋放模型
 
@@ -163,9 +162,9 @@ def cancel_transcription(file_uid: str):
     mode.request_cancel(file_uid)
     log_repo = TranscriptionLogRepository()
     with SessionLocal() as db:
-        # 被 revoke/terminate 掉的任務不會再回報狀態：仍在 PROCESSING 的紀錄由此補寫。
+        # 被 revoke/terminate 掉的任務不會再回報狀態：還沒結束的紀錄由此補寫。
         # 合作式停止的任務由任務生命週期自行記為 CANCELLED，此處條件式更新不衝突。
-        if (not log_repo.mark_cancelled_if_processing(db, task_id)
+        if (not log_repo.mark_cancelled_if_unfinished(db, task_id)
                 and log_repo.current_status(db, task_id) in _RESULT_RECORDED):
             # 任務已經記下完成或失敗、正在收尾：來不及取消了。不撤銷（強制終止會打斷收尾），
             # 也不廣播已取消，畫面才不會先跳已取消、再翻成完成；剛設的旗標一併清掉
@@ -280,13 +279,13 @@ async def reattach_endpoint(websocket: WebSocket, file_uid: str, task_uuid: str)
 def task_state(file_uid: str, task_uuid: str) -> dict:
     """這個檔案送出的單檔任務現在的狀態，寫成和任務廣播一樣的狀態訊息；接回任務時第一則送給畫面。
 
-    - 任務還在排隊或處理中（這個檔案登記的就是這個任務，也還活著）：處理中。還沒有任務紀錄（還沒開始）
-      時是排隊中，和派送前送的那一則相同。紀錄已經被取消端點記成已取消、任務還在收尾時例外，照紀錄說
-      已取消：取消端點當下就宣告了已取消，任務之後也不會蓋掉它。
+    - 任務還在排隊或處理中（這個檔案登記的就是這個任務，也還活著）：處理中。還沒開始（紀錄是排隊中；升級前
+      就排在 Docker 模式佇列裡的任務還沒有紀錄）時，文字和派送前送的那一則相同。紀錄已經被取消端點記成
+      已取消、任務還在收尾時例外，照紀錄說已取消：取消端點當下就宣告了已取消，任務之後也不會蓋掉它。
     - 任務已經結束：照任務紀錄補上結束時的宣告（完成帶結果，失敗帶錯誤碼與細節，見
       :func:`~app.tasks.lifecycle.ended_status`）。
-    - 都不是：伺服器上已經沒有這個任務，例如任務還沒做完，應用程式就重新啟動了（登記只在記憶體裡，
-      還在排隊的任務也沒有紀錄）。記成失敗，錯誤碼是 INTERRUPTED，畫面請使用者重新轉錄。
+    - 都不是：伺服器上已經沒有這個任務，例如紀錄已經刪掉了。說成失敗，錯誤碼是 INTERRUPTED，畫面請
+      使用者重新轉錄。
 
     先看登記，再看紀錄：任務結束時先寫好紀錄、清掉登記，最後才宣告。所以登記說任務還在時，結束的宣告
     還沒送出，會送到已經登記的連線；登記說任務不在時，紀錄已經寫好了。Docker 模式的 Celery 回不知道
@@ -300,9 +299,9 @@ def task_state(file_uid: str, task_uuid: str) -> dict:
         if running:
             recorded = TranscriptionLogRepository().current_status(db, task_uuid)
             if recorded != TaskStatus.CANCELLED:
+                waiting = recorded in (None, TaskStatus.QUEUED)
                 return _status(file_uid, TaskStatus.PROCESSING,
-                               QUEUED_TEXT if recorded is None else REATTACHED_TEXT,
-                               task_uuid=task_uuid)
+                               QUEUED_TEXT if waiting else REATTACHED_TEXT, task_uuid=task_uuid)
         ended = ended_status(db, task_uuid)
     if ended is None:
         return _status(file_uid, TaskStatus.FAILED, f"任務失敗: {TASK_GONE.detail}",

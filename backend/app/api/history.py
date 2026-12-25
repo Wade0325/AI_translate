@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.core.task_status import TaskStatus
+from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import TranscriptionLog
 from app.database.session import get_db
 from app.repositories.correction_repository import CorrectionRepository
@@ -125,8 +125,8 @@ def get_active_single_tasks(
 ):
     """
     取得「Task 頁面」要顯示的單檔轉錄活躍紀錄：
-      - 進行中：所有 PROCESSING 的單檔任務
-      - 已完成/失敗：最近 hours 小時內
+      - 還沒結束：所有排隊中（QUEUED）與處理中（PROCESSING）的單檔任務
+      - 已完成/失敗：最近 hours 小時內結束的
 
     屬於批次的任務不包含在此（已由 GET /api/v1/batch/tasks 提供）。
     """
@@ -138,7 +138,7 @@ def get_active_single_tasks(
 def get_history(
     page: int = Query(1, ge=1, description="頁碼"),
     page_size: int = Query(20, ge=1, le=100, description="每頁筆數"),
-    status: Optional[str] = Query(None, description="篩選狀態 (COMPLETED/FAILED/PROCESSING)"),
+    status: Optional[str] = Query(None, description="篩選狀態 (QUEUED/PROCESSING/COMPLETED/FAILED/CANCELLED)"),
     is_batch: Optional[bool] = Query(None, description="篩選是否屬於批次"),
     keyword: Optional[str] = Query(None, description="搜尋關鍵字 (檔名/模型)"),
     db: Session = Depends(get_db),
@@ -222,10 +222,15 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
 
     SQLite 預設不強制外鍵，所以片段與校正紀錄不能只靠 ON DELETE CASCADE，這裡明確刪除。三者在
     同一個交易裡刪（刪任務紀錄時一起 commit）：任務紀錄刪不掉時，校正不會先不見（ADR 0007）。
+
+    還沒結束的單檔任務不能刪除，回 409：先刪了紀錄，之後轉錄的結果沒有地方記。批次的檔案照舊可以刪，復原時
+    會略過它。
     """
     log = history_repo.get_log_by_uuid(db, task_uuid)
     if not log:
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
+    if log.status in UNFINISHED and log.is_batch is not True:
+        raise HTTPException(status_code=409, detail="任務還沒結束，請先取消再刪除")
 
     audio_filename = log.audio_filename
     CorrectionRepository.delete_for_task(db, task_uuid, commit=False)

@@ -96,7 +96,12 @@ class TranscriptionLog(Base):
 
     task_uuid = Column(UUID(as_uuid=True),
                        primary_key=True, default=uuid.uuid4)
+    # 送出的時間，歷史清單照它排先後：單檔任務在送出時就寫下紀錄（#426）。批次的檔案與 #426 之前的任務，
+    # 開始轉錄時才寫紀錄
     request_timestamp = Column(DateTime, default=datetime.now, index=True)
+    # 第一次開始轉錄的時間，重派時不改：每日用量與 Docker 模式的啟動清掃照它算。還沒開始的與 #426 之前的
+    # 任務是 NULL，這時用 request_timestamp
+    started_at = Column(DateTime, nullable=True)
     status = Column(String, index=True)
     original_filename = Column(String)
     audio_duration_seconds = Column(Float, nullable=True)
@@ -127,6 +132,9 @@ class TranscriptionLog(Base):
     lrc_content = Column(Text, nullable=True)
     file_uid = Column(String, nullable=True, index=True)  # 前端檔案 uid
     session_id = Column(String, nullable=True, index=True)  # 同一次 Start 的任務群組
+    # 上傳檔的檔名（位於 temp_uploads 目錄內，隨機產生的）：應用程式沒有正常關閉時，下次啟動照它找回錄音
+    # （app.tasks.transcribe_core.end_interrupted_tasks，#426）。#426 之前的任務是 NULL
+    upload_filename = Column(String, nullable=True)
     # 實際推論層級：standard / flex / batch
     service_tier_used = Column(String, nullable=True)
     # 保留音檔的檔名（位於 audio_store 目錄內）。校正介面要能重播它，

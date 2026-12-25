@@ -253,6 +253,13 @@ class TestHistoryRepository:
         assert stats["total_tasks"] == 7
         assert stats["success_rate"] == 75.0
 
+    def test_a_queued_task_is_counted_once_it_starts(self, empty_db: Session):
+        """任務紀錄在送出時就寫了（#426）；總數照舊從開始轉錄才算"""
+        for status in ["QUEUED", "PROCESSING"]:
+            _create_transcription_log(empty_db, status=status)
+
+        assert self.repo.get_stats(empty_db)["total_tasks"] == 1
+
     def test_success_rate_is_zero_before_any_task_finishes(self, empty_db: Session):
         _create_transcription_log(empty_db, status="PROCESSING")
 
@@ -305,18 +312,6 @@ class TestTranscriptionLogRepositoryStaleSweep:
         assert stale.error_message
         assert stale.completed_at is not None
 
-    def test_sweeping_everything_says_the_app_was_closed(self, db_session: Session):
-        """免安裝模式啟動時全掃（0 小時）：細節照實寫應用程式在轉錄途中關閉了，不寫「超過 0 小時」"""
-        running = _create_transcription_log(
-            db_session, status="PROCESSING", request_timestamp=datetime.now() - timedelta(seconds=5))
-
-        swept = self.repo.mark_stale_processing_failed(db_session, max_age_hours=0)
-
-        assert swept == 1
-        db_session.refresh(running)
-        assert (running.status, running.error_code) == ("FAILED", "INTERRUPTED")
-        assert running.error_message == "應用程式在轉錄途中關閉或重新啟動了，任務沒有做完"
-
     def test_recent_processing_untouched(self, db_session: Session):
         """未超過時限的 PROCESSING 紀錄不應被動到"""
         recent = _create_transcription_log(
@@ -328,6 +323,28 @@ class TestTranscriptionLogRepositoryStaleSweep:
         assert swept == 0
         db_session.refresh(recent)
         assert recent.status == "PROCESSING"
+
+    def test_time_spent_queued_does_not_count(self, db_session: Session):
+        """排隊很久才開始轉錄的，照開始轉錄的時間算有沒有超過時限（#426）"""
+        sent = datetime.now() - timedelta(hours=20)
+        running, stuck = (
+            _create_transcription_log(
+                db_session, status="PROCESSING", request_timestamp=sent,
+                started_at=datetime.now() - timedelta(hours=hours))
+            for hours in (1, 13))
+
+        assert self.repo.mark_stale_processing_failed(db_session, max_age_hours=12) == 1
+
+        assert self.repo.current_status(db_session, running.task_uuid) == "PROCESSING"
+        assert self.repo.current_status(db_session, stuck.task_uuid) == "FAILED"
+
+    def test_queued_untouched(self, db_session: Session):
+        """還在排隊的不清掃，排再久也一樣：Docker 模式的佇列在 Redis，輪到時照樣轉錄（#426）"""
+        queued = _create_transcription_log(
+            db_session, status="QUEUED", request_timestamp=datetime.now() - timedelta(hours=48))
+
+        assert self.repo.mark_stale_processing_failed(db_session, max_age_hours=12) == 0
+        assert self.repo.current_status(db_session, queued.task_uuid) == "QUEUED"
 
     def test_batch_processing_untouched(self, db_session: Session):
         """批次紀錄有自己的 recover 機制，不應被清掃"""
@@ -375,7 +392,7 @@ class TestTranscriptionLogRepositoryFinishing:
     def test_finished_record_is_not_overwritten(self, db_session: Session):
         log = _create_transcription_log(db_session, status="CANCELLED")
 
-        assert self.repo.update_log_if_processing(
+        assert self.repo.update_log_if_unfinished(
             db_session, log.task_uuid, {"status": "COMPLETED"}) is False
         assert self.repo.current_status(db_session, log.task_uuid) == "CANCELLED"
 
@@ -384,6 +401,6 @@ class TestTranscriptionLogRepositoryFinishing:
         # 任務的 session 已經載入這筆紀錄；取消端點用另一個 session 把它改成已取消
         log = _create_transcription_log(db_session, status="PROCESSING")
         with sessionmaker(bind=test_engine)() as endpoint:
-            assert self.repo.mark_cancelled_if_processing(endpoint, log.task_uuid)
+            assert self.repo.mark_cancelled_if_unfinished(endpoint, log.task_uuid)
 
         assert self.repo.current_status(db_session, log.task_uuid) == "CANCELLED"

@@ -7,7 +7,7 @@
                                           畫面與任務紀錄給固定的訊息
   沒開始的任務（abandon_transcription）     任務紀錄寫不進去：log 只記例外類型與原因
   下載時回寫 lrc_content                    寫不進去：照樣下載得到，log 只記例外類型與原因
-  啟動清掃（main.end_stale_processing）      寫不進去：log 只記例外類型與原因
+  啟動清掃（main.end_unfinished_tasks）      寫不進去：log 只記例外類型與原因
   HTTP 端點                                 資料庫出錯：回固定的錯誤訊息，log 只記例外類型與原因，
                                           例外不離開應用程式（uvicorn 不記 traceback）
   WebSocket 端點                            派送前讀不到設定：log 只記例外類型與原因
@@ -376,7 +376,7 @@ def test_startup_sweep_logs_the_reason_but_not_the_row(task_db, stale_task, test
     # 記成失敗的是整列 UPDATE，Postgres 附上的那一列有原始檔名與轉錄結果
     row = rejected_row("transcription_logs", f"{stale_task}, FAILED, {FILENAME}, null")
     with writes_fail(test_engine, "transcription_logs", "UPDATE", row):
-        main.end_stale_processing()
+        main.end_unfinished_tasks()
 
     assert_logged_without(app_log, FILENAME)
 
@@ -416,7 +416,10 @@ class TestEndpointHitsADatabaseError:
         assert_logged_without(app_log, FILENAME, TRANSCRIPT)
 
     def test_deleting_a_record_gives_a_fixed_message_and_logs_the_reason(
-            self, client: TestClient, stale_task, test_engine, app_log):
+            self, client: TestClient, stale_task, db_session, test_engine, app_log):
+        # 還沒結束的不能刪除
+        db_session.query(TranscriptionLog).filter_by(task_uuid=stale_task).update({"status": TaskStatus.FAILED})
+        db_session.commit()
         with writes_fail(test_engine, "transcription_logs", "DELETE",
                          rejected_row("transcription_logs", str(stale_task))):
             response = client.delete(f"/api/v1/history/{stale_task}")
