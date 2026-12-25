@@ -1,10 +1,15 @@
-from pydantic import BaseModel, Field
-from typing import Dict, List, Optional
+from datetime import datetime
+from pydantic import BaseModel, BeforeValidator, Field
+from typing import Annotated, Dict, List, Optional
 from uuid import UUID
 from pydantic import ConfigDict, StrictBool, StrictStr
 
 from app.core import speaker_count as speakers
 from app.core.speaker_count import SpeakerCount
+from app.utils.recorded_at import local_time
+
+FileTime = Annotated[Optional[datetime], BeforeValidator(local_time)]
+"""瀏覽器隨檔案送來的時間，換成這台電腦的當地時間。看不懂或不合理的當成沒送，任務照樣收（#441）。"""
 
 
 class ProviderConfigRequest(BaseModel):
@@ -76,6 +81,8 @@ class WebSocketTranscriptionRequest(BaseModel):
     # 轉錄頁選的本機裝置（GLOSSARY「裝置」，例如 GPU-<uuid> 或 cpu，#406）；不是本機、Docker 模式或沒選時省略，
     # 照轉錄那台電腦偵測的結果
     device: Optional[str] = None
+    recorded_at: FileTime = None  # 錄音時間：上傳端點從檔案讀出來、交給瀏覽器帶回來的
+    file_modified_at: FileTime = None  # 檔案修改時間（瀏覽器的 File.lastModified）
 
 
 class BatchFileItem(BaseModel):
@@ -87,6 +94,9 @@ class BatchFileItem(BaseModel):
     target_lang: Optional[str] = None
     prompt: Optional[str] = None
     speaker_count: Optional[SpeakerCount] = None
+    # 這個檔案的錄音時間與檔案修改時間，和單檔的請求一樣；不是設定，批次層級沒有
+    recorded_at: FileTime = None
+    file_modified_at: FileTime = None
 
 
 class WebSocketBatchRequest(BaseModel):

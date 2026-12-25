@@ -825,6 +825,8 @@ def _task(item: BatchFileItemParams, params: BatchTranscriptionTaskParams, promp
         session_id=params.session_id or params.batch_id,
         batch_id=params.batch_id,
         prompt=prompt,
+        recorded_at=item.recorded_at,
+        file_modified_at=item.file_modified_at,
     )
 
 

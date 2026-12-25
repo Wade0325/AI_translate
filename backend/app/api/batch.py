@@ -310,6 +310,8 @@ def _submit_batch(request_data: WebSocketBatchRequest, batch_id: str) -> Dispatc
             target_lang=f.target_lang,
             prompt=f.prompt,
             speaker_count=f.speaker_count,
+            recorded_at=f.recorded_at,
+            file_modified_at=f.file_modified_at,
         ))
 
     if not file_items:

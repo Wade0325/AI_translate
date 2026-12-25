@@ -155,6 +155,12 @@ class TranscriptionLog(Base):
     sent_prompt = Column(Text, nullable=True)
     # 附了使用者文稿；只記有附，內容不存
     user_supplied_text_attached = Column(Boolean, nullable=True)
+    # 錄音時間（GLOSSARY，#441）：檔案裡記的，上傳時從標籤讀出來（app.utils.recorded_at）。和其他時間一樣是
+    # 這台電腦的當地時間、不帶時區。檔案沒有記、讀不出來、時間不合理，以及這一欄加上之前的任務是 NULL
+    recorded_at = Column(DateTime, nullable=True)
+    # 檔案修改時間：瀏覽器送來的（File.lastModified），同樣換成當地時間、不合理的不記；這一欄加上之前的
+    # 任務是 NULL
+    file_modified_at = Column(DateTime, nullable=True)
 
 
 class TranscriptSegment(Base):

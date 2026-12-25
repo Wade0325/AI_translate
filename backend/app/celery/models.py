@@ -1,3 +1,4 @@
+from datetime import datetime
 from pydantic import BaseModel
 from typing import Optional, List
 
@@ -32,6 +33,9 @@ class TranscriptionTaskParams(BaseModel):
     # 使用者替這個任務選的本機裝置（GLOSSARY「裝置」，#406）；None 是沒選，照轉錄那台電腦偵測的結果。評測指令
     # （python -m tools.eval transcribe --device）也從這裡帶（#402 Q12、Q17）
     device: Optional[str] = None
+    # 檔案裡記的錄音時間與檔案修改時間，這台電腦的當地時間（#441，app.utils.recorded_at）
+    recorded_at: Optional[datetime] = None
+    file_modified_at: Optional[datetime] = None
 
 
 class BatchFileItemParams(BaseModel):
@@ -43,6 +47,8 @@ class BatchFileItemParams(BaseModel):
     target_lang: Optional[str] = None
     prompt: Optional[str] = None  # 這個檔案的補充說明；None 時用批次層級的
     speaker_count: Optional[SpeakerCount] = None  # 這個檔案的說話者人數；None 時用批次層級的
+    recorded_at: Optional[datetime] = None  # 這個檔案的錄音時間；None 是檔案沒有記（批次層級沒有）
+    file_modified_at: Optional[datetime] = None  # 這個檔案的修改時間；None 是瀏覽器沒有送
 
 
 class BatchTranscriptionTaskParams(BaseModel):

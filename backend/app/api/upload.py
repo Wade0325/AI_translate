@@ -11,6 +11,7 @@ from app.core.upload_formats import Rejected, check_upload, limits
 from app.utils.audio import EXTRACTED_AUDIO_SUFFIX, AudioExtraction, extract_audio, has_video
 from app.utils.logger import setup_logger
 from app.utils.paths import resolve_upload_path
+from app.utils.recorded_at import read_recorded_at
 
 logger = setup_logger(__name__)
 
@@ -56,6 +57,9 @@ async def upload_file(
     收不收照 :func:`app.core.upload_formats.check_upload`（只看副檔名與大小）；不收時回 400，``detail``
     是給使用者看的原因。影片（以及副檔名是音檔、裡面卻有影像的檔案）在這裡就抽出音訊，回傳的是
     抽出的音訊（FLAC）的檔名，影片本身刪掉：之後的任務、保留音檔與供應商都只碰得到音訊（#258）。
+
+    ``recorded_at`` 是檔案裡記的錄音時間，沒有就是 null。這時候還沒有任務紀錄可以記，由瀏覽器在送出任務時
+    帶回來（#441）。
     """
     if not file.filename:
         raise HTTPException(status_code=400, detail="檔案沒有檔名，請重新選擇檔案")
@@ -87,10 +91,12 @@ async def upload_file(
     finally:
         await file.close()
 
+    # 抽出的音訊不帶標籤，錄音時間要在抽之前從原檔讀
+    recorded_at = await run_in_threadpool(read_recorded_at, temp_file_path)
     # 副檔名是音檔、裡面卻有影像（例如改了副檔名的 MP4）也抽：不能讓影片原檔送到供應商
     if checked.kind == "video" or await run_in_threadpool(has_video, temp_file_path):
         temp_file_path = await _audio_of(temp_file_path)
-    return {"filename": temp_file_path.name}
+    return {"filename": temp_file_path.name, "recorded_at": recorded_at}
 
 
 def _received_size(file: UploadFile) -> int:

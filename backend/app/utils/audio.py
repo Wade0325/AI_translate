@@ -3,7 +3,7 @@ import json
 import mimetypes
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.utils.binaries import ffmpeg_bin, ffprobe_bin
 from app.utils.logger import setup_logger
@@ -120,6 +120,30 @@ def has_video(path: Path) -> bool:
     except json.JSONDecodeError:
         return False
     return any(not stream.get("disposition", {}).get("attached_pic") for stream in streams)
+
+
+def read_tags(path: Path, names: Sequence[str]) -> Dict[str, str]:
+    """檔案裡指定的這幾個標籤（``names``，小寫），檔案沒寫的不在裡面；讀不了檔案時是空的。
+
+    標籤常有人名、地點：ffprobe 只輸出指定的，``-v quiet`` 讓它失敗時不留訊息，log 裡不會有標籤的內容
+    （ADR 0005）。
+    """
+    out = _run(
+        [ffprobe_bin(), "-v", "quiet", "-show_entries", f"format_tags={','.join(names)}",
+         "-of", "json", str(path)],
+        path, "ffprobe 讀取標籤", timeout=60)
+    if out is None:
+        return {}
+    try:
+        return json.loads(out, object_pairs_hook=_first_of_each).get("format", {}).get("tags", {})
+    except json.JSONDecodeError:
+        return {}
+
+
+def _first_of_each(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    """檔案把同一個標籤寫了兩次時，ffprobe 的 JSON 會有兩個同名的欄位：留前面的（Python 預設留後面的）。
+    名稱換成小寫，FLAC 的標籤名稱不分大小寫。"""
+    return {name.lower(): value for name, value in reversed(pairs)}
 
 
 def extract_audio(video: Path, output: Path) -> AudioExtraction:
