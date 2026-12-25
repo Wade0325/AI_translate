@@ -124,6 +124,8 @@ def _submit(request_data: WebSocketTranscriptionRequest, file_uid: str,
         service_tier=request_data.service_tier,
         session_id=request_data.session_id,
         device=request_data.device,
+        recorded_at=request_data.recorded_at,
+        file_modified_at=request_data.file_modified_at,
     )
 
     # 清掉上一次執行殘留的取消旗標（例如被 revoke 掉、沒機會自行清理的任務），

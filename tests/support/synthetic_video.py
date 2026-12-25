@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from app.utils.binaries import ffmpeg_bin, ffprobe_bin
 from tests.support.synthetic_audio import VOICED, synthetic_audio
@@ -29,6 +29,25 @@ CODECS: Dict[str, Tuple[str, ...]] = {
 }
 """每種影片格式用的編碼器，key 是副檔名。"""
 
+AUDIO_CODECS: Dict[str, str] = {
+    ".mp3": "libmp3lame", ".wav": "pcm_s16le", ".m4a": "aac", ".flac": "flac"}
+"""每種音檔格式用的編碼器，key 是副檔名。"""
+
+TAG_OPTIONS: Dict[str, Tuple[str, str]] = {
+    "com.apple.quicktime.creationdate": ("-movflags", "use_metadata_tags"),
+    "origination_date": ("-write_bext", "1"),
+    "TIME": ("-id3v2_version", "3"),
+}
+"""ffmpeg 要多給選項才寫得進檔案的標籤：Apple 的中繼資料、WAV 的 bext、只有 ID3v2.3 有的 TIME。"""
+
+
+def _tag_arguments(tags: Mapping[str, str]) -> List[str]:
+    """把標籤寫進輸出檔的 ffmpeg 參數。"""
+    arguments = [part for name, value in tags.items() for part in ("-metadata", f"{name}={value}")]
+    for name in TAG_OPTIONS.keys() & tags.keys():
+        arguments += TAG_OPTIONS[name]
+    return arguments
+
 
 def synthetic_video(
     path: Path,
@@ -36,13 +55,13 @@ def synthetic_video(
     *,
     audio_starts_at: float = 0.0,
     with_audio: bool = True,
-    title: Optional[str] = None,
+    tags: Optional[Mapping[str, str]] = None,
 ) -> Path:
     """寫一個合成影片到 ``path``（格式照副檔名，見 :data:`CODECS`），回傳 ``path``。
 
     聲音是有聲段（正弦波）與靜音交錯的合成音檔（見 ``synthetic_audio``）；畫面是 64×64 的黑色，
     長度到聲音結束為止。``audio_starts_at`` 秒讓音軌比畫面晚開始（音軌本身的起點，不是前面補
-    靜音）；``with_audio`` 是 False 時只有畫面；``title`` 寫進影片的標題標籤。
+    靜音）；``with_audio`` 是 False 時只有畫面；``tags`` 寫進影片的標籤，例如標題與錄影的時間。
     """
     duration = audio_starts_at + voiced[-1][1]
     cmd = [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y",
@@ -51,12 +70,22 @@ def synthetic_video(
         audio = path.with_name(f"{path.stem}_source.wav")
         audio.write_bytes(synthetic_audio("WAV", voiced))
         cmd += ["-itsoffset", str(audio_starts_at), "-i", str(audio), "-map", "0:v", "-map", "1:a"]
-    if title is not None:
-        cmd += ["-metadata", f"title={title}"]
-    cmd += [*CODECS[path.suffix.lower()], str(path)]
+    cmd += [*_tag_arguments(tags or {}), *CODECS[path.suffix.lower()], str(path)]
     subprocess.run(cmd, check=True, capture_output=True, timeout=60)
     if with_audio:
         audio.unlink()
+    return path
+
+
+def tagged_audio(path: Path, tags: Mapping[str, str]) -> Path:
+    """寫一個帶標籤的合成音檔到 ``path``（格式照副檔名，見 :data:`AUDIO_CODECS`），回傳 ``path``。"""
+    source = path.with_name(f"{path.stem}_source.wav")
+    source.write_bytes(synthetic_audio("WAV", VOICED))
+    subprocess.run(
+        [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+         *_tag_arguments(tags), "-c:a", AUDIO_CODECS[path.suffix.lower()], str(path)],
+        check=True, capture_output=True, timeout=60)
+    source.unlink()
     return path
 
 
