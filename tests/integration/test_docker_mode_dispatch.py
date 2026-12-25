@@ -14,7 +14,6 @@ worker 照 Docker 模式分開：單檔的本機任務只由消費 ``local_asr``
 import threading
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime
 
 import fakeredis
 import fakeredis.aioredis
@@ -34,7 +33,7 @@ from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
 LINES = [(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]
 TERMINAL = (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
 
-FILE_TIMES = {"recorded_at": "2025-03-14T10:00:00", "file_modified_at": "2025-03-20T16:15:30.250"}
+FILE_TIMES = {"recorded_at": "2025-03-14T10:00:00", "file_modified_at": "2025-03-20T16:15:30.250000"}
 """錄音時間與檔案修改時間（#441）：和音檔一起送出，經 Celery 的 JSON 到 worker 之後記進任務紀錄。"""
 
 
@@ -134,8 +133,9 @@ def submit(ws, filename: str, **fields) -> None:
 
 
 def recorded_file_times(db_session, task_uuid: str) -> dict:
+    """任務紀錄裡的錄音時間與檔案修改時間，寫法和 :data:`FILE_TIMES` 一樣。"""
     record = task_record(db_session, task_uuid)
-    return {name: getattr(record, name) for name in FILE_TIMES}
+    return {name: getattr(record, name).isoformat() for name in FILE_TIMES}
 
 
 def record(api, task_uuid: str) -> dict:
@@ -172,8 +172,7 @@ def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothi
     assert end["status_code"] == TaskStatus.COMPLETED
     assert "こんにちは。" in end["result"]["transcripts"]["srt"]
     assert len(fake.calls) == 1
-    assert recorded_file_times(db_session, end["task_uuid"]) == {
-        name: datetime.fromisoformat(time) for name, time in FILE_TIMES.items()}
+    assert recorded_file_times(db_session, end["task_uuid"]) == FILE_TIMES
 
     # 任務可能在 API 登記之前就跑完，登記會留著：取消端點問 Celery，查到已經結束就不撤銷
     response = api.post("/api/v1/transcription/uid-docker/cancel").json()
@@ -288,5 +287,4 @@ def test_a_batch_runs_on_the_container_worker_and_a_queued_recovery_finds_it_com
     assert fake.polls == 1
     assert listed(api, "batch-dispatched")["status"] == "COMPLETED"
     assert record(api, ends[0]["task_uuid"])["status"] == TaskStatus.COMPLETED
-    assert recorded_file_times(db_session, ends[0]["task_uuid"]) == {
-        name: datetime.fromisoformat(time) for name, time in FILE_TIMES.items()}
+    assert recorded_file_times(db_session, ends[0]["task_uuid"]) == FILE_TIMES

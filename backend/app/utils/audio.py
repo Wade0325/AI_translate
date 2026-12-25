@@ -3,7 +3,7 @@ import json
 import mimetypes
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence
 
 from app.utils.binaries import ffmpeg_bin, ffprobe_bin
 from app.utils.logger import setup_logger
@@ -122,28 +122,25 @@ def has_video(path: Path) -> bool:
     return any(not stream.get("disposition", {}).get("attached_pic") for stream in streams)
 
 
-def read_tags(path: Path, names: Sequence[str]) -> Dict[str, str]:
-    """檔案裡指定的這幾個標籤（``names``，小寫），檔案沒寫的不在裡面；讀不了檔案時是空的。
+def read_tags(path: Path, names: Sequence[str]) -> Dict[str, List[str]]:
+    """檔案裡指定的這幾個標籤（``names``，小寫）寫了哪些值，照檔案裡的順序；沒寫或讀不了檔案時是空的清單。
 
-    標籤常有人名、地點：ffprobe 只輸出指定的，``-v quiet`` 讓它失敗時不留訊息，log 裡不會有標籤的內容
-    （ADR 0005）。
+    同一個標籤可以寫好幾次：WAV 的 ffprobe 每個值各一行，MOV 與 FLAC 的用「;」接成一行，這裡都拆開。FLAC 的標籤
+    名稱不分大小寫。
+
+    標籤常有人名、地點：ffprobe 只輸出指定的，``-v quiet`` 讓它不印任何訊息，所以讀不了檔案時 log 只有檔名與
+    步驟，沒有原因（ADR 0005）。
     """
     out = _run(
         [ffprobe_bin(), "-v", "quiet", "-show_entries", f"format_tags={','.join(names)}",
-         "-of", "json", str(path)],
+         "-of", "default=noprint_wrappers=1", str(path)],
         path, "ffprobe 讀取標籤", timeout=60)
-    if out is None:
-        return {}
-    try:
-        return json.loads(out, object_pairs_hook=_first_of_each).get("format", {}).get("tags", {})
-    except json.JSONDecodeError:
-        return {}
-
-
-def _first_of_each(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
-    """檔案把同一個標籤寫了兩次時，ffprobe 的 JSON 會有兩個同名的欄位：留前面的（Python 預設留後面的）。
-    名稱換成小寫，FLAC 的標籤名稱不分大小寫。"""
-    return {name.lower(): value for name, value in reversed(pairs)}
+    values: Dict[str, List[str]] = {name: [] for name in names}
+    for line in (out or "").splitlines():
+        name, _, value = line.removeprefix("TAG:").partition("=")
+        if name.lower() in values:
+            values[name.lower()] += value.split(";")
+    return values
 
 
 def extract_audio(video: Path, output: Path) -> AudioExtraction:

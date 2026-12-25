@@ -123,10 +123,11 @@ class Task:
     device: Optional[str] = None
     """使用者替這個任務選的本機裝置（GLOSSARY「裝置」，#406）；None 是沒選。轉錄環境照它記用的裝置。"""
     recorded_at: Optional[datetime] = None
-    """檔案裡記的錄音時間（GLOSSARY，:mod:`app.utils.recorded_at`）；None 是檔案沒有記。接回的任務
-    （:meth:`TaskLifecycle.resume`）也是 None：開始時已經記進任務紀錄了，``file_modified_at`` 也一樣。"""
+    """檔案裡記的錄音時間（GLOSSARY，:mod:`app.utils.recorded_at`）；None 是檔案沒有記，或記的不能用（看不懂、
+    不合理）。接回的任務（:meth:`TaskLifecycle.resume`）也是 None：開始時已經記進任務紀錄了，
+    ``file_modified_at`` 也一樣。"""
     file_modified_at: Optional[datetime] = None
-    """檔案修改時間；None 是瀏覽器沒有送。"""
+    """檔案修改時間；None 是瀏覽器沒有送，或送來的不能用。"""
 
     @property
     def speaker_labels(self) -> output_format.SpeakerLabels:
