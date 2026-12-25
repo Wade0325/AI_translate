@@ -435,9 +435,8 @@ class TaskLifecycle:
         self._started = self._started_fields()
         kept = CorrectionRepository.touched_by_user(db, self._task_uuid)
         started = self._records.start_log(
-            db, self._task_uuid,
-            {"status": TaskStatus.PROCESSING, **self._record_fields(), **({} if kept else self._started)},
-            started_at=datetime.now(), create=not task.recorded)
+            db, self._task_uuid, {"status": TaskStatus.PROCESSING, **({} if kept else self._started)},
+            started_at=datetime.now(), new_record=None if task.recorded else self._record_fields())
         if not started:
             return False
         if task.session_id:

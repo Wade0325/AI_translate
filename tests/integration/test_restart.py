@@ -148,10 +148,13 @@ def test_tasks_left_unfinished_are_interrupted_and_their_audio_can_be_played(tmp
         wait_until(lambda: server.tasks()[0]["status"] == "PROCESSING")
         assert [(task["original_filename"], task["status"]) for task in server.tasks()] == [
             ("transcribing.wav", "PROCESSING"), ("queued-1.wav", "QUEUED"), ("queued-2.wav", "QUEUED")]
+        transcribing = server.tasks()[0]["task_uuid"]
         stop(server)
 
-    for upload in (tmp_path / "temp_uploads").iterdir():
-        make_forty_days_old(upload)
+    uploads = tmp_path / "temp_uploads"
+    # 正常關閉時，轉錄中的那一個錄音已經搬進保留區，紀錄卻還是處理中
+    for audio in [*uploads.iterdir(), *(tmp_path / "audio_store").glob(f"{transcribing}.*")]:
+        make_forty_days_old(audio)
 
     with serve(tmp_path) as server:
         tasks = server.tasks()
@@ -162,7 +165,7 @@ def test_tasks_left_unfinished_are_interrupted_and_their_audio_can_be_played(tmp
             ("queued-2.wav", "FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄")]
         assert all(task["completed_at"] for task in tasks)
         assert {task["original_filename"]: server.audio(task) for task in tasks} == recordings
-    assert list((tmp_path / "temp_uploads").iterdir()) == []
+    assert list(uploads.iterdir()) == []
 
 
 def test_a_database_from_an_older_version_keeps_working(tmp_path):

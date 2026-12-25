@@ -224,13 +224,13 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     SQLite 預設不強制外鍵，所以片段與校正紀錄不能只靠 ON DELETE CASCADE，這裡明確刪除。三者在
     同一個交易裡刪（刪任務紀錄時一起 commit）：任務紀錄刪不掉時，校正不會先不見（ADR 0007）。
 
-    還沒結束的單檔任務不能刪除，回 409：先刪了紀錄，之後轉錄的結果沒有地方記。已經取消不了的除外
-    （:func:`_can_be_cancelled`），不然那筆紀錄會一直留著。批次的檔案照舊可以刪，復原時會略過它。
+    還沒結束的單檔任務不能刪除，回 409：先刪了紀錄，之後轉錄的結果沒有地方記。取消不了的照舊可以刪
+    （:func:`_can_be_cancelled`），那筆紀錄才不會一直留著；批次的檔案也是，復原時會略過它。
     """
     log = history_repo.get_log_by_uuid(db, task_uuid)
     if not log:
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
-    if log.status in UNFINISHED and log.is_batch is not True and _can_be_cancelled(log):
+    if log.status in UNFINISHED and _can_be_cancelled(log):
         raise HTTPException(status_code=409, detail="任務還沒結束，請先取消再刪除")
 
     audio_filename = log.audio_filename
@@ -244,7 +244,7 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
 
 
 def _can_be_cancelled(log: TranscriptionLog) -> bool:
-    """取消端點找得到這個任務：它的檔案登記的就是它。登記會不見，例如 Docker 模式只留 24 小時，Redis 的資料也可能
-    清空。"""
+    """取消端點找得到這個任務：它的檔案登記的就是它。批次的檔案不登記；單檔任務的登記也可能已經不在，例如 Docker
+    模式只留 24 小時，或 Redis 的資料清空了。"""
     registered = run_mode.get().registered_task(cast(Optional[str], log.file_uid) or "")
     return registered is not None and registered.task_id == str(log.task_uuid)

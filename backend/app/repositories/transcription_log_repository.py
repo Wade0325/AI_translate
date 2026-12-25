@@ -65,18 +65,18 @@ class TranscriptionLogRepository:
         return None
 
     def start_log(self, db: Session, task_uuid, fields: Dict[str, Any], *,
-                  started_at: datetime, create: bool) -> bool:
+                  started_at: datetime, new_record: Optional[Dict[str, Any]]) -> bool:
         """任務開始轉錄：紀錄改成 ``fields``，回傳任務能不能開始。已經取消的不改，回 False。
 
-        沒有紀錄時照 ``create`` 新增一筆；送出時就寫過紀錄的任務不新增，紀錄不在就是被刪掉了，回 False。
-        其他狀態照改：Docker 模式重派時，同一個任務會再開始一次，``started_at`` 留著第一次的。
+        還沒有紀錄的任務這時新增一筆，``new_record`` 是它其他的欄位；送出時就寫過紀錄的給 None，紀錄不在就是被刪掉了，
+        回 False。其他狀態照改：Docker 模式重派時，同一個任務會再開始一次，``started_at`` 留著第一次的。
         """
         first_start = func.coalesce(TranscriptionLog.started_at, started_at)
         if self.update_log_unless_cancelled(db, task_uuid, {**fields, "started_at": first_start}):
             return True
-        if not create or self.current_status(db, task_uuid) is not None:
+        if new_record is None or self.current_status(db, task_uuid) is not None:
             return False
-        self.insert_log(db, {"task_uuid": task_uuid, "started_at": started_at, **fields})
+        self.insert_log(db, {"task_uuid": task_uuid, "started_at": started_at, **new_record, **fields})
         return True
 
     def withdraw_queued(self, db: Session, task_uuid) -> bool:

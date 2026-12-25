@@ -8,6 +8,7 @@ tests/unit/test_recorded_at.py。
 import re
 import struct
 import subprocess
+import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -18,6 +19,7 @@ from app.utils.binaries import ffprobe_bin
 from tests.support.fake_provider import FAKE_MODEL
 from tests.support.synthetic_video import synthetic_video, tagged_audio
 from tests.support.task_api import file_results, receive_until, task_record
+from tests.support.waiting import TIMEOUT, wait_until
 
 LINES = [(0.2, 1.5, 0, "おはよう。")]
 
@@ -68,6 +70,34 @@ def test_a_single_file_records_both_times(api, fake, db_session, tmp_path, make,
 
     assert moment(record.recorded_at) == recorded
     assert moment(record.file_modified_at) == datetime(2025, 3, 20, 8, 15, 30, 250000, tzinfo=timezone.utc)
+
+
+def test_a_waiting_task_has_both_times_and_keeps_them_when_its_turn_comes(
+        api, fake, db_session, in_process_run_mode, tmp_path):
+    """送出時就寫下排隊中的紀錄（#426）：那時就有這兩個時間，輪到它開始轉錄時也不會不見。"""
+    fake.script, fake.hold = [LINES, LINES], threading.Event()
+    request = {**upload_file(api, voice_memo(tmp_path)), "original_filename": "voice.m4a", "provider": "fake",
+               "model": FAKE_MODEL, "source_lang": "ja", "file_modified_at": "2025-03-20T08:15:30.250Z"}
+
+    def times(status: TaskStatus) -> tuple:
+        record = task_record(db_session, waiting)
+        assert record.status == status
+        return moment(record.recorded_at), moment(record.file_modified_at)
+
+    with api.websocket_connect("/api/v1/ws/uid-ahead") as ahead, \
+            api.websocket_connect("/api/v1/ws/uid-waiting") as ws:
+        ahead.send_json({**request, **upload_file(api, tagged_audio(tmp_path / "ahead.wav", {}))})
+        assert fake.started.wait(TIMEOUT)
+        ws.send_json(request)
+        wait_until(lambda: in_process_run_mode.registered_task("uid-waiting") is not None)
+        waiting = in_process_run_mode.registered_task("uid-waiting").task_id
+        recorded = (datetime(2025, 3, 14, 2, 0, tzinfo=timezone.utc),
+                    datetime(2025, 3, 20, 8, 15, 30, 250000, tzinfo=timezone.utc))
+        assert times(TaskStatus.QUEUED) == recorded
+        fake.hold.set()
+        receive_until(ws, TaskStatus.COMPLETED)
+
+    assert times(TaskStatus.COMPLETED) == recorded
 
 
 def test_each_file_of_a_batch_records_its_own_times(api, fake, db_session, tmp_path):
