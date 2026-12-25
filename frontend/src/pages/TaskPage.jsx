@@ -16,7 +16,7 @@ import {
     isBatchInterrupted,
     isBatchCompleted,
     isBatchFailed,
-    isSingleProcessing,
+    isSingleUnfinished,
     isSingleCompleted,
     sessionHasProcessing,
 } from "@/utils/taskSessions"
@@ -166,7 +166,7 @@ export default function TaskPage() {
 
     useEffect(() => {
         const hasBatchPolling = tasks.some(t => isBatchProcessing(t))
-        const hasSinglePolling = singleTasks.some(t => isSingleProcessing(t))
+        const hasSinglePolling = singleTasks.some(t => isSingleUnfinished(t))
         if (hasBatchPolling || hasSinglePolling) {
             pollIntervalRef.current = setInterval(fetchTasks, hasSinglePolling ? 5000 : 30000)
         } else {
@@ -202,7 +202,7 @@ export default function TaskPage() {
             )
         }
         const task = item.task
-        if (!isSingleProcessing(task) && !isSingleCompleted(task)) return null
+        if (!isSingleUnfinished(task) && !isSingleCompleted(task)) return null
         return <SingleTaskRow key={task.task_uuid} task={task} />
     }
 

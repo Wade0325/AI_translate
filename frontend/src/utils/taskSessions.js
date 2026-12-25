@@ -150,7 +150,7 @@ export function isBatchFailed(task) {
 }
 
 /** 單檔任務還沒結束：排隊中，或輪到它了、正在處理。 */
-export function isSingleProcessing(task) {
+export function isSingleUnfinished(task) {
   return [TASK_STATUS.QUEUED, TASK_STATUS.PROCESSING].includes(task.status)
 }
 
@@ -162,6 +162,6 @@ export function sessionHasProcessing(session) {
   return session.items.some((item) =>
     item.kind === "batch"
       ? isBatchProcessing(item.task)
-      : isSingleProcessing(item.task)
+      : isSingleUnfinished(item.task)
   )
 }
