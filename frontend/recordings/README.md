@@ -114,6 +114,7 @@ export default async function ({ page, step, files, side, expect }) {
 - `page` 是 Playwright 的分頁，`baseURL` 指向那一邊的 app，所以 `page.goto('/transcribe')` 就好。`files.audio` 是測試音檔（合成的正弦波，長度蓋過轉錄結果），`side` 是 `'before'` 或 `'after'`，`expect` 是 Playwright 的 `expect`。
 - 每一步用 `step(標題, async () => { … }, 選項)` 包起來，結尾用 `expect` 等到畫面就緒：截圖在動作做完後拍，沒等到的話兩邊會拍到不同的瞬間。
 - 兩邊要走一樣的步驟（標題與數量都相同），才對得起來。不要用 `side` 分岔；只有一邊有的步驟用 `only`。
+- 重複的步驟（打開某一頁、選供應商、放測試音檔、按開始、等轉好、打開結果）用 [`flows/steps.js`](flows/steps.js) 的。選單與開始按鈕的新舊名稱都列在它的 `NAMES`，畫面上是哪一個都認得，所以改名的 PR 兩邊都跑得完。
 - 選項：
   - `only: 'before' | 'after'`：只有這一邊有這一步，另一邊跳過、比對頁放說明卡。用 `only` 的腳本只對這一次改動有意義：合併之後兩邊都有這個功能，`only` 就錯了。這種腳本放在 repo 外面，用路徑指定；`flows/` 只放在任何兩個版本上都能跑的腳本。
   - `mask: (page) => [locator, …]`：截圖時蓋掉每次都不一樣的地方（例如現在時間），兩邊蓋成同樣的顏色。
