@@ -70,4 +70,6 @@ def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> T
         session_id=params.session_id,
         prompt=prompt,
         device=params.device,
+        recorded_at=params.recorded_at,
+        file_modified_at=params.file_modified_at,
     )

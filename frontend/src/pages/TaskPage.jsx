@@ -8,6 +8,7 @@ import { downloadBlob, renameExtension } from "../utils/download"
 import TaskCard from "@/components/task/TaskCard"
 import SingleTaskRow from "@/components/task/SingleTaskRow"
 import TaskSessionDivider from "@/components/task/TaskSessionDivider"
+import { PAGES } from "@/constants/pages"
 import { TASK_STATUS } from "@/constants/taskStatus"
 import {
     buildTaskSessions,
@@ -237,7 +238,7 @@ export default function TaskPage() {
                 {tasks.length > 0 && (
                     <Popconfirm
                         title="確定要歸檔所有任務？"
-                        description="歸檔後可在 History 頁面查看紀錄"
+                        description={`歸檔後可在 ${PAGES.history.name} 頁面查看紀錄`}
                         onConfirm={dismissAllTasks}
                         okText="確定"
                         cancelText="取消"

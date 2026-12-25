@@ -71,11 +71,25 @@ export function promptToSend(file, globalPrompt, supports) {
 }
 
 /**
+ * 檔案的錄音時間與修改時間（#441）：recordedAt 是上傳端點從檔案讀出來的，原樣帶回去；修改時間是瀏覽器給的。
+ * 沒有的帶 null，合不合理由後端判斷。
+ */
+const fileTimes = (file, recordedAt) => {
+  const modified = file.originFileObj?.lastModified;
+  return {
+    recorded_at: recordedAt ?? null,
+    file_modified_at: modified ? new Date(modified).toISOString() : null,
+  };
+};
+
+/**
  * defaults：全域預設 { sourceLang, speakerCount, serviceTier, prompt }，prompt 是全域提示詞。說話者人數是
  * 'auto' 或 1 到 8（utils/speakerCount.js），每檔設定的優先。device 是裝置選單上顯示的本機裝置（#406，
  * utils/localDevices.js）；不是本機、Docker 模式或還沒問到時是 null，後端照轉錄那台電腦偵測的結果。
  */
-export function buildSinglePayload({ serverFilename, file, provider, model, defaults, supports, sessionId, device = null }) {
+export function buildSinglePayload({
+  serverFilename, recordedAt, file, provider, model, defaults, supports, sessionId, device = null,
+}) {
   return {
     filename: serverFilename,
     original_filename: file.name,
@@ -88,11 +102,12 @@ export function buildSinglePayload({ serverFilename, file, provider, model, defa
     service_tier: defaults.serviceTier,
     session_id: sessionId,
     device,
+    ...fileTimes(file, recordedAt),
   };
 }
 
 /**
- * files：已經上傳的檔案，各帶 serverFilename；每檔的設定優先於批次層級的備用值。批次層級不帶提示詞：
+ * files：已經上傳的檔案，各帶 serverFilename 與 recordedAt；每檔的設定優先於批次層級的備用值。批次層級不帶提示詞：
  * 每個檔案已經帶了自己要送的補充說明（後端拿批次層級的補沒帶的檔案，沒有就只送範本）。
  */
 export function buildBatchPayload({ files, provider, model, defaults, supports, sessionId }) {
@@ -104,6 +119,7 @@ export function buildBatchPayload({ files, provider, model, defaults, supports, 
       source_lang: f.language || defaults.sourceLang,
       prompt: promptToSend(f, defaults.prompt, supports),
       speaker_count: f.speakerCount ?? defaults.speakerCount,
+      ...fileTimes(f, f.recordedAt),
     })),
     provider,
     model,

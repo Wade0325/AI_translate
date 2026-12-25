@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PAGES } from '../constants/pages';
 import { ApiError } from '../services/api';
 import { fetchTranscripts, planFileDownload, planZipDownload } from './transcriptDownload';
 
@@ -31,7 +32,7 @@ function fakeApi({ contents = {}, records = Object.keys(contents), failing = [] 
 // 檔案卡上已完成的檔案：單檔任務完成時，狀態訊息帶著任務紀錄的 id
 const done = (name, taskUuid) => ({ name, status: 'completed', task_uuid: taskUuid });
 // 批次模式完成的檔案：轉錄頁只知道批次結束了，不知道每個檔案的任務紀錄
-const batchDone = (name) => ({ name, status: 'completed', statusText: '批次結果已儲存，可在 History 頁面下載' });
+const batchDone = (name) => ({ name, status: 'completed', statusText: `批次結果已儲存，可在 ${PAGES.history.name} 頁面下載` });
 
 describe('fetchTranscripts：向下載端點拿校正後版本', () => {
   it('每個檔案向它的任務紀錄拿那種格式的校正後版本', async () => {
@@ -101,7 +102,7 @@ describe('planFileDownload：下載一個檔案的一種輸出格式', () => {
   it('批次模式完成的檔案不下載，請使用者到 History 頁面下載', () => {
     expect(planFileDownload(missing('meeting.wav', 'no-task'), 'srt')).toEqual({
       download: null,
-      notice: { type: 'warning', content: 'meeting.wav 的轉錄結果請到 History 頁面下載' },
+      notice: { type: 'warning', content: `meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載` },
     });
   });
 
@@ -115,7 +116,7 @@ describe('planFileDownload：下載一個檔案的一種輸出格式', () => {
   it('任務紀錄被刪掉時說明原因', () => {
     expect(planFileDownload(missing('meeting.wav', 'deleted'), 'srt')).toEqual({
       download: null,
-      notice: { type: 'warning', content: 'meeting.wav 的任務紀錄已經在 History 刪掉了，下載不到轉錄結果' },
+      notice: { type: 'warning', content: `meeting.wav 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果` },
     });
   });
 
@@ -154,8 +155,8 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
     expect(plan.entries.map((e) => e.fileName)).toEqual(['a.srt', 'f.srt']);
     expect(plan.notice).toEqual({
       type: 'warning',
-      content: '已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到 History 頁面下載；'
-        + 'd.wav 的任務紀錄已經在 History 刪掉了，下載不到轉錄結果；e.wav 下載失敗，請稍後再試',
+      content: `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載；`
+        + `d.wav 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果；e.wav 下載失敗，請稍後再試`,
     });
   });
 
@@ -165,7 +166,7 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
     expect(plan.entries).toEqual([]);
     expect(plan.notice).toEqual({
       type: 'warning',
-      content: '沒有可以下載的 TXT 內容：a.wav、b.wav 的轉錄結果請到 History 頁面下載',
+      content: `沒有可以下載的 TXT 內容：a.wav、b.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`,
     });
   });
 
@@ -173,6 +174,6 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
     const fetched = [got('ok.wav'), ...['1', '2', '3', '4', '5'].map((n) => missing(`${n}.wav`, 'deleted'))];
 
     expect(planZipDownload(fetched, 'vtt', NOW).notice.content)
-      .toBe('已下載 1 個 VTT 檔的壓縮包；1.wav、2.wav、3.wav 等 5 個檔案的任務紀錄已經在 History 刪掉了，下載不到轉錄結果');
+      .toBe(`已下載 1 個 VTT 檔的壓縮包；1.wav、2.wav、3.wav 等 5 個檔案的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`);
   });
 });

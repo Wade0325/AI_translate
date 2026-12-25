@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Button, Progress, Segmented } from "antd"
 import { ArrowLeft, Download, LocateFixed, Search } from "lucide-react"
+import { PAGES } from "@/constants/pages"
 import { api } from "@/services/api"
 import { useAudioPlayer } from "@/hooks/useAudioPlayer"
 import { useCorrectionShortcuts } from "@/hooks/useCorrectionShortcuts"
@@ -313,8 +314,8 @@ export function CorrectionView({ transcript }) {
                 />
             )}
             <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", flexShrink: 0 }}>
-                <Link to="/history" style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#8888a8", fontSize: 13 }}>
-                    <ArrowLeft size={14} /> History
+                <Link to={PAGES.history.path} style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#8888a8", fontSize: 13 }}>
+                    <ArrowLeft size={14} /> {PAGES.history.name}
                 </Link>
                 <span style={{ color: "#e8e8e8", fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {transcript.original_filename || "—"}

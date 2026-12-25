@@ -1,3 +1,5 @@
+import { openPage, providerMenu } from './steps.js'
+
 /**
  * 本機的就緒提示與設定頁的本機卡片：轉錄頁預設選本機（裝置選單與就緒提示，#406），改選 CPU（選 CPU 時的說明，#410），
  * 再打開設定頁的本機卡片（預設的裝置、下載模型權重的按鈕）。改到本機的就緒提示、裝置選單、選 CPU 時的說明或設定頁的
@@ -9,11 +11,13 @@
 
 export const title = '本機的就緒提示與設定頁的本機卡片'
 
-/** @param {import('../lib/recorder.js').FlowContext & { expect: import('@playwright/test').Expect }} context */
-export default async function localDevice({ page, step, expect }) {
+/** @param {import('./steps.js').Context} context */
+export default async function localDevice(context) {
+    const { page, step, expect } = context
+
     await step('打開轉錄頁（預設本機）', async () => {
-        await page.goto('/transcribe')
-        await expect(page.getByRole('combobox', { name: '供應商' })).toHaveValue('local')
+        await openPage(context, 'transcribe')
+        await expect(providerMenu(context)).toHaveValue('local')
         // 就緒檢查第一次要載入 PyTorch 與模型的套件，等它回來
         await expect(page.getByText(/模型權重尚未下載完成/)).toBeVisible({ timeout: 120_000 })
     })
@@ -25,7 +29,7 @@ export default async function localDevice({ page, step, expect }) {
         await expect(device).toHaveValue('cpu')
     })
     await step('打開設定頁的本機卡片', async () => {
-        await page.goto('/settings')
+        await openPage(context, 'settings')
         await expect(page.getByRole('button', { name: /下載模型權重/ })).toBeVisible({ timeout: 60_000 })
     })
 }

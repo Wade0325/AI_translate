@@ -27,11 +27,14 @@ from app.runtime import run_mode
 from app.runtime.celery_redis import CeleryRedisRunMode
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL
-from tests.support.task_api import listed, receive_until, upload
+from tests.support.task_api import listed, receive_until, task_record, upload
 from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
 
 LINES = [(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]
 TERMINAL = (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
+
+FILE_TIMES = {"recorded_at": "2025-03-14T10:00:00", "file_modified_at": "2025-03-20T16:15:30.250000"}
+"""錄音時間與檔案修改時間（#441）：和音檔一起送出，經 Celery 的 JSON 到 worker 之後記進任務紀錄。"""
 
 
 # ─── fixtures ────────────────────────────────────────────────────────────────
@@ -124,9 +127,15 @@ def api(test_engine, data_dir, task_db, docker_run_mode, fake):
 
 # ─── helpers ─────────────────────────────────────────────────────────────────
 
-def submit(ws, filename: str) -> None:
+def submit(ws, filename: str, **fields) -> None:
     ws.send_json({"filename": filename, "original_filename": filename, "provider": "fake",
-                  "model": FAKE_MODEL, "source_lang": "ja"})
+                  "model": FAKE_MODEL, "source_lang": "ja", **fields})
+
+
+def recorded_file_times(db_session, task_uuid: str) -> dict:
+    """任務紀錄裡的錄音時間與檔案修改時間，寫法和 :data:`FILE_TIMES` 一樣。"""
+    record = task_record(db_session, task_uuid)
+    return {name: getattr(record, name).isoformat() for name in FILE_TIMES}
 
 
 def record(api, task_uuid: str) -> dict:
@@ -149,12 +158,12 @@ def watching_task_id(db_session, batch_id: str) -> str:
 # ─── 單檔任務 ────────────────────────────────────────────────────────────────
 
 def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothing(
-        api, fake, gpu_worker, docker_run_mode):
+        api, fake, gpu_worker, docker_run_mode, db_session):
     fake.script = [list(LINES)]
     filename = upload(api)
 
     with api.websocket_connect("/api/v1/ws/uid-docker") as ws:
-        submit(ws, filename)
+        submit(ws, filename, **FILE_TIMES)
         messages = receive_until(ws, *TERMINAL)
     end = messages[-1]
 
@@ -163,6 +172,7 @@ def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothi
     assert end["status_code"] == TaskStatus.COMPLETED
     assert "こんにちは。" in end["result"]["transcripts"]["srt"]
     assert len(fake.calls) == 1
+    assert recorded_file_times(db_session, end["task_uuid"]) == FILE_TIMES
 
     # 任務可能在 API 登記之前就跑完，登記會留著：取消端點問 Celery，查到已經結束就不撤銷
     response = api.post("/api/v1/transcription/uid-docker/cancel").json()
@@ -253,7 +263,7 @@ def test_a_batch_runs_on_the_container_worker_and_a_queued_recovery_finds_it_com
     fake.poll_holds = [poll]
     name = "docker-batch.wav"
     request = {"files": [{"filename": upload(api, name), "original_filename": name,
-                          "file_uid": name}],
+                          "file_uid": name, **FILE_TIMES}],
                "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"}
 
     with api.websocket_connect("/api/v1/batch/ws/batch-dispatched") as ws:
@@ -277,3 +287,4 @@ def test_a_batch_runs_on_the_container_worker_and_a_queued_recovery_finds_it_com
     assert fake.polls == 1
     assert listed(api, "batch-dispatched")["status"] == "COMPLETED"
     assert record(api, ends[0]["task_uuid"])["status"] == TaskStatus.COMPLETED
+    assert recorded_file_times(db_session, ends[0]["task_uuid"]) == FILE_TIMES

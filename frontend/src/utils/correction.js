@@ -1,16 +1,18 @@
 import { generatePath } from 'react-router-dom';
+import { PAGES } from '../constants/pages';
 import { ApiError } from '../services/api';
 
 /**
  * 校正頁（#347）用到的固定內容：網址、播放速度，以及不能校正時寫給使用者看的一句話。
  */
 
-/** react-router 的路徑：網址帶任務 id，重新整理或之後再回來都開得到。 */
-export const CORRECTION_PATH = '/correction/:taskUuid';
-
-/** @param {string} taskUuid */
+/**
+ * 一個任務的校正頁的網址。帶著任務 id，重新整理或之後再回來都開得到。
+ *
+ * @param {string} taskUuid
+ */
 export function correctionPath(taskUuid) {
-  return generatePath(CORRECTION_PATH, { taskUuid });
+  return generatePath(PAGES.correction.path, { taskUuid });
 }
 
 /** 播放列的速度選項（倍）。 */
@@ -26,7 +28,7 @@ const REASON_MESSAGES = {
   with_translation: '這個任務是轉錄並翻譯，翻譯過的結果不能校正。',
 };
 
-const NOT_FOUND = '找不到這個任務，可能已經在 History 刪掉了。';
+const NOT_FOUND = `找不到這個任務，可能已經在 ${PAGES.history.name} 刪掉了。`;
 const UNREADABLE = '讀不到這個任務，請確認 Mimiji 還在執行，再重新整理一次。';
 
 /**

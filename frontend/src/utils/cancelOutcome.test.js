@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PAGES } from '../constants/pages.js';
 import { cancelFile } from './cancelOutcome.js';
 
 // 假的後端 API：取消端點回 cancelled；任務紀錄與轉錄結果只回給的那些，其他的像後端一樣丟錯（404）
@@ -123,7 +124,7 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
 
     expect(card).toMatchObject({
       status: 'completed',
-      statusText: '任務完成，結果請到 History 頁面下載',
+      statusText: `任務完成，結果請到 ${PAGES.history.name} 頁面下載`,
       result: null,
     });
   });

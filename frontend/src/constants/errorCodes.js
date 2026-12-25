@@ -1,3 +1,5 @@
+import { PAGES } from './pages';
+
 /**
  * 錯誤碼 → 顯示給使用者的原因、下一步，以及畫面上要不要放一個前往的連結（#24 門檻 4）。
  *
@@ -13,12 +15,12 @@ export const ERROR_CODES = Object.freeze({
   // ── Gemini ──
   GEMINI_NO_API_KEY: {
     reason: '還沒有設定 Gemini 的 API 金鑰',
-    nextStep: '到設定頁的 Gemini 填入 API Key 並儲存，再重新轉錄。',
+    nextStep: `到${PAGES.settings.zhName}頁的 Gemini 填入 API Key 並儲存，再重新轉錄。`,
     action: 'settings',
   },
   GEMINI_KEY_REJECTED: {
     reason: 'Gemini 不接受這把 API 金鑰',
-    nextStep: '金鑰可能打錯、已經停用，或所屬專案沒有權限。到設定頁的 Gemini 換一把可用的 API Key，再重新轉錄。',
+    nextStep: `金鑰可能打錯、已經停用，或所屬專案沒有權限。到${PAGES.settings.zhName}頁的 Gemini 換一把可用的 API Key，再重新轉錄。`,
     action: 'settings',
   },
   GEMINI_BILLING: {
@@ -80,12 +82,12 @@ export const ERROR_CODES = Object.freeze({
   },
   LOCAL_PACKAGE_LOAD_FAILED: {
     reason: '本機轉錄要用的套件載入失敗',
-    nextStep: '原始錯誤寫在設定頁的診斷資訊裡。請回報問題並附上錯誤碼與診斷資訊，或改用 Gemini 轉錄。',
+    nextStep: `原始錯誤寫在${PAGES.settings.zhName}頁的診斷資訊裡。請回報問題並附上錯誤碼與診斷資訊，或改用 Gemini 轉錄。`,
     action: 'report',
   },
   LOCAL_MISSING_WEIGHTS: {
     reason: '所選模型的模型權重還沒下載',
-    nextStep: '到設定頁下載模型權重，下載完再重新轉錄。',
+    nextStep: `到${PAGES.settings.zhName}頁下載模型權重，下載完再重新轉錄。`,
     action: 'settings',
   },
   LOCAL_OUT_OF_MEMORY: {
@@ -149,6 +151,6 @@ export const ERROR_CODES = Object.freeze({
 
 /** action → 連結的文字與目的地。 */
 export const ERROR_ACTIONS = Object.freeze({
-  settings: { label: '前往設定頁', to: '/settings' },
-  report: { label: '到設定頁回報問題', to: '/settings' },
+  settings: { label: `前往${PAGES.settings.zhName}頁`, to: PAGES.settings.path },
+  report: { label: `到${PAGES.settings.zhName}頁回報問題`, to: PAGES.settings.path },
 });
