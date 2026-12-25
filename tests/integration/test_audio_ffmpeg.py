@@ -150,7 +150,7 @@ def test_audio_that_starts_after_the_picture_keeps_the_video_timeline(tmp_path):
 
 def test_the_video_tags_are_not_carried_over(tmp_path):
     # 手機拍的影片常把拍攝地點、人名寫在標籤裡；抽出的音訊可能原檔送到 Gemini
-    video = synthetic_video(tmp_path / "phone.mov", title="王小明家住台北市")
+    video = synthetic_video(tmp_path / "phone.mov", tags={"title": "王小明家住台北市"})
     audio = tmp_path / "phone.flac"
 
     assert extract_audio(video, audio) is AudioExtraction.EXTRACTED

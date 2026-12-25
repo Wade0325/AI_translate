@@ -217,7 +217,36 @@ describe('單檔任務送出的內容', () => {
       session_id: 's1',
       // 裝置選單上顯示的裝置（#406）
       device: 'cpu',
+      recorded_at: null,
+      file_modified_at: null,
     });
+  });
+});
+
+// 錄音時間由上傳端點從檔案讀出來、原樣帶回去；檔案修改時間是瀏覽器給的。合不合理由後端判斷（#441）
+describe('檔案的錄音時間與修改時間', () => {
+  const modified = (...date) => ({ originFileObj: new File([''], 'a.wav', { lastModified: Date.UTC(...date) }) });
+
+  it('單檔任務各帶一個', () => {
+    const payload = buildSinglePayload({
+      serverFilename: 'srv-a.wav', recordedAt: '2025-03-14T10:00:00', file: untouched(modified(2025, 2, 20, 8, 15, 30, 250)),
+      provider: 'google', model: 'gemini-2.5-flash', defaults: DEFAULTS, supports: TAKES_PROMPT, sessionId: 's1',
+    });
+    expect([payload.recorded_at, payload.file_modified_at]).toEqual(['2025-03-14T10:00:00', '2025-03-20T08:15:30.250Z']);
+  });
+
+  it('批次的每個檔案各帶各的；檔案沒有記錄音時間時帶 null', () => {
+    const { files } = buildBatchPayload({
+      files: [
+        { uid: 'f1', name: 'a.wav', serverFilename: 'srv-a.wav', recordedAt: '2025-03-14T10:00:00', ...modified(2025, 2, 20) },
+        { uid: 'f2', name: 'b.wav', serverFilename: 'srv-b.wav', recordedAt: null, ...modified(2025, 2, 21) },
+      ],
+      provider: 'google', model: 'gemini-2.5-flash', defaults: DEFAULTS, supports: TAKES_PROMPT, sessionId: 's1',
+    });
+    expect(files.map((f) => [f.recorded_at, f.file_modified_at])).toEqual([
+      ['2025-03-14T10:00:00', '2025-03-20T00:00:00.000Z'],
+      [null, '2025-03-21T00:00:00.000Z'],
+    ]);
   });
 });
 
