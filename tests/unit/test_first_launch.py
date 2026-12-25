@@ -95,11 +95,11 @@ class TestReadConsole:
         assert not launch.provisioning and launch.provisioned_at is None and launch.url == "http://127.0.0.1:8000"
 
     def test_address_carries_the_version(self):
-        # 瀏覽器打開的是印出來的整個網址（#379），API 接在不帶版本號的後面問
+        # 平常在瀏覽器打開的是印出來的整個網址（#379），API 接在不帶版本號的後面問
         launch = Launch("first")
         first_launch.read_console(launch, f"伺服器已就緒：http://127.0.0.1:8001/?v={VERSION}\r\n關閉此視窗即停止 Mimiji。", 5)
         assert launch.url == "http://127.0.0.1:8001"
-        assert launch.page == f"http://127.0.0.1:8001/?v={VERSION}"
+        assert launch.page_url == f"http://127.0.0.1:8001/?v={VERSION}"
 
     def test_launcher_log(self):
         text = ("[2026-12-07 12:00:01] uv 結束，代碼 0，花了 116 秒；可用空間：C:\\ 剩 18.2 GB\n"
@@ -145,14 +145,14 @@ class TestLaunchChecks:
             Check("第一次啟動：伺服器就緒", True, "131 秒就緒"),
         ]
 
-    @pytest.mark.parametrize("page, ok", [
+    @pytest.mark.parametrize("page_url, ok", [
         (f"http://127.0.0.1:8000/?v={VERSION}", True),
         ("http://127.0.0.1:8000/?v=dev", False),  # 發布包裡的版本號讀不到
         ("http://127.0.0.1:8000", False),
     ])
-    def test_page_opened_by_the_launcher(self, page, ok):
-        launch = Launch("first", seconds=131.0, url="http://127.0.0.1:8000", page=page)
-        assert first_launch.page_check(launch, VERSION) == Check("第一次啟動：打開的網址帶著版本號", ok, page)
+    def test_address_of_the_page(self, page_url, ok):
+        launch = Launch("first", seconds=131.0, url="http://127.0.0.1:8000", page_url=page_url)
+        assert first_launch.page_url_check(launch, VERSION) == Check("第一次啟動：網址帶著版本號", ok, page_url)
 
     def test_first_start_that_times_out(self):
         launch = Launch("first", seconds=1801.0, provisioning=True, timed_out=True)

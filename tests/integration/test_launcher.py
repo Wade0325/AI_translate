@@ -533,14 +533,20 @@ class TestIoErrors:
 class TestPageUrl:
     """打開的網址帶著版本號（#379）：v0.1.0 沒有要瀏覽器每次都問伺服器，升級後開同一個網址會拿到之前存的舊畫面。"""
 
-    def test_browser_opens_an_address_with_the_version(self, app):
-        (app.root / "backend" / "VERSION").write_text("v0.2.1.400\r\n", encoding="ascii")  # build_release.ps1 寫的
+    @pytest.mark.parametrize(("content", "version"), [
+        (b"v0.2.1.400\r\n", "v0.2.1.400"),  # build_release.ps1 寫的
+        (b"\r\n", "dev"), (None, "dev"),  # start.py 與後端（core/version.py）也是
+    ], ids=["release", "blank", "missing"])
+    def test_browser_opens_an_address_with_the_version(self, app, content, version):
+        (app.root / "backend" / "VERSION").unlink()
+        if content is not None:
+            (app.root / "backend" / "VERSION").write_bytes(content)
 
         result = app.run(server="serve-then-exit:7")
 
-        base = f"http://127.0.0.1:{_server_port(app)}"
-        assert _opened(result.log) == [f"{base}/?v=v0.2.1.400"]
-        assert f"伺服器已就緒：{base}/?v=v0.2.1.400" in result.output.splitlines()  # 視窗印的就是打開的那個
+        page_url = f"http://127.0.0.1:{_server_port(app)}/?v={version}"
+        assert _opened(result.log) == [page_url]
+        assert f"伺服器已就緒：{page_url}" in result.output.splitlines()  # 視窗印的就是打開的那個
 
     def test_address_file_keeps_the_format_older_launchers_read(self, app):
         # 之前的啟動器只接受「http://127.0.0.1:埠」：讀不懂時會說還在啟動中，不打開瀏覽器

@@ -95,8 +95,8 @@ class TestBrowserCache:
     @pytest.mark.parametrize("days", [-20, 0, 20], ids=["earlier", "same", "later"])
     @pytest.mark.parametrize("path", ["/", "/transcribe", "/icon.svg"])
     def test_another_version_is_served_whatever_its_file_time(self, dist, path, days):
-        # 換成另一個版本，檔案時間不一定比較新：降版時比較早，不還原時間的解壓工具會寫成一樣。大小也分不出來：
-        # v0.1.0 與 #379 之前的 main，index.html 都是 955 位元組
+        # 換成另一個版本，檔案時間不一定比較新：降版時就比較早。大小也分不出來：v0.1.0 與 #379 之前的 main，
+        # index.html 都是 955 位元組
         _set_file_time(dist, BUILT)
         client = _client(dist)
         stored = client.get(path)

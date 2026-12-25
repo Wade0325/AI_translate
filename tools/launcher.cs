@@ -373,7 +373,7 @@ static class Launcher
 
     // 給使用者打開的網址，帶著版本號（#379）：瀏覽器照網址存畫面，v0.1.0 又沒有要它每次都問伺服器，升級後開
     // 同一個網址會直接拿到之前存的舊畫面。換了版本就是沒開過的網址；進到轉錄頁之後，網址上就沒有版本了
-    // （frontend/src/App.jsx）。網址檔與就緒檢查照用不帶版本的：之前的啟動器只讀得懂那個格式
+    // （frontend/src/App.jsx）。網址檔與就緒檢查照用不帶版本的：ReadUrlFile 只認那個格式，之前的啟動器也是
     static string PageUrl(string baseUrl, string version)
     {
         return baseUrl + "/?v=" + Uri.EscapeDataString(version);
@@ -873,8 +873,10 @@ static class Launcher
 
     static string ReadVersion(string backend)
     {
-        try { return File.ReadAllText(Path.Combine(backend, "VERSION")).Trim(); }
-        catch (Exception) { return "dev"; }
+        string version = "";
+        try { version = File.ReadAllText(Path.Combine(backend, "VERSION")).Trim(); }
+        catch (Exception) { }
+        return version == "" ? "dev" : version;
     }
 
     // ─── 埠選擇與探活 ─────────────────────────────────────────────────────

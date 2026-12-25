@@ -12,8 +12,8 @@
 3. 長路徑設定關掉：新裝的 Windows 預設是關的，GitHub 的 runner 預設開；結束時改回原本的值。
 4. 第一次啟動：執行 Mimiji.exe。PATH 只留 Windows 內建的資料夾，拿掉 Python、uv、pip、Conda 與 Hugging Face
    的環境變數：app 不能靠 runner 預先裝好的東西才跑得起來。等視窗印出「執行環境佈建完成」與「伺服器已就緒」，
-   確認在瀏覽器打開的網址帶著這一版的版本號（#379），再問幾個 API：health、版本號是這一版、供應商、本機模型的狀態
-   （免安裝模式）、readiness、診斷資訊、首頁。
+   確認印出來的網址（平常也在瀏覽器打開它）帶著這一版的版本號（#379），再問幾個 API：health、版本號是這一版、
+   供應商、本機模型的狀態（免安裝模式）、readiness、診斷資訊、首頁。
    runner 沒有 NVIDIA 驅動，readiness 的原因要是 missing_weights：PyTorch 載入成功、沒有顯卡也能用 CPU 轉錄
    （#406），只差模型權重（PyTorch 載入失敗時是 torch_load_failed；連 CPU 都不能用時照舊是 no_gpu）。
 5. 第二次啟動：不再佈建，伺服器就緒。之後確認佈建的收尾：完成標記在，下載的 torch、uv 的下載快取與 torch 的
@@ -92,7 +92,7 @@ class Launch:
     provisioning: bool = False  # 印了首次佈建的提示
     provisioned_at: float | None = None  # 印出「執行環境佈建完成」的時候
     url: str | None = None  # 就緒時印的網址，到埠號為止：API 接在後面問
-    page: str | None = None  # 就緒時印的整個網址，也就是在瀏覽器打開的
+    page_url: str | None = None  # 就緒時印的整個網址，平常也在瀏覽器打開它
     exit_code: int | None = None  # 還沒就緒就結束時的結束代碼
     timed_out: bool = False
     log: dict[str, list[str]] = field(default_factory=dict)  # 啟動器日誌裡的 uv 結果與就緒秒數
@@ -142,7 +142,7 @@ def read_console(launch: Launch, text: str, elapsed: float) -> None:
         launch.provisioned_at = round(elapsed, 1)
     match = READY.search(text)
     if match and launch.url is None:
-        launch.page, launch.url = match[1], match[2]
+        launch.page_url, launch.url = match[1], match[2]
 
 
 def read_launcher_log(text: str) -> dict[str, list[str]]:
@@ -188,9 +188,9 @@ def first_launch_checks(launch: Launch, timeout: float) -> list[Check]:
     ]
 
 
-def page_check(launch: Launch, version: str) -> Check:
+def page_url_check(launch: Launch, version: str) -> Check:
     """升級後不會拿到瀏覽器存的舊畫面，靠的是網址上的版本號（#379）。"""
-    return Check("第一次啟動：打開的網址帶著版本號", launch.page == f"{launch.url}/?v={version}", str(launch.page))
+    return Check("第一次啟動：網址帶著版本號", launch.page_url == f"{launch.url}/?v={version}", str(launch.page_url))
 
 
 def second_launch_checks(launch: Launch, timeout: float, health: Answer | None) -> list[Check]:
@@ -453,7 +453,7 @@ class Run:
         try:
             if not self.check(*first_launch_checks(first, FIRST_TIMEOUT)) or first.url is None:
                 return
-            self.check(page_check(first, self.version))
+            self.check(page_url_check(first, self.version))
             answers = {path: http_get(first.url + path) for path in ENDPOINTS}
             self.results["answers"] = {path: {"status": a.status, "seconds": a.seconds, "json": a.json()}
                                        for path, a in answers.items() if path != "/"}
