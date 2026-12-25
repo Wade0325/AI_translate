@@ -1,4 +1,5 @@
 import { reply } from './backend.js'
+import { correctionPage, openPage } from './steps.js'
 
 /**
  * 校正頁的瀏覽器測試共用的假資料：片段、轉錄文件、保留音檔，以及記得每次校正的假後端（#347、#348、#354、#359）。
@@ -92,7 +93,7 @@ export async function openCorrection(page, mockBackend, { segments = MEETING, fi
         routes: { 'GET /transcripts/task-1': transcript('task-1', segments, fields), ...routes },
     })
     if (audio) await serveAudio(page, seconds)
-    await page.goto('/correction/task-1')
+    await openPage(page, correctionPage('task-1'))
     return backend
 }
 

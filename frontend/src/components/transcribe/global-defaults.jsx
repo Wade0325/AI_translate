@@ -4,6 +4,7 @@ import { Languages, Users, MessageSquareText, ChevronDown, CopyCheck } from "luc
 import { useState } from "react"
 import { ReasonText } from "@/components/disabled-reason"
 import { languages, formatLang } from "@/constants/languages"
+import { PAGES } from "@/constants/pages"
 import { SPEAKER_MENU_HEIGHT, speakerCountOptions } from "@/utils/speakerCount"
 
 const { Text } = Typography
@@ -145,7 +146,7 @@ export function GlobalDefaults({ config, onChange, onApplyAll, fileCount = 0, pr
                         value={config.prompt}
                         onChange={(e) => update({ prompt: e.target.value })}
                         disabled={Boolean(promptDisabledReason)}
-                        placeholder="Added after the prompt template for every file that has no prompt of its own, e.g. speaker names or terms to keep as written. To rewrite the whole prompt, edit the prompt template in Settings..."
+                        placeholder={`Added after the prompt template for every file that has no prompt of its own, e.g. speaker names or terms to keep as written. To rewrite the whole prompt, edit the prompt template in ${PAGES.settings.name}...`}
                         autoSize={{ minRows: 2 }}
                         style={{ fontSize: 12 }}
                     />

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PAGES } from '../constants/pages.js';
 import { CONNECTION, connectionLost, describeConnection } from './connectionLoss.js';
 import { applyFileResult } from './fileResult.js';
 
@@ -32,8 +33,8 @@ describe('送出任務之後連線斷了：檔案卡記下連線的狀況（#280
     expect(shown.reason).toBe('連不上伺服器，Mimiji 可能已經關閉');
     expect(shown.nextStep).toContain('重新開啟 Mimiji');
     expect(shown.links).toEqual([
-      { label: '任務頁', to: '/tasks' },
-      { label: '歷史紀錄', to: '/history' },
+      { label: `${PAGES.tasks.zhName}頁`, to: PAGES.tasks.path },
+      { label: PAGES.history.zhName, to: PAGES.history.path },
     ]);
   });
 

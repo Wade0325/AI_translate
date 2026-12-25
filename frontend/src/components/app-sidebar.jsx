@@ -13,20 +13,21 @@ import {
     MenuFoldOutlined,
     MenuUnfoldOutlined,
 } from "@ant-design/icons"
+import { PAGES } from "@/constants/pages"
 
 const { Sider } = Layout
 const { Text } = Typography
 
 // 沒有 Dashboard 與 Usage & Billing：這兩頁的數字只對 Gemini 有意義，本機下一直是 0（#18）
 const mainNav = [
-    { title: "New Transcription", icon: Upload, href: "/transcribe" },
-    { title: "Result Viewer", icon: FileText, href: "/result" },
-    { title: "Tasks", icon: ListTodo, href: "/tasks" },
-    { title: "History", icon: History, href: "/history" },
+    { title: PAGES.transcribe.name, icon: Upload, href: PAGES.transcribe.path },
+    { title: PAGES.result.name, icon: FileText, href: PAGES.result.path },
+    { title: PAGES.tasks.name, icon: ListTodo, href: PAGES.tasks.path },
+    { title: PAGES.history.name, icon: History, href: PAGES.history.path },
 ]
 
 const systemNav = [
-    { title: "Settings", icon: Settings, href: "/settings" },
+    { title: PAGES.settings.name, icon: Settings, href: PAGES.settings.path },
 ]
 
 export function AppSidebar({ collapsed, onCollapse, sidebarWidth = 240, onSidebarResize }) {

@@ -26,6 +26,7 @@ import { ProgressNotice } from "@/components/ProgressNotice"
 import { TailLossNotice } from "@/components/TailLossNotice"
 import { languages, formatLang } from "@/constants/languages"
 import { downloadFormats } from "@/constants/downloadFormats"
+import { START_LABEL } from "@/constants/pages"
 import { globalSettingsPatch } from "@/utils/transcribeRequest"
 import { SPEAKER_MENU_HEIGHT, formatSpeakerCount, speakerCountOptions } from "@/utils/speakerCount"
 import { describeConnection } from "@/utils/connectionLoss"
@@ -303,7 +304,7 @@ export function FileConfigCard({
                         </Popconfirm>
                     )}
                     {!readOnly && (isCompleted || isError || isCancelled) && onReprocess && (
-                        <Tooltip title="放回清單，按 Start 另開新任務">
+                        <Tooltip title={`放回清單，按 ${START_LABEL} 另開新任務`}>
                             <Button
                                 type="text"
                                 size="small"

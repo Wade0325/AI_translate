@@ -35,6 +35,7 @@ import {
 import { forRetranscription, requestDefaults } from '../utils/transcribeRequest';
 import { cancelFile } from '../utils/cancelOutcome';
 import { api } from '../services/api';
+import { PAGES, START_LABEL } from '../constants/pages';
 
 const TranscriptionContext = createContext(null);
 
@@ -149,10 +150,10 @@ export const TranscriptionProvider = ({ children }) => {
             if (f.status !== 'batch_pending' || !f.sessionId) return f;
             const task = bySession.get(f.sessionId);
             if (!task || task.status === 'RETRIEVED') {
-              return { ...f, status: 'completed', statusText: '批次結果已儲存，可在 History 頁面下載' };
+              return { ...f, status: 'completed', statusText: `批次結果已儲存，可在 ${PAGES.history.name} 頁面下載` };
             }
             if (task.status === 'COMPLETED') {
-              return { ...f, statusText: '批次完成，請前往 Tasks 頁面取回結果' };
+              return { ...f, statusText: `批次完成，請前往 ${PAGES.tasks.name} 頁面取回結果` };
             }
             return f;
           });
@@ -210,7 +211,7 @@ export const TranscriptionProvider = ({ children }) => {
   const handleReprocess = useCallback((uidToReprocess) => {
     const target = fileList.find((f) => f.uid === uidToReprocess);
     if (target) {
-      message.info(`"${target.name}" 已放回清單，按 Start 會另開新任務。`);
+      message.info(`"${target.name}" 已放回清單，按 ${START_LABEL} 會另開新任務。`);
     }
     setFileList((current) =>
       current.map((file) => (file.uid === uidToReprocess ? forRetranscription(file) : file))
@@ -260,7 +261,7 @@ export const TranscriptionProvider = ({ children }) => {
 
     const config = await getProviderConfig(provider);
     if (missingApiKey(providerList, provider, config)) {
-      message.error(`請先在設定頁為 ${providerLabel(providerList, provider)} 設定 API 金鑰。`);
+      message.error(`請先在${PAGES.settings.zhName}頁為 ${providerLabel(providerList, provider)} 設定 API 金鑰。`);
       return;
     }
 

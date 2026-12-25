@@ -1,4 +1,6 @@
 import { test, expect } from './support/test.js'
+import { openPage } from './support/steps.js'
+import { PAGES } from '../src/constants/pages.js'
 
 /** GET /history/active 的一筆：24 小時內的單檔任務，形狀照後端的 HistoryLogResponse。 */
 const singleTask = (fields) => ({
@@ -18,7 +20,7 @@ test('失敗的單檔任務在任務頁寫出原因，滑過去看下一步與�
             })],
         },
     })
-    await page.goto('/tasks')
+    await openPage(page, PAGES.tasks)
 
     const reason = page.getByText('Gemini 的用量達到上限')
     await expect(reason).toBeVisible()
@@ -33,7 +35,7 @@ test('這個版本之前失敗、沒有錯誤碼的任務，照紀錄的原因�
     await mockBackend({
         routes: { 'GET /history/active': [singleTask({ error_message: '轉錄失敗: [[分段 1 失敗]]' })] },
     })
-    await page.goto('/tasks')
+    await openPage(page, PAGES.tasks)
 
     await expect(page.getByText('轉錄失敗: [[分段 1 失敗]]')).toBeVisible()
 })
@@ -82,7 +84,7 @@ test('完成的單檔任務可能掉尾時，任務頁寫出從哪裡起可能�
             ],
         },
     })
-    await page.goto('/tasks')
+    await openPage(page, PAGES.tasks)
 
     const hint = page.getByText('從 50:00 起可能沒有轉錄到')
     await expect(hint).toHaveCount(1)
@@ -111,7 +113,7 @@ test('取回的批次結果可能掉尾時，檔案下面寫出從哪裡起可�
             },
         },
     })
-    await page.goto('/tasks')
+    await openPage(page, PAGES.tasks)
     await page.getByRole('button', { name: '取回結果' }).click()
 
     await expect(page.getByText('stopped.wav')).toBeVisible()
