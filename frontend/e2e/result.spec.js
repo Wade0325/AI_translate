@@ -9,7 +9,7 @@ import { PAGES } from '../src/constants/pages.js'
 const AUDIO = ['a.mp3', 'a.wav', 'b.wav', 'c.wav'].map(audioFile)
 
 /**
- * 各音檔的下載端點給的校正後版本：b.wav 沒有 SRT；c.wav 沒有任務紀錄的 id（和批次模式完成的檔案一樣，
+ * 各音檔的下載端點給的校正後版本：b.wav 沒有 SRT；c.wav 沒有任務紀錄的 id（批次送出時連線斷了的檔案會這樣，
  * 要到 History 頁面下載）。
  */
 const TRANSCRIPTS_OF = {
