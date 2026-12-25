@@ -24,7 +24,7 @@ export function LocalReadinessNotice({ view, alternative, onSwitch }) {
                         </Button>
                     )}
                     {view.nextStep === "settings" && (
-                        <Link to={PAGES.settings.path} style={{ fontSize: 12 }}>到{PAGES.settings.zhName}下載</Link>
+                        <Link to={PAGES.settings.path} style={{ fontSize: 12 }}>到{PAGES.settings.zhName}頁下載</Link>
                     )}
                 </Space>
             )}

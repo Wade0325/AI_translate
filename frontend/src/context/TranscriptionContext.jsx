@@ -261,7 +261,7 @@ export const TranscriptionProvider = ({ children }) => {
 
     const config = await getProviderConfig(provider);
     if (missingApiKey(providerList, provider, config)) {
-      message.error(`請先在${PAGES.settings.zhName}為 ${providerLabel(providerList, provider)} 設定 API 金鑰。`);
+      message.error(`請先在${PAGES.settings.zhName}頁為 ${providerLabel(providerList, provider)} 設定 API 金鑰。`);
       return;
     }
 

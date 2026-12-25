@@ -5,7 +5,7 @@ import { COMPLETED_TEXT } from './backend.js'
 /**
  * 瀏覽器測試共用的步驟：打開某一頁、放檔案、按開始、等轉好、打開結果。
  *
- * 各個測試寫要檢查什麼，怎麼走到那裡寫在這裡，操作的方式改了就只改這個檔案。頁面的名稱、網址與開始按鈕的字從
+ * 各個測試寫要檢查什麼，這幾步怎麼做寫在這裡，做法改了就只改這個檔案。頁面的名稱、網址與開始按鈕的字從
  * src/constants/pages.js 拿，改名或搬家時這裡也不必動。target 是 PAGES 的其中一頁；校正頁的網址帶任務 id，用
  * correctionPage(taskUuid)。
  */
@@ -18,9 +18,10 @@ export const correctionPage = (taskUuid) => ({
 /** 用網址打開某一頁：整個畫面重新載入。 */
 export const openPage = (page, target) => page.goto(target.path)
 
-export const menu = (page) => page.locator('.ant-layout-sider')
-/** 從選單換到某一頁：不重新載入，轉錄頁的檔案清單還在。 */
-export const switchPage = (page, target) => menu(page).getByRole('link', { name: target.name }).click()
+/** 側欄：每一頁的選單在裡面。 */
+export const sidebar = (page) => page.locator('.ant-layout-sider')
+/** 從側欄的選單換到某一頁：不重新載入，轉錄頁的檔案清單還在。 */
+export const switchPage = (page, target) => sidebar(page).getByRole('link', { name: target.name }).click()
 
 /** 假的音檔。內容不重要：只經過假後端，不會被解碼。 */
 export const audioFile = (name) => ({ name, mimeType: 'audio/wav', buffer: Buffer.from('RIFF0000WAVE') })

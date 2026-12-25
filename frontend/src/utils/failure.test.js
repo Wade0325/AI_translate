@@ -24,14 +24,14 @@ describe('describeFailure：要顯示的原因、下一步與連結', () => {
       code: 'GEMINI_KEY_REJECTED',
       reason: ERROR_CODES.GEMINI_KEY_REJECTED.reason,
       nextStep: ERROR_CODES.GEMINI_KEY_REJECTED.nextStep,
-      action: { label: `前往${PAGES.settings.zhName}`, to: PAGES.settings.path },
+      action: { label: `前往${PAGES.settings.zhName}頁`, to: PAGES.settings.path },
       detail: '403 PERMISSION_DENIED: leaked',
     });
   });
 
   it('多半是程式的問題時，連結到設定頁的回報問題入口', () => {
     expect(describeFailure({ code: 'INTERNAL', detail: 'KeyError' }).action).toEqual({
-      label: `到${PAGES.settings.zhName}回報問題`,
+      label: `到${PAGES.settings.zhName}頁回報問題`,
       to: PAGES.settings.path,
     });
   });

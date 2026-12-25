@@ -33,9 +33,9 @@ const COPY = Object.freeze({
     label: '連線中斷，連不上伺服器',
     reason: '連不上伺服器，Mimiji 可能已經關閉',
     nextStep: '請重新開啟 Mimiji（免安裝版是 Mimiji.exe；關掉它的黑色視窗就會停止）。'
-      + `重新開啟之後，這裡會自動接回任務；也可以到${PAGES.tasks.zhName}或${PAGES.history.zhName}查看。`,
+      + `重新開啟之後，這裡會自動接回任務；也可以到${PAGES.tasks.zhName}頁或${PAGES.history.zhName}查看。`,
     links: [
-      { label: PAGES.tasks.zhName, to: PAGES.tasks.path },
+      { label: `${PAGES.tasks.zhName}頁`, to: PAGES.tasks.path },
       { label: PAGES.history.zhName, to: PAGES.history.path },
     ],
   },

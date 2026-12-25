@@ -1,10 +1,11 @@
 /**
- * 每一頁的名稱與網址只寫在這裡：選單、路由、頁首、說明文字與連結都從這裡拿，瀏覽器測試（e2e/support/steps.js）與
- * 錄影的操作腳本（recordings/flows/steps.js）也是。改頁面的名稱、把頁面搬到別的網址，只改這個檔案。
+ * 前端每一頁的名稱與網址只寫在這裡：選單、路由、頁首、說明文字與連結都從這裡拿，瀏覽器測試（e2e/support/steps.js）與
+ * 錄影的操作腳本（recordings/flows/steps.js）也是。改頁面的名稱、把頁面搬到別的網址，前端只改這個檔案；後端的錯誤訊息、
+ * README 與免安裝版的說明自己寫著頁面的名稱（例如「請至 Settings 頁面下載」），改名時要另外找。
  *
  *   - path：網址，react-router 的路徑
  *   - name：選單上的名稱；說明文字與連結也用它
- *   - zhName：中文的說明文字與連結裡的另一種叫法，有用到的頁面才有
+ *   - zhName：中文的說明文字與連結裡的另一種叫法，有用到的頁面才有。不帶「頁」字，由句子自己接，例如「到設定頁下載」
  *   - title、description：頁首的標題與說明
  *
  * 瀏覽器測試與操作腳本在 Node 裡直接載入這個檔案，所以這裡不 import 別的檔案。
@@ -13,7 +14,7 @@ export const PAGES = Object.freeze({
   transcribe: {
     path: '/transcribe',
     name: 'New Transcription',
-    zhName: '轉錄頁',
+    zhName: '轉錄',
     title: 'New Transcription',
     description: 'Configure global settings, upload files, and start transcription',
   },
@@ -26,7 +27,7 @@ export const PAGES = Object.freeze({
   tasks: {
     path: '/tasks',
     name: 'Tasks',
-    zhName: '任務頁',
+    zhName: '任務',
     title: 'Tasks',
     description: 'Track your transcription tasks status, retrieve completed results',
   },
@@ -46,7 +47,7 @@ export const PAGES = Object.freeze({
   settings: {
     path: '/settings',
     name: 'Settings',
-    zhName: '設定頁',
+    zhName: '設定',
     title: 'Settings',
     description: 'Manage providers, models and application preferences',
   },

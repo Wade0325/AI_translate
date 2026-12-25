@@ -1,5 +1,5 @@
 import { test, expect } from './support/test.js'
-import { menu, openPage } from './support/steps.js'
+import { openPage, sidebar } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 test('首頁直接開轉錄頁；側欄沒有 Dashboard、Usage & Billing 與假的帳號資訊（#18）', async ({ page, mockBackend }) => {
@@ -8,13 +8,12 @@ test('首頁直接開轉錄頁；側欄沒有 Dashboard、Usage & Billing 與假
 
     await expect(page).toHaveURL(PAGES.transcribe.path)
     await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
-    const sidebar = menu(page)
-    await expect(sidebar.getByRole('link', { name: PAGES.transcribe.name })).toBeVisible()
-    await expect(sidebar.getByRole('link', { name: PAGES.history.name })).toBeVisible()
-    await expect(sidebar.getByRole('link', { name: PAGES.settings.name })).toBeVisible()
-    await expect(sidebar.getByRole('link', { name: 'Dashboard' })).toHaveCount(0)
-    await expect(sidebar.getByRole('link', { name: PAGES.billing.title })).toHaveCount(0)
-    await expect(sidebar.getByText('Free Plan')).toHaveCount(0)
+    await expect(sidebar(page).getByRole('link', { name: PAGES.transcribe.name })).toBeVisible()
+    await expect(sidebar(page).getByRole('link', { name: PAGES.history.name })).toBeVisible()
+    await expect(sidebar(page).getByRole('link', { name: PAGES.settings.name })).toBeVisible()
+    await expect(sidebar(page).getByRole('link', { name: 'Dashboard' })).toHaveCount(0)
+    await expect(sidebar(page).getByRole('link', { name: PAGES.billing.title })).toHaveCount(0)
+    await expect(sidebar(page).getByText('Free Plan')).toHaveCount(0)
 })
 
 test('Usage & Billing 頁拿掉入口後仍能直接開，頁首不提訂閱（#18）', async ({ page, mockBackend }) => {

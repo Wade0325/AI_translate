@@ -300,7 +300,7 @@ function LocalModelsCard() {
                     )}
                     {devices.length > 0 && (
                         <div>
-                            <Text style={{ color: '#8888a8', fontSize: 12 }}>這台電腦的裝置（轉錄時在{PAGES.transcribe.zhName}選）：</Text>
+                            <Text style={{ color: '#8888a8', fontSize: 12 }}>這台電腦的裝置（轉錄時在{PAGES.transcribe.zhName}頁選）：</Text>
                             {/* 和轉錄頁的裝置選單同樣的文字與順序：能用的顯卡 → CPU → 停用的（寫原因） */}
                             <ul aria-label="這台電腦的裝置" style={{ margin: '4px 0 0', paddingLeft: 20 }}>
                                 {devices.map(d => (

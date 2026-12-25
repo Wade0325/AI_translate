@@ -54,7 +54,7 @@ export default function ResultPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24, padding: 24 }}>
             {completedFiles.length === 0 ? (
                 <Empty
-                    description={<span style={{ color: '#8888a8' }}>尚無完成的轉錄紀錄。請前往{PAGES.transcribe.zhName}面開始轉錄。</span>}
+                    description={<span style={{ color: '#8888a8' }}>尚無完成的轉錄紀錄。請前往{PAGES.transcribe.zhName}頁面開始轉錄。</span>}
                     style={{ marginTop: 64 }}
                 />
             ) : (

@@ -1,5 +1,5 @@
 import {
-    addTestAudio, chooseProvider, openPage, openResults, startTranscription, waitUntilDone,
+    addTestAudio, chooseProvider, correctionLink, openPage, openResults, startTranscription, waitUntilDone,
 } from './steps.js'
 
 /**
@@ -28,7 +28,7 @@ export default async function correction(context) {
         await openResults(context)
     })
     await step('打開校正頁', async () => {
-        await page.getByRole('link', { name: '校正' }).click()
+        await correctionLink(context).click()
         await expect(row(7)).toBeVisible()
     })
     await step('改第 2 句的文字', async () => {

@@ -315,13 +315,13 @@ test('任務失敗時，檔案卡寫出原因、下一步與錯誤碼，可以�
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('Gemini 不接受這把 API 金鑰')).toBeVisible()
-    await expect(notice.getByText(`到${PAGES.settings.zhName}的 Gemini 換一把可用的 API Key`)).toBeVisible()
+    await expect(notice.getByText(`到${PAGES.settings.zhName}頁的 Gemini 換一把可用的 API Key`)).toBeVisible()
     await expect(notice.getByText(`錯誤碼 GEMINI_KEY_REJECTED · ${detail}`)).toBeVisible()
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
     // 失敗的檔案可以重新轉錄
     await expect(startButton(page)).toBeEnabled()
 
-    await notice.getByRole('link', { name: `前往${PAGES.settings.zhName}` }).click()
+    await notice.getByRole('link', { name: `前往${PAGES.settings.zhName}頁` }).click()
     await expect(page).toHaveURL(PAGES.settings.path)
 })
 
@@ -589,7 +589,7 @@ test('連不上伺服器時說明要重新開啟 Mimiji；重新開啟之後自�
     const notice = page.getByTestId('connection-notice')
     await expect(notice.getByText('連不上伺服器，Mimiji 可能已經關閉')).toBeVisible()
     await expect(notice.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toBeVisible()
-    await expect(notice.getByRole('link', { name: PAGES.tasks.zhName })).toHaveAttribute('href', PAGES.tasks.path)
+    await expect(notice.getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
     await expect(notice.getByRole('link', { name: PAGES.history.zhName })).toHaveAttribute('href', PAGES.history.path)
     await expect(page.getByText('連線中斷，連不上伺服器')).toBeVisible()
     await expect(page.getByText('轉錄中...')).toHaveCount(0)
@@ -615,15 +615,7 @@ test('整批沒有送出時，這批的檔案都標成失敗（#24 門檻 4）',
             close()
         },
     })
-    await openPage(page, PAGES.transcribe)
-    await page.getByLabel('供應商').selectOption('google')
-    await page.getByLabel('處理模式').selectOption('batch')
-
-    await addFiles(page, [
-        AUDIO, audioFile('interview.wav'),
-    ])
-    await expect(page.getByText('interview.wav')).toBeVisible()
-    await startTranscription(page)
+    await startBatchOfTwo(page)
 
     await expect(page.getByTestId('failure-notice').getByText('任務沒有送出')).toHaveCount(2)
     await expect(page.getByText('錯誤碼 SUBMIT_FAILED', { exact: true })).toHaveCount(2)
@@ -635,9 +627,7 @@ async function startBatchOfTwo(page) {
     await openPage(page, PAGES.transcribe)
     await page.getByLabel('供應商').selectOption('google')
     await page.getByLabel('處理模式').selectOption('batch')
-    await addFiles(page, [
-        AUDIO, audioFile('interview.wav'),
-    ])
+    await addFiles(page, [AUDIO, audioFile('interview.wav')])
     await expect(page.getByText('interview.wav')).toBeVisible()
     await startTranscription(page)
 }
@@ -746,7 +736,7 @@ test('批次上傳時連不上伺服器：說明要重新開啟 Mimiji；重新�
     const notices = page.getByTestId('connection-notice')
     await expect(notices.getByText('連不上伺服器，Mimiji 可能已經關閉')).toHaveCount(2)
     await expect(notices.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toHaveCount(2)
-    await expect(notices.first().getByRole('link', { name: PAGES.tasks.zhName })).toHaveAttribute('href', PAGES.tasks.path)
+    await expect(notices.first().getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
     await expect(page.getByText('連線中斷，連不上伺服器')).toHaveCount(2)
 
     restarted.open()
@@ -807,7 +797,7 @@ test('選的本機模型缺模型權重時，停用 Start 並指向設定頁', a
     await expect(startButton(page)).toBeDisabled()
     await expect(page.getByRole('button', { name: '改用 Gemini' })).toHaveCount(0)
 
-    await page.getByRole('link', { name: `到${PAGES.settings.zhName}下載` }).click()
+    await page.getByRole('link', { name: `到${PAGES.settings.zhName}頁下載` }).click()
     await expect(page).toHaveURL(PAGES.settings.path)
 })
 
@@ -851,7 +841,7 @@ test('缺模型權重：到設定頁下載完，從側欄回到轉錄頁（不�
     await expect(page.getByText(message)).toBeVisible()
     await expect(startButton(page)).toBeDisabled()
 
-    await page.getByRole('link', { name: `到${PAGES.settings.zhName}下載` }).click()
+    await page.getByRole('link', { name: `到${PAGES.settings.zhName}頁下載` }).click()
     await page.getByRole('button', { name: /下載模型權重/ }).click()
     await expect(page.getByRole('button', { name: /下載模型權重/ })).toHaveCount(0)
     await switchPage(page, PAGES.transcribe)
