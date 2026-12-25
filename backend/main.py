@@ -205,8 +205,11 @@ class _SPAStaticFiles(StaticFiles):
 
     換了版本，瀏覽器就要拿到那一版的畫面（#379）。不寫 Cache-Control 時，瀏覽器照檔案時間自己推算可以留
     多久，那段時間不問伺服器。/assets/ 是 Vite 建置的檔，檔名帶內容的雜湊，內容變了檔名就變，可以一直留著；
-    其他檔案（index.html、圖示）檔名不變，每次開這個網址都要問。按上一頁與還原上次的分頁時，瀏覽器不管 no-cache、
-    直接用手上的那一份，要重新整理才會換。
+    其他檔案（index.html、圖示）檔名不變，每次開這個網址都要問。
+
+    按上一頁與還原上次的分頁時，瀏覽器不管 no-cache、直接用手上的那一份，由前端提示使用者重新整理
+    （frontend/src/hooks/useVersionChanged.js）。no-store 會讓它們也來問，但是瀏覽器就不一定留著離開的那一頁：
+    離開 app 再按上一頁，選好的檔案、轉到一半的畫面會不見。
     """
 
     @staticmethod

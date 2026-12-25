@@ -5,8 +5,8 @@ import {
     readiness, reply, transcriptionMessages,
 } from './support/backend.js'
 import {
-    AUDIO, addAudio, addFiles, audioFile, fileInput, openPage, openResults, startButton, startTranscription, switchPage,
-    waitUntilDone,
+    AUDIO, addAudio, addFiles, audioFile, fileInput, openPage, openResults, showTab, startButton, startTranscription,
+    switchPage, waitUntilDone,
 } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
@@ -1275,15 +1275,6 @@ test('正在用電池時建議接上電源；接上電源之後不必重新整�
     await expect(page.getByText(ON_BATTERY)).toHaveCount(0)
     await expect(page.getByText(NO_GPU_USES_CPU)).toBeVisible()
 })
-
-/** 切到別的分頁（shown 是 false）或切回來：照瀏覽器的做法改 document 的可見狀態，送出 visibilitychange。 */
-async function showTab(page, shown) {
-    await page.evaluate((visible) => {
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') })
-        Object.defineProperty(document, 'hidden', { configurable: true, get: () => !visible })
-        document.dispatchEvent(new Event('visibilitychange'))
-    }, shown)
-}
 
 test('分頁看不到時不問電源狀態，切回分頁時馬上問（#410）', async ({ page, mockBackend }) => {
     // 每個請求都會在啟動器的黑色視窗印一行，CPU 轉錄常常跑好幾個小時：看不到的分頁不問
