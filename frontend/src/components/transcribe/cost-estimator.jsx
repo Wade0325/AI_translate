@@ -4,6 +4,7 @@ import { Typography, Button, Tooltip } from "antd"
 import { LoadingOutlined } from "@ant-design/icons"
 import { api } from "@/services/api"
 import { ReasonTooltip } from "@/components/disabled-reason"
+import { START_LABEL } from "@/constants/pages"
 
 const { Text } = Typography
 
@@ -118,7 +119,7 @@ export function CostEstimator({
                     icon={isSubmitting ? <LoadingOutlined /> : <Sparkles size={14} />}
                     style={{ flexShrink: 0 }}
                 >
-                    {isSubmitting ? "Processing..." : "Start"}
+                    {isSubmitting ? "Processing..." : START_LABEL}
                     {!isSubmitting && <ArrowRight size={14} />}
                 </Button>
             </ReasonTooltip>

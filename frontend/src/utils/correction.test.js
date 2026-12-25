@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { PAGES } from '../constants/pages';
 import { ApiError } from '../services/api';
-import { CORRECTION_PATH, PLAYBACK_RATES, correctionPath, unavailableMessage } from './correction';
+import { PLAYBACK_RATES, correctionPath, unavailableMessage } from './correction';
 
 describe('correctionPath：校正頁的網址帶任務 id', () => {
   it('重新整理或之後再開都是同一個網址', () => {
     expect(correctionPath('3f2a')).toBe('/correction/3f2a');
-    expect(CORRECTION_PATH).toBe('/correction/:taskUuid');
+    expect(PAGES.correction.path).toBe('/correction/:taskUuid');
   });
 });
 
@@ -20,7 +21,7 @@ describe('unavailableMessage：直接開不能校正的任務的網址時，畫�
 
   it.each([404, 400])('任務不存在（後端回 %s）時', (status) => {
     expect(unavailableMessage({ error: new ApiError(status, '找不到此任務紀錄') }))
-      .toBe('找不到這個任務，可能已經在 History 刪掉了。');
+      .toBe(`找不到這個任務，可能已經在 ${PAGES.history.name} 刪掉了。`);
   });
 
   it('讀不到（例如 app 沒在執行）時請使用者重新整理', () => {

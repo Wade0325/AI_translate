@@ -3,6 +3,10 @@ import { reply, transcriptionMessages } from './support/backend.js'
 import {
     MEETING, audioState, highlight, openCorrection, row, segment, serveAudio, transcript,
 } from './support/correction.js'
+import {
+    AUDIO, addFiles, correctionPage, openPage, openResults, startTranscription, waitUntilDone,
+} from './support/steps.js'
+import { PAGES } from '../src/constants/pages.js'
 
 test('History 只有能校正的任務有「校正」，點了開校正頁，網址帶任務 id', async ({ page, mockBackend }) => {
     const record = (task_uuid, original_filename, correctable) => ({
@@ -22,13 +26,13 @@ test('History 只有能校正的任務有「校正」，點了開校正頁，網
         },
     })
     await serveAudio(page, 20)
-    await page.goto('/history')
+    await openPage(page, PAGES.history)
 
     await expect(page.getByRole('row', { name: 'old.wav' }).getByRole('link', { name: '校正' })).toHaveCount(0)
     await page.getByRole('row', { name: 'meeting.wav' }).getByRole('link', { name: '校正' }).click()
 
-    await expect(page).toHaveURL(/\/correction\/task-1$/)
-    await expect(page.getByRole('heading', { name: '校正' })).toBeVisible()
+    await expect(page).toHaveURL(correctionPage('task-1').path)
+    await expect(page.getByRole('heading', { name: PAGES.correction.title })).toBeVisible()
     await expect(page.getByText('meeting.wav')).toBeVisible()
     await expect(page.locator('[data-index]')).toHaveCount(MEETING.length)
     await expect(row(page, '大家早安')).toContainText('00:00')
@@ -116,7 +120,7 @@ test('保留音檔已經不在時，播放列換成一句說明，文字照樣�
     const backend = await mockBackend({
         routes: { 'GET /transcripts/task-1': transcript('task-1', fromZero, { audio_available: false }) },
     })
-    await page.goto('/correction/task-1')
+    await openPage(page, correctionPage('task-1'))
 
     await expect(page.getByRole('status')).toHaveText('保留音檔已經不在，無法播放；文字照樣可以校正')
     await expect(page.getByRole('button', { name: '播放' })).toHaveCount(0)
@@ -144,7 +148,7 @@ test('打開之後保留音檔才讀不到時，播放列也換成一句說明',
 
 test.describe('直接開不能校正的任務的網址：寫一句說明，不出錯', () => {
     for (const [name, response, message] of [
-        ['任務不存在', reply(404, { detail: '找不到此任務紀錄' }), '找不到這個任務，可能已經在 History 刪掉了。'],
+        ['任務不存在', reply(404, { detail: '找不到此任務紀錄' }), `找不到這個任務，可能已經在 ${PAGES.history.name} 刪掉了。`],
         ['還沒完成', transcript('task-1', [], { status: 'PROCESSING', correctable: false, uncorrectable_reason: 'not_completed' }),
             '這個任務還沒完成，完成之後才能校正。'],
         ['沒有片段', transcript('task-1', [], { correctable: false, uncorrectable_reason: 'no_segments' }),
@@ -154,12 +158,12 @@ test.describe('直接開不能校正的任務的網址：寫一句說明，不�
     ]) {
         test(name, async ({ page, mockBackend }) => {
             await mockBackend({ routes: { 'GET /transcripts/task-1': response } })
-            await page.goto('/correction/task-1')
+            await openPage(page, correctionPage('task-1'))
 
             await expect(page.getByText(message)).toBeVisible()
             await expect(page.locator('[data-index]')).toHaveCount(0)
             await expect(page.locator('audio')).toHaveCount(0)
-            await expect(page.getByRole('link', { name: '回到 History' })).toBeVisible()
+            await expect(page.getByRole('link', { name: `回到 ${PAGES.history.name}` })).toBeVisible()
         })
     }
 })
@@ -215,17 +219,15 @@ test('Result 頁完成的檔案卡有「校正」；回上一頁時這次完成�
         },
     })
     await serveAudio(page, 20)
-    await page.goto('/transcribe')
+    await openPage(page, PAGES.transcribe)
     await page.getByLabel('供應商').selectOption('local')
-    await page.locator('.ant-upload input[type=file]').setInputFiles([
-        { name: 'meeting.wav', mimeType: 'audio/wav', buffer: Buffer.from('RIFF0000WAVE') },
-    ])
-    await page.getByRole('button', { name: 'Start' }).click()
-    await expect(page.getByText('轉錄完成')).toBeVisible()
-    await page.getByRole('link', { name: 'Result Viewer' }).click()
+    await addFiles(page, AUDIO)
+    await startTranscription(page)
+    await waitUntilDone(page)
+    await openResults(page)
 
     await page.getByRole('link', { name: '校正' }).click()
-    await expect(page).toHaveURL(/\/correction\/task-1$/)
+    await expect(page).toHaveURL(correctionPage('task-1').path)
     await expect(row(page, '大家早安')).toBeVisible()
 
     await page.goBack()

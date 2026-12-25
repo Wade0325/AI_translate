@@ -10,6 +10,7 @@ import {
     Loader2,
 } from "lucide-react"
 import { downloadFormats } from "@/constants/downloadFormats"
+import { PAGES } from "@/constants/pages"
 import { TASK_STATUS } from "@/constants/taskStatus"
 import { TailLossSummary } from "@/components/TailLossNotice"
 import { formatDateTime, formatElapsed } from "@/utils/formatters"
@@ -173,7 +174,7 @@ export default function TaskCard({
                     )}
                     <Popconfirm
                         title="確定要歸檔此任務？"
-                        description="歸檔後可在 History 頁面查看紀錄"
+                        description={`歸檔後可在 ${PAGES.history.name} 頁面查看紀錄`}
                         onConfirm={(e) => { e?.stopPropagation(); onDismiss() }}
                         onCancel={(e) => e?.stopPropagation()}
                         okText="確定"

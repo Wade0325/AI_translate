@@ -19,6 +19,7 @@
  */
 
 import { downloadFormats } from '../constants/downloadFormats';
+import { PAGES } from '../constants/pages';
 import { TASK_STATUS } from '../constants/taskStatus';
 import { applyFileResult } from './fileResult';
 
@@ -70,7 +71,7 @@ async function endedTask(file, api) {
         message: {
           ...message,
           // 取不回轉錄結果時檔案卡沒有東西可以預覽、下載；批次完成時也是請使用者到 History 頁面下載
-          status_text: transcripts ? '任務完成' : '任務完成，結果請到 History 頁面下載',
+          status_text: transcripts ? '任務完成' : `任務完成，結果請到 ${PAGES.history.name} 頁面下載`,
           result: {
             transcripts,
             tokens_used: record.total_tokens,
