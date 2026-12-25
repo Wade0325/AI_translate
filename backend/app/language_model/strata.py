@@ -1,12 +1,13 @@
 """語言模型的轉接器：`Strata <https://github.com/Niko1221/Strata>`_，跑在使用者自己的電腦上。
 
-提問走 OpenAI 相容的介面；讓出顯示卡不在那個介面裡，用 Strata 自己的 ``POST /unload``。下面的做法照它的原始碼
+問它走 OpenAI 相容的介面；讓出顯示卡不在那個介面裡，用 Strata 自己的 ``POST /unload``。下面的做法照它的原始碼
 （v0.2.30，terminal/serve/）：
 
-- 提問會讓它載入模型（81～86 秒），問有沒有開不會。一次收完的提問，寫完之前沒有任何回應。
+- 問它會讓它載入語言模型（81～86 秒），問有沒有開不會。一次收完的回覆，寫完之前沒有任何回應。
 - 固定的格式只寫進提示詞，寫完才檢查；不合格時回 502，不會自己重問。
-- 正在回答、有提問排隊或正在載入模型時，請它讓出會收到 409，不會打斷它們。引擎的行程結束之後才回「讓出了」。
+- 正在回覆、有請求排隊或正在載入時，請它讓出會收到 409，不會打斷它們。引擎的行程結束之後才回「讓出了」。
 - 用戶端斷線時，它在半秒內停止產生。
+- 剛打開時，預設先載入完才開始聽埠：那段時間和沒有開一樣，連不上。
 
 它的回應，以及 httpx 與 pydantic 的例外，都可能帶著會議的內容：離開這個模組之前都換成固定的句子，日誌也只寫
 固定的句子。
@@ -24,14 +25,14 @@ import httpx
 
 from app.core.error_codes import ErrorCode, TaskFailedError
 from app.language_model import (
-    A, Answer, LanguageModelCancelled, LanguageModelNotOpen, LanguageModelNotReleased, Message)
+    Format, LanguageModelCancelled, LanguageModelNotOpen, LanguageModelNotReleased, Message, Reply)
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 T = TypeVar("T")
 
-# ── 提問 ──
+# ── 問一次 ──
 
 SAMPLING = {
     "temperature": 0.7,
@@ -48,10 +49,10 @@ SAMPLING = {
 本來就會重複。"""
 
 MAX_TOKENS = 8192
-"""一次回答最多寫幾個 token：寫到停不下來時，到這裡為止。"""
+"""一次回覆最多寫幾個 token：寫到停不下來時，到這裡為止。"""
 
 SEEDS = (1, 2)
-"""第一次問與重問用的亂數種子。沒給種子時 Strata 固定用 0，照原樣重問幾乎會拿到同一份答案。"""
+"""第一次問與重問用的亂數種子。沒給種子時 Strata 固定用 0，照原樣重問幾乎會拿到同一份回覆。"""
 
 # ── 等多久（秒）──
 
@@ -60,11 +61,11 @@ CONNECT_SECONDS = 0.5
 
 位址寫 ``localhost`` 時先試 ``::1``、0.25 秒後加試 ``127.0.0.1``，兩個位址合起來等這麼久；要比 0.25 秒長。"""
 
-ANSWER_SECONDS = 600
-"""送出提問之後的上限：從載入模型、讀完提問到寫完回答，中間都沒有任何回應。"""
+REPLY_SECONDS = 600
+"""送出請求之後的上限：從載入語言模型、讀完請求到寫完回覆，中間都沒有任何回應。"""
 
 IS_OPEN_SECONDS = 5
-"""問「有沒有開」時，連上之後的上限；它正在回答別的提問時照樣馬上回應。"""
+"""問「有沒有開」時，連上之後的上限；它正在處理別的請求時照樣馬上回應。"""
 
 UNLOAD_SECONDS = 90
 """每一次請它讓出，連上之後的上限。它收下之後最久要 67 秒：結束引擎 45 秒，再結束圖片的部分 20 秒，加上收尾 2 秒。
@@ -91,33 +92,33 @@ class StrataLanguageModel:
         self._model = model
         self._transport = transport
 
-    def ask(self, messages: Sequence[Message], answer_type: type[A], *,
-            cancelled: Callable[[], bool]) -> Answer[A]:
-        question = self._question(messages, answer_type)
+    def ask(self, messages: Sequence[Message], reply_format: type[Format], *,
+            cancelled: Callable[[], bool]) -> Reply[Format]:
+        request = self._chat_request(messages, reply_format)
         for seed in SEEDS:
-            response = _run(self._post("/v1/chat/completions", {**question, "seed": seed},
-                                       ANSWER_SECONDS), cancelled)
-            answer = _checked(response, answer_type)
-            if answer is not None:
-                return answer
+            response = _run(self._post("/v1/chat/completions", {**request, "seed": seed},
+                                       REPLY_SECONDS), cancelled)
+            reply = _checked(response, reply_format)
+            if reply is not None:
+                return reply
             if seed != SEEDS[-1]:
-                logger.warning("語言模型的回答格式不對，重問一次")
+                logger.warning("語言模型回覆的格式不對，重問一次")
         raise TaskFailedError(ErrorCode.LANGUAGE_MODEL_BAD_ANSWER, "重問一次，格式還是不對")
 
     def is_open(self) -> bool:
-        return asyncio.run(self._answers())
+        return asyncio.run(self._responds())
 
     def release(self, *, cancelled: Callable[[], bool]) -> None:
         with suppress(LanguageModelCancelled):
             _run(self._until_released(), cancelled)
 
-    def _question(self, messages: Sequence[Message], answer_type: type[A]) -> dict[str, Any]:
+    def _chat_request(self, messages: Sequence[Message], reply_format: type[Format]) -> dict[str, Any]:
         return {
             **({"model": self._model} if self._model else {}),
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "answer", "schema": answer_type.model_json_schema()},
+                "json_schema": {"name": "reply", "schema": reply_format.model_json_schema()},
             },
             "reasoning_effort": "none",
             **SAMPLING,
@@ -125,7 +126,7 @@ class StrataLanguageModel:
             "stream": False,
         }
 
-    async def _answers(self) -> bool:
+    async def _responds(self) -> bool:
         async with self._client(IS_OPEN_SECONDS) as client:
             try:
                 await client.get("/v1/models")
@@ -173,7 +174,10 @@ class StrataLanguageModel:
                 failure = _failed(f"{seconds:g} 秒沒有回應")
             except httpx.HTTPError:
                 failure = _failed("連線中斷")
-        # 在 except 外面拋，httpx 的例外才不會接在後面一起寫進日誌
+            except Exception as e:
+                # 例如有字寫不成 UTF-8：例外帶著整份請求
+                failure = _failed(f"送不出去（{type(e).__name__}）")
+        # 在 except 外面拋，原本的例外才不會接在後面一起寫進日誌
         raise failure
 
     def _client(self, seconds: float) -> httpx.AsyncClient:
@@ -213,8 +217,8 @@ async def _until_cancelled(work: Coroutine[Any, Any, T], cancelled: Callable[[],
 _SETTINGS_REFUSED = (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN, httpx.codes.NOT_FOUND)
 
 
-def _checked(response: httpx.Response, answer_type: type[A]) -> Optional[Answer[A]]:
-    """回應裡的回答；格式不合格時是 None（Strata 自己檢查不過時回 502）。
+def _checked(response: httpx.Response, reply_format: type[Format]) -> Optional[Reply[Format]]:
+    """回應裡的回覆；格式不合格時是 None（Strata 自己檢查不過時回 502）。
 
     Raises:
         TaskFailedError: 對方回報錯誤，或回應不是 OpenAI 相容的樣子。
@@ -226,26 +230,26 @@ def _checked(response: httpx.Response, answer_type: type[A]) -> Optional[Answer[
         raise TaskFailedError(ErrorCode.LANGUAGE_MODEL_SETTINGS, f"HTTP {status}")
     if status != httpx.codes.OK:
         raise _failed(f"HTTP {status}")
-    reply = _read(response)
-    if reply is None:
+    written = _read(response)
+    if written is None:
         raise _failed(_UNREADABLE)
-    raw, model = reply
+    raw, model = written
     try:
-        value = answer_type.model_validate_json(raw)
+        value = reply_format.model_validate_json(raw)
     except Exception:
         # 不只 ValidationError：格式裡自己寫的檢查可能拋別的例外，原文一樣帶著會議的內容
         return None
-    return Answer(value, raw, model)
+    return Reply(value, raw, model)
 
 
 _UNREADABLE = "看不懂它的回應"
 
 
 def _read(response: httpx.Response) -> Optional[tuple[str, str]]:
-    """OpenAI 相容的回應裡，語言模型寫的內容與模型名稱；不是這種回應時是 None。"""
+    """OpenAI 相容的回應裡，語言模型寫的內容與它的名稱；不是這種回應時是 None。"""
     try:
-        reply = response.json()
-        return reply["choices"][0]["message"]["content"] or "", str(reply["model"])
+        body = response.json()
+        return body["choices"][0]["message"]["content"] or "", str(body["model"])
     except (ValueError, LookupError, TypeError):
         return None
 

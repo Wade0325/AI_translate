@@ -398,6 +398,6 @@ def fake_language_model(no_real_language_model, monkeypatch):
     previous = language_model.use(model)
     yield model
     if model.hold is not None:
-        # 放行還停著的提問與讓出，worker 執行緒才結束得了
+        # 放行還停著的請求，worker 執行緒才結束得了
         model.hold.set()
     language_model.use(previous)

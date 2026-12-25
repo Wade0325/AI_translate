@@ -2,7 +2,8 @@
 
 例外在這裡、而且只在這裡對應成錯誤碼（:func:`describe`）：任務生命週期記下失敗、分段轉錄把供應商的
 例外換成失敗的轉錄結果、批次讓一個檔案失敗、端點拒絕請求，都經過它。不是例外的失敗（供應商回應了，
-卻沒有轉錄結果，例如 Gemini 擋下了內容）由寫失敗結果的地方在轉錄結果的 ``error_code`` 寫明。
+卻沒有轉錄結果，例如 Gemini 擋下了內容）由寫失敗結果的地方在轉錄結果的 ``error_code`` 寫明。語言模型的
+例外可能帶著會議的內容，不會走到這裡：它的轉接器先歸類好，拋的是 :class:`TaskFailedError`。
 
 錯誤碼和細節一起記進任務紀錄（``error_code``、``error_message``），也隨失敗的狀態廣播送給畫面；畫面
 照錯誤碼顯示中文的原因與下一步（``frontend/src/constants/errorCodes.js``），細節放在下面，使用者回報
@@ -74,11 +75,11 @@ class ErrorCode(StrEnum):
     用顯卡時 MOSS 也先載入這台電腦的記憶體，再搬到顯卡。"""
     # ── 語言模型 ──
     LANGUAGE_MODEL_SETTINGS = "LANGUAGE_MODEL_SETTINGS"
-    """語言模型的位址或模型名稱不對，或語言模型的程式要金鑰（HTTP 401、403、404）。"""
+    """語言模型的位址或名稱不對，或它的程式要金鑰（HTTP 401、403、404）。"""
     LANGUAGE_MODEL_BAD_ANSWER = "LANGUAGE_MODEL_BAD_ANSWER"
-    """語言模型的回答不合要求的格式，重問一次還是不合。"""
+    """語言模型的回覆不合要求的格式，重問一次還是不合。"""
     LANGUAGE_MODEL_FAILED = "LANGUAGE_MODEL_FAILED"
-    """語言模型沒有答完：它的程式回報錯誤、太久沒有回應，或答到一半斷線。"""
+    """語言模型沒有回覆完：它的程式回報錯誤、太久沒有回應，或回覆到一半斷線。"""
     # ── 音檔與轉錄結果 ──
     AUDIO_UNREADABLE = "AUDIO_UNREADABLE"
     """讀不出、切不開音檔，或供應商處理不了上傳的音檔。"""

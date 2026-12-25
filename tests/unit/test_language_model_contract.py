@@ -32,13 +32,13 @@ class KnownMinutes(BaseModel):
 
 GOOD = '{"summary": "預算下週再談"}'
 BAD = '{"title": "欄位不對"}'
-QUESTION = [Message("user", "整理")]
+MESSAGES = [Message("user", "整理")]
 
 
 class Strata:
     """接上假傳輸的 Strata 轉接器。"""
 
-    def answering(self, *steps):
+    def replying(self, *steps):
         return FakeStrata(*(httpx.ReadError("") if step is BREAKS else chat_reply(step)
                             for step in steps)).model()
 
@@ -47,6 +47,10 @@ class Strata:
 
     def not_responding(self):
         return SilentStrata().model()
+
+    def closed_while_replying(self):
+        """語言模型，以及問它時給的 ``cancelled``：假的靠它在回覆到一半時關掉。"""
+        return FakeStrata(httpx.ReadError("")).model(), never
 
     def letting_go(self):
         return FakeStrata(RELEASED).model()
@@ -58,7 +62,7 @@ class Strata:
 class Fake:
     """假的語言模型。"""
 
-    def answering(self, *steps):
+    def replying(self, *steps):
         return FakeLanguageModel(steps)
 
     def not_open(self):
@@ -70,6 +74,18 @@ class Fake:
         model = FakeLanguageModel()
         model.hang()
         return model
+
+    def closed_while_replying(self):
+        model = FakeLanguageModel([GOOD])
+        model.hang()
+        looks = itertools.count()
+
+        def close_at_the_second_look() -> bool:
+            if next(looks):
+                model.opened = False
+            return False
+
+        return model, close_at_the_second_look
 
     def letting_go(self):
         return FakeLanguageModel()
@@ -98,17 +114,17 @@ def soon():
 # ── 問一次 ──────────────────────────────────────────────────────────────
 
 
-def test_an_answer_in_the_asked_format(language_model):
-    answer = language_model.answering(GOOD).ask(QUESTION, Minutes, cancelled=never)
+def test_a_reply_in_the_asked_format(language_model):
+    reply = language_model.replying(GOOD).ask(MESSAGES, Minutes, cancelled=never)
 
-    assert answer.value == Minutes(summary="預算下週再談")
-    assert answer.raw == GOOD
-    assert answer.model
+    assert reply.value == Minutes(summary="預算下週再談")
+    assert reply.raw == GOOD
+    assert reply.model
 
 
 def test_a_wrong_format_is_asked_for_once_more(language_model):
-    model = language_model.answering(BAD, GOOD, GOOD)
-    assert model.ask(QUESTION, Minutes, cancelled=never).raw == GOOD
+    model = language_model.replying(BAD, GOOD, GOOD)
+    assert model.ask(MESSAGES, Minutes, cancelled=never).raw == GOOD
 
 
 @pytest.mark.parametrize("steps, code", [
@@ -118,30 +134,37 @@ def test_a_wrong_format_is_asked_for_once_more(language_model):
 ])
 def test_failures_carry_the_language_models_own_codes(language_model, steps, code):
     with pytest.raises(TaskFailedError) as failed:
-        language_model.answering(*steps).ask(QUESTION, Minutes, cancelled=never)
+        language_model.replying(*steps).ask(MESSAGES, Minutes, cancelled=never)
     assert failed.value.failure.code == code
 
 
-def test_a_check_that_breaks_on_the_answer_counts_as_a_wrong_format(language_model):
+def test_a_check_that_breaks_on_the_reply_counts_as_a_wrong_format(language_model):
     unknown = '{"summary": "王小明說預算改成八十萬"}'
 
-    assert language_model.answering(unknown, GOOD).ask(
-        QUESTION, KnownMinutes, cancelled=never).raw == GOOD
+    assert language_model.replying(unknown, GOOD).ask(
+        MESSAGES, KnownMinutes, cancelled=never).raw == GOOD
     with pytest.raises(TaskFailedError) as failed:
-        language_model.answering(unknown, unknown).ask(QUESTION, KnownMinutes, cancelled=never)
+        language_model.replying(unknown, unknown).ask(MESSAGES, KnownMinutes, cancelled=never)
     assert failed.value.failure.code == ErrorCode.LANGUAGE_MODEL_BAD_ANSWER
 
 
 def test_asking_while_it_is_not_open(language_model):
     with pytest.raises(LanguageModelNotOpen):
-        language_model.not_open().ask(QUESTION, Minutes, cancelled=never)
+        language_model.not_open().ask(MESSAGES, Minutes, cancelled=never)
 
 
-def test_cancelling_a_question(language_model):
+def test_closing_it_while_it_replies_is_a_failure(language_model):
+    model, cancelled = language_model.closed_while_replying()
+    with pytest.raises(TaskFailedError) as failed:
+        model.ask(MESSAGES, Minutes, cancelled=cancelled)
+    assert failed.value.failure.code == ErrorCode.LANGUAGE_MODEL_FAILED
+
+
+def test_cancelling_a_request(language_model):
     with pytest.raises(LanguageModelCancelled):
-        language_model.answering(GOOD).ask(QUESTION, Minutes, cancelled=lambda: True)
+        language_model.replying(GOOD).ask(MESSAGES, Minutes, cancelled=lambda: True)
     with pytest.raises(LanguageModelCancelled):
-        language_model.not_responding().ask(QUESTION, Minutes, cancelled=soon())
+        language_model.not_responding().ask(MESSAGES, Minutes, cancelled=soon())
 
 
 # ── 有沒有開、讓出 ──────────────────────────────────────────────────────

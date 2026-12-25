@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 
 import app.tasks.transcribe_core  # noqa: F401  app_log 只接得到 fixture 啟動前已經建立的 logger
+from app import language_model
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
@@ -29,10 +30,10 @@ SECRET = "王小明說預算改成八十萬"
 
 @pytest.fixture
 def loaded(fake_language_model, fake):
-    """語言模型開著、模型在顯示卡上；假供應商收到音檔時記下那時它還在不在。"""
+    """語言模型開著、佔著顯示卡；假供應商收到音檔時記下那時它還在不在。"""
     fake_language_model.loaded = True
     fake.script = list(SCRIPT)
-    fake.examine = lambda _audio: "模型還在顯示卡上" if fake_language_model.loaded else "顯示卡空出來了"
+    fake.examine = lambda _audio: "語言模型還在顯示卡上" if fake_language_model.loaded else "顯示卡空出來了"
     return fake_language_model
 
 
@@ -109,9 +110,13 @@ def test_a_language_model_that_does_not_let_go_does_not_stop_the_task(api, fake,
     assert "正在使用中，等了 300 秒" in line and "照樣轉錄" in line
 
 
+@pytest.mark.parametrize("breaks", ["release", "current"])
 def test_an_unexpected_error_does_not_stop_the_task_and_its_text_is_not_logged(
-        api, fake, loaded, app_log):
-    loaded.release_error = RuntimeError(SECRET)
+        api, fake, loaded, app_log, monkeypatch, breaks):
+    def broken(*_, **__):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(loaded if breaks == "release" else language_model, breaks, broken)
 
     end = run(api, "uid-release-broken")
 
@@ -133,6 +138,19 @@ def test_a_task_cancelled_while_waiting_for_the_card_never_starts(api, fake, loa
 
     assert task_record(db_session, task_uuid).status == TaskStatus.CANCELLED
     assert (fake.opened, fake.calls) == (0, [])
+
+
+def test_closing_the_language_model_frees_the_card(api, fake, loaded):
+    loaded.hang()
+    filename = upload(api)
+    with api.websocket_connect("/api/v1/ws/uid-release-closed") as ws:
+        submit(ws, filename)
+        assert loaded.waiting.wait(TIMEOUT)
+        loaded.opened = False
+        end = receive_until(ws, *ENDED)[-1]
+
+    assert end["status_code"] == TaskStatus.COMPLETED
+    assert fake.examined == ["顯示卡空出來了"]
 
 
 def test_waiting_for_the_card_is_not_processing_time(api, fake, loaded, db_session):

@@ -28,7 +28,7 @@ SECRET = "王小明說預算改成八十萬"
 
 
 class Minutes(BaseModel):
-    """測試要的回答格式。"""
+    """測試要的回覆格式。"""
     summary: str
     count: int
 
@@ -41,16 +41,16 @@ def never() -> bool:
 # ── 問一次 ──────────────────────────────────────────────────────────────
 
 
-def test_a_question_comes_back_as_the_checked_answer():
+def test_asking_returns_the_checked_reply():
     raw = json.dumps({"summary": SECRET, "count": 2}, ensure_ascii=False)
     server = FakeStrata(chat_reply(raw))
 
-    answer = server.model().ask(
+    reply = server.model().ask(
         [Message("system", "整理會議"), Message("user", SECRET)], Minutes, cancelled=never)
 
-    assert answer.value == Minutes(summary=SECRET, count=2)
-    assert answer.raw == raw
-    assert answer.model == "qwen4-35b-a3b"
+    assert reply.value == Minutes(summary=SECRET, count=2)
+    assert reply.raw == raw
+    assert reply.model == "qwen4-35b-a3b"
     [request] = server.requests
     assert (request.method, str(request.url)) == ("POST", f"{ADDRESS}/v1/chat/completions")
     assert server.bodies[0]["messages"] == [{"role": "system", "content": "整理會議"},
@@ -103,20 +103,20 @@ BAD_FORMAT = [
 
 
 @pytest.mark.parametrize("bad", BAD_FORMAT)
-def test_an_answer_in_the_wrong_format_is_asked_for_once_more(bad):
+def test_a_reply_in_the_wrong_format_is_asked_for_once_more(bad):
     server = FakeStrata(bad, chat_reply(GOOD))
 
-    answer = server.model().ask([Message("user", "整理")], Minutes, cancelled=never)
+    reply = server.model().ask([Message("user", "整理")], Minutes, cancelled=never)
 
-    assert answer.value == Minutes(summary="好", count=1)
+    assert reply.value == Minutes(summary="好", count=1)
     first, second = server.bodies
-    # 種子要換：沒給種子時 Strata 固定用 0，照原樣重問幾乎會拿到同一份答案
+    # 種子要換：沒給種子時 Strata 固定用 0，照原樣重問幾乎會拿到同一份回覆
     assert (first.pop("seed"), second.pop("seed")) == (1, 2)
     assert first == second
 
 
 @pytest.mark.parametrize("bad", BAD_FORMAT)
-def test_a_second_answer_in_the_wrong_format_is_a_failure_with_its_own_code(bad):
+def test_a_second_reply_in_the_wrong_format_is_a_failure_with_its_own_code(bad):
     server = FakeStrata(bad)
 
     with pytest.raises(TaskFailedError) as failed:
@@ -137,7 +137,7 @@ def test_asking_while_the_language_model_is_not_open_is_a_state_to_wait_in(refus
 
 
 @pytest.mark.parametrize("reply, code, detail", [
-    # 位址或模型名稱不對，或對方要金鑰
+    # 位址或名稱不對，或對方要金鑰
     (error_reply(401, SECRET), ErrorCode.LANGUAGE_MODEL_SETTINGS, "HTTP 401"),
     (error_reply(403, SECRET), ErrorCode.LANGUAGE_MODEL_SETTINGS, "HTTP 403"),
     (error_reply(404, SECRET), ErrorCode.LANGUAGE_MODEL_SETTINGS, "HTTP 404"),
@@ -146,7 +146,7 @@ def test_asking_while_the_language_model_is_not_open_is_a_state_to_wait_in(refus
     (error_reply(429, SECRET), ErrorCode.LANGUAGE_MODEL_FAILED, "HTTP 429"),
     (error_reply(500, SECRET), ErrorCode.LANGUAGE_MODEL_FAILED, "HTTP 500"),
     (error_reply(503, SECRET), ErrorCode.LANGUAGE_MODEL_FAILED, "HTTP 503"),
-    # 太久沒有回應、答到一半斷線
+    # 太久沒有回應、回覆到一半斷線
     (httpx.ReadTimeout(SECRET), ErrorCode.LANGUAGE_MODEL_FAILED, "600 秒沒有回應"),
     (httpx.ReadError(SECRET), ErrorCode.LANGUAGE_MODEL_FAILED, "連線中斷"),
     (httpx.RemoteProtocolError(SECRET), ErrorCode.LANGUAGE_MODEL_FAILED, "連線中斷"),
@@ -172,10 +172,11 @@ def test_other_failures_have_their_own_code_and_are_not_retried_here(reply, code
     chat_reply(json.dumps({"summary": SECRET, "count": 1})),
     chat_reply(f"好的，{SECRET}"),
     chat_reply(json.dumps({"summary": "好", "count": SECRET})),
-    error_reply(502, SECRET), error_reply(404, SECRET), error_reply(500, SECRET), (200, {"answer": SECRET}), (200, SECRET),
+    error_reply(502, SECRET), error_reply(404, SECRET), error_reply(500, SECRET),
+    (200, {"answer": SECRET}), (200, SECRET),
     httpx.ConnectError(SECRET), httpx.ReadTimeout(SECRET), httpx.ReadError(SECRET),
 ])
-def test_what_is_asked_and_answered_never_reaches_the_log_or_an_exception(reply, app_log):
+def test_what_is_sent_and_replied_never_reaches_the_log_or_an_exception(reply, app_log):
     seen = ""
     try:
         FakeStrata(reply).model().ask([Message("user", SECRET)], Minutes, cancelled=never)
@@ -187,13 +188,24 @@ def test_what_is_asked_and_answered_never_reaches_the_log_or_an_exception(reply,
     assert SECRET not in "\n".join(app_log)
 
 
-def test_an_answer_or_a_message_written_to_the_log_does_not_show_its_content():
+def test_an_exception_about_a_message_that_cannot_be_sent_does_not_carry_it():
+    # 不成對的代理字元寫不成 UTF-8，Python 的例外帶著整份請求
+    with pytest.raises(TaskFailedError) as failed:
+        FakeStrata(chat_reply(GOOD)).model().ask(
+            [Message("user", SECRET + "\ud83d")], Minutes, cancelled=never)
+
+    assert describe(failed.value).code == ErrorCode.LANGUAGE_MODEL_FAILED
+    assert failed.value.__cause__ is None and failed.value.__context__ is None
+    assert SECRET not in repr(failed.value)
+
+
+def test_a_reply_or_a_message_written_to_the_log_does_not_show_its_content():
     message = Message("user", SECRET)
     raw = json.dumps({"summary": SECRET, "count": 1}, ensure_ascii=False)
-    answer = FakeStrata(chat_reply(raw)).model().ask([message], Minutes, cancelled=never)
+    reply = FakeStrata(chat_reply(raw)).model().ask([message], Minutes, cancelled=never)
 
-    assert SECRET not in f"{message} {message!r} {answer} {answer!r} {[message, answer]}"
-    assert "qwen4-35b-a3b" in repr(answer)
+    assert SECRET not in f"{message} {message!r} {reply} {reply!r} {[message, reply]}"
+    assert "qwen4-35b-a3b" in repr(reply)
 
 
 def test_asking_once_more_is_written_to_the_log(app_log):
@@ -207,7 +219,7 @@ def test_asking_once_more_is_written_to_the_log(app_log):
 # ── 取消 ────────────────────────────────────────────────────────────────
 
 
-def test_cancelling_while_waiting_for_the_answer_drops_the_request_at_once():
+def test_cancelling_while_waiting_for_the_reply_drops_the_request_at_once():
     server = SilentStrata()
     started = time.monotonic()
 
@@ -238,7 +250,7 @@ def test_an_error_while_the_request_is_dropped_is_not_written_to_the_log(caplog)
     assert caplog.text == ""
 
 
-def test_a_question_cancelled_beforehand_is_never_sent():
+def test_a_request_cancelled_beforehand_is_never_sent():
     server = FakeStrata(chat_reply(GOOD))
 
     with pytest.raises(LanguageModelCancelled):
@@ -247,7 +259,7 @@ def test_a_question_cancelled_beforehand_is_never_sent():
     assert server.requests == []
 
 
-def test_cancelling_after_a_bad_answer_does_not_ask_again():
+def test_cancelling_after_a_bad_reply_does_not_ask_again():
     server = FakeStrata(chat_reply("不是 JSON"))
 
     with pytest.raises(LanguageModelCancelled):
@@ -288,12 +300,12 @@ def test_the_address_may_end_in_the_openai_path(address):
         f"{ADDRESS}/unload", f"{ADDRESS}/v1/chat/completions"]
 
 
-def test_the_answer_may_take_minutes_but_connecting_may_not():
+def test_the_reply_may_take_minutes_but_connecting_may_not():
     server = FakeStrata(chat_reply(GOOD))
     server.model().ask([Message("user", "整理")], Minutes, cancelled=never)
 
     limits = server.requests[0].extensions["timeout"]
-    # 載入模型要 81～86 秒，之後才開始讀提問、寫回答，中間沒有任何回應
+    # 載入語言模型要 81～86 秒，之後才開始讀請求、寫回覆，中間沒有任何回應
     assert limits["read"] >= 5 * 60
     # Windows 連一個沒有人聽的埠，約兩秒才被拒絕
     assert limits["connect"] <= 0.5
@@ -343,12 +355,12 @@ def test_a_redirect_is_not_followed():
     (200, {"object": "list", "data": [{"id": "qwen4-35b-a3b", "status": {"value": "unloaded"}}]}),
     error_reply(401, SECRET),
 ])
-def test_any_answer_from_the_program_means_it_is_open(reply):
+def test_any_response_from_the_program_means_it_is_open(reply):
     server = FakeStrata(reply)
 
     assert server.model().is_open()
 
-    # 只問這一個：Strata 的文件寫明它不會載入模型（docs/DETAILS.md 的 Metadata）
+    # 只問這一個：Strata 的文件寫明它不會載入語言模型（docs/DETAILS.md 的 Metadata）
     [request] = server.requests
     assert (request.method, str(request.url)) == ("GET", f"{ADDRESS}/v1/models")
 
@@ -357,7 +369,7 @@ def test_any_answer_from_the_program_means_it_is_open(reply):
     httpx.ConnectError(SECRET), httpx.ConnectTimeout(SECRET), httpx.ReadTimeout(SECRET),
     httpx.RemoteProtocolError(SECRET),
 ])
-def test_no_answer_from_the_program_means_it_is_not_open(silent):
+def test_no_response_from_the_program_means_it_is_not_open(silent):
     assert not FakeStrata(silent).model().is_open()
 
 
@@ -398,7 +410,7 @@ def test_the_release_request_is_one_strata_accepts():
     server.model().release(cancelled=never)
 
     [request] = server.requests
-    # 不帶 ?wait=：wait=1 是等 300 秒，而且我們斷線之後它還會繼續等，再把模型卸掉
+    # 不帶 ?wait=：wait=1 是等 300 秒，而且我們斷線之後它還會繼續等，再把語言模型卸掉
     assert (request.method, str(request.url)) == ("POST", f"{ADDRESS}/unload")
     # 不是 JSON 時 Strata 回 415（server.py 的 _own_page）
     assert request.headers["content-type"] == "application/json"

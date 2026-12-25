@@ -16,16 +16,16 @@ from app.language_model.strata import StrataLanguageModel
 
 ADDRESS = "http://127.0.0.1:8080"
 
-Reply = Union[tuple[int, Any], tuple[int, Any, dict[str, str]]]
+HttpReply = Union[tuple[int, Any], tuple[int, Any, dict[str, str]]]
 """一個回應：HTTP 狀態碼、內容（字串照原樣，其他寫成 JSON），以及要加的標頭。"""
 
-RELEASED: Reply = (200, {"status": "unloaded"})
-BUSY: Reply = (409, {"status": "busy"})
-"""正在回答、有提問在排隊，或正在載入模型：不會打斷它們（server.py 的 unload）。"""
+RELEASED: HttpReply = (200, {"status": "unloaded"})
+BUSY: HttpReply = (409, {"status": "busy"})
+"""正在回覆、有請求在排隊，或正在載入：不會打斷它們（server.py 的 unload）。"""
 
 
-def chat_reply(content: str) -> Reply:
-    """回答了一次提問（server_parts/openai_api.py 的 openai_collect）。"""
+def chat_reply(content: str) -> HttpReply:
+    """回覆了一次請求（server_parts/openai_api.py 的 openai_collect）。"""
     return 200, {
         "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": "qwen4-35b-a3b",
         "choices": [{"index": 0, "message": {"role": "assistant", "content": content},
@@ -33,13 +33,13 @@ def chat_reply(content: str) -> Reply:
         "usage": {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17}}
 
 
-def error_reply(status: int, message: str) -> Reply:
+def error_reply(status: int, message: str) -> HttpReply:
     """回報錯誤。"""
     return status, {"error": {"type": "invalid_request_error", "message": message}}
 
 
-def refused_format(message: str) -> Reply:
-    """自己檢查格式不過；訊息可能帶著模型寫的內容（structured.py 的 validated_json）。"""
+def refused_format(message: str) -> HttpReply:
+    """自己檢查格式不過；訊息可能帶著語言模型寫的內容（structured.py 的 validated_json）。"""
     return 502, {"error": {"type": "structured_output_failed", "code": "structured_output_failed",
                            "message": message}}
 
@@ -47,7 +47,7 @@ def refused_format(message: str) -> Reply:
 class FakeStrata:
     """照順序給回應（或拋出 httpx 的例外），記下收到的請求；最後一個一直重複。"""
 
-    def __init__(self, *replies: Reply | Exception):
+    def __init__(self, *replies: HttpReply | Exception):
         self.replies = list(replies)
         self.requests: list[httpx.Request] = []
 
@@ -73,7 +73,7 @@ PATIENCE = 5
 
 
 class SilentStrata:
-    """收下請求就不再回應，例如正在載入模型；記下收到幾個請求、其中幾個的連線被關掉了。"""
+    """收下請求就不再回應，例如正在載入；記下收到幾個請求、其中幾個的連線被關掉了。"""
 
     def __init__(self):
         self.received = 0

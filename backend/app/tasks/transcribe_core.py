@@ -69,11 +69,10 @@ def _before_local_task(task_uuid: str, file_uid: str) -> None:
     Raises:
         RunModeClosedError: 等到一半應用程式關閉了。
     """
-    model = language_model.current()
-    if model is None:
-        return
     try:
-        model.release(cancelled=lambda: run_mode.get().is_cancel_requested(file_uid))
+        model = language_model.current()
+        if model is not None:
+            model.release(cancelled=lambda: run_mode.get().is_cancel_requested(file_uid))
     except RunModeClosedError:
         raise
     except Exception as e:
@@ -85,7 +84,8 @@ def _before_local_task(task_uuid: str, file_uid: str) -> None:
 def abandon_transcription(task_params_dict: dict, task_uuid: str, *, cancelled: bool) -> None:
     """收尾一個不會再執行的單檔任務（見 :meth:`TaskLifecycle.abandon`）。
 
-    執行模式在任務不會再執行時呼叫：在佇列中被撤銷（``cancelled``），或應用程式關閉時還在排隊。
+    執行模式在任務不會再執行時呼叫：在佇列中被撤銷（``cancelled``），或應用程式關閉時還在排隊。關閉時還在等
+    語言模型讓出顯示卡的任務也一樣，由 :func:`run_transcription` 呼叫。
     """
     params = TranscriptionTaskParams.model_validate(task_params_dict)
     TaskLifecycle(task_uuid, _task(params)).abandon(cancelled=cancelled)

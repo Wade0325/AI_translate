@@ -4,7 +4,7 @@
 顯示卡。每個程式的做法不同（讓出顯示卡不在 OpenAI 相容的介面裡），收在轉接器裡：目前只有
 :class:`app.language_model.strata.StrataLanguageModel`，測試換成假的（tests/support/fake_language_model.py）。
 
-會議的內容只到語言模型與資料庫，不進日誌：:class:`Message` 與 :class:`Answer` 印出來看不到內容，例外的訊息都是
+會議的內容只到語言模型與資料庫，不進日誌：:class:`Message` 與 :class:`Reply` 印出來看不到內容，例外的訊息都是
 固定的句子。
 """
 
@@ -24,8 +24,8 @@ from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-A = TypeVar("A", bound=BaseModel)
-"""要的回答格式。"""
+Format = TypeVar("Format", bound=BaseModel)
+"""要語言模型照著寫的格式。"""
 
 
 @dataclass(frozen=True)
@@ -37,15 +37,15 @@ class Message:
 
 
 @dataclass(frozen=True)
-class Answer(Generic[A]):
-    """語言模型的回答。"""
+class Reply(Generic[Format]):
+    """語言模型的回覆。"""
 
-    value: A = field(repr=False)
-    """檢查過格式的回答。"""
+    value: Format = field(repr=False)
+    """檢查過格式的內容。"""
     raw: str = field(repr=False)
     """語言模型寫的原文。"""
     model: str
-    """語言模型的程式回報的模型名稱。"""
+    """語言模型的名稱，它的程式回報的。"""
 
 
 class LanguageModelNotOpen(AppError):
@@ -72,9 +72,9 @@ class LanguageModel(Protocol):
     ``cancelled`` 在等待時一直被問：使用者取消了沒有。取消時馬上停下，連線跟著關掉；它自己拋的例外照樣往外拋。
     """
 
-    def ask(self, messages: Sequence[Message], answer_type: type[A], *,
-            cancelled: Callable[[], bool]) -> Answer[A]:
-        """問一次，回答照 ``answer_type`` 的格式；格式不對時重問一次。模型還沒載入時會先載入，可能要一兩分鐘。
+    def ask(self, messages: Sequence[Message], reply_format: type[Format], *,
+            cancelled: Callable[[], bool]) -> Reply[Format]:
+        """問一次，回覆照 ``reply_format`` 的格式；格式不對時重問一次。它還沒載入時會先載入，可能要一兩分鐘。
 
         Raises:
             LanguageModelNotOpen: 沒有開。
@@ -84,11 +84,11 @@ class LanguageModel(Protocol):
         ...
 
     def is_open(self) -> bool:
-        """現在有沒有開；不會讓它載入模型。"""
+        """現在有沒有開；問了不會讓它載入。"""
         ...
 
     def release(self, *, cancelled: Callable[[], bool]) -> None:
-        """請它讓出顯示卡，等到它真的放掉。沒有開、本來就沒有載入模型，或使用者取消時，直接返回。
+        """請它讓出顯示卡，等到它真的放掉。沒有開、本來就沒有載入，或使用者取消時，直接返回。
 
         Raises:
             LanguageModelNotReleased: 它沒有讓出。
@@ -131,7 +131,8 @@ def _on_this_computer(address: str) -> bool:
         url = httpx.URL(address)
         if url.scheme == "http" and _is_loopback(url.host):
             return True
-    except httpx.InvalidURL:
+    except (httpx.InvalidURL, ValueError):
+        # 解不開的國際化網域名稱（例如 xn--a）拋的是 ValueError
         pass
     logger.warning("LANGUAGE_MODEL_URL 不是這台電腦上的位址（例如 http://127.0.0.1:8080），會議的功能沒有開")
     return False

@@ -105,11 +105,11 @@ export const ERROR_CODES = Object.freeze({
     nextStep: '檢查 .env 裡語言模型的位址與名稱，改好之後重新啟動 Mimiji。',
   },
   LANGUAGE_MODEL_BAD_ANSWER: {
-    reason: '語言模型的回答格式不對',
+    reason: '語言模型回覆的格式不對',
     nextStep: '再試一次。',
   },
   LANGUAGE_MODEL_FAILED: {
-    reason: '語言模型沒有回答完',
+    reason: '語言模型沒有回覆完',
     nextStep: '再試一次。',
   },
   // ── 音檔與轉錄結果 ──

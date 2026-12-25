@@ -52,6 +52,7 @@ def test_meetings_are_on_with_a_language_model_on_this_computer(client, configur
     "http://0.0.0.0:8080",
     # 看不懂的
     "127.0.0.1:8080", "localhost:8080", "ftp://127.0.0.1:8080", "http://", "http://[::1", "語言模型",
+    "http://xn--a:8080",
 ])
 def test_meetings_are_off_without_one(client, configure, address):
     configure(address)
