@@ -63,7 +63,8 @@ class TestBrowserCache:
 
     @pytest.mark.parametrize("path", ["/", "/index.html", "/transcribe", "/assets/", "/icon.svg"])
     def test_files_whose_name_stays_the_same_are_checked_on_every_open(self, dist, path):
-        # 沒有 Cache-Control 時，瀏覽器照檔案時間自己推算保鮮期：30 天前建置的檔，三天內都不問伺服器
+        # 沒有 Cache-Control 時，瀏覽器照檔案時間自己推算保鮮期：30 天前建置的檔，三天內都不問伺服器。
+        # 也不是 no-store：離開 app 再按上一頁，選好的檔案、轉到一半的畫面會不見（main._SPAStaticFiles）
         response = _client(dist).get(path)
 
         assert response.status_code == 200

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Outlet, matchPath, useLocation } from "react-router-dom"
 import { Layout, Typography } from "antd"
 import { AppSidebar } from "@/components/app-sidebar"
+import { VersionNotice } from "@/components/VersionNotice"
 import { PAGES } from "@/constants/pages"
 
 const { Content, Header } = Layout
@@ -27,7 +28,8 @@ export function DashboardLayout() {
                 sidebarWidth={sidebarWidth}
                 onSidebarResize={setSidebarWidth}
             />
-            <Layout style={{ background: '#1a1a2e', overflow: 'hidden' }}>
+            {/* clip 不是 hidden：hidden 會讓這一欄自成一個捲動的範圍，VersionNotice 就停不在視窗的最上面 */}
+            <Layout style={{ background: '#1a1a2e', overflow: 'clip' }}>
                 <Header style={{
                     background: '#1a1a2e',
                     borderBottom: '1px solid #3a3a5c',
@@ -51,6 +53,7 @@ export function DashboardLayout() {
                         )}
                     </div>
                 </Header>
+                <VersionNotice />
                 <Content style={{
                     flex: 1,
                     height: 0,
