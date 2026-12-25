@@ -133,7 +133,7 @@ class Task:
     也一樣。"""
     file_modified_at: Optional[datetime] = None
     """檔案修改時間；None 是瀏覽器沒有送，或送來的不能用。"""
-    recorded: bool = False
+    has_record: bool = False
     """已經有任務紀錄了（送出時寫的，:meth:`TaskLifecycle.queue`；或接回的任務）：之後查不到就是使用者刪掉了，不再
     寫一筆。"""
 
@@ -253,7 +253,7 @@ class TaskLifecycle:
             session_id=record.session_id,
             batch_id=record.batch_id,
             multi_speaker=cast(Optional[bool], record.multi_speaker),
-            recorded=True,
+            has_record=True,
         )
         return cls(str(task_uuid), task, duration=duration,
                    started_at=record.began_at.timestamp() if record.began_at else None,
@@ -436,7 +436,7 @@ class TaskLifecycle:
         kept = CorrectionRepository.touched_by_user(db, self._task_uuid)
         started = self._records.start_log(
             db, self._task_uuid, {"status": TaskStatus.PROCESSING, **({} if kept else self._started)},
-            started_at=datetime.now(), new_record=None if task.recorded else self._record_fields())
+            started_at=datetime.now(), new_record=None if task.has_record else self._record_fields())
         if not started:
             return False
         if task.session_id:
@@ -542,10 +542,10 @@ class TaskLifecycle:
         當成沒有人要的清掉。所以錄音搬不走、紀錄寫不進去，或收到一半行程又被結束時，紀錄都還是沒有結束，下次啟動再收。
         """
         # 批次的檔案開始時才寫紀錄：關閉時還在排隊的還沒有
-        status = self._records.current_status(db, self._task_uuid) if self._task.recorded else TaskStatus.QUEUED
+        status = self._records.current_status(db, self._task_uuid) if self._task.has_record else TaskStatus.QUEUED
         self._deleted = status is None
         retained = self._finish(db)
-        if self._task.recorded and self._input is not None and _is_upload(self._input):
+        if self._task.has_record and self._input is not None and _is_upload(self._input):
             logger.warning(f"任務 {self._task_uuid} 的上傳檔還在暫存區，下次啟動再收拾")
             return
         if retained:
@@ -563,7 +563,7 @@ class TaskLifecycle:
 
     def _end_abandoned(self, db: Session, fields: dict) -> None:
         """記下不會（再）執行的任務。已經有紀錄的只改那一筆：已經記成取消的照舊，已經刪掉的不再寫。"""
-        if not self._task.recorded:
+        if not self._task.has_record:
             self._records.insert_log(db, {"task_uuid": self._task_uuid, **self._record_fields(), **fields})
         elif not self._records.update_log_unless_cancelled(db, self._task_uuid, fields):
             self._deleted = self._records.current_status(db, self._task_uuid) is None

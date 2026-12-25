@@ -28,7 +28,7 @@ logger = setup_logger(__name__)
 
 def queue_transcription(params: TranscriptionTaskParams, task_uuid: str, queue: str) -> None:
     """送出一個單檔任務：寫下排隊中的任務紀錄，再交給執行模式的 ``queue`` 佇列（見 :meth:`TaskLifecycle.queue`）。"""
-    params = params.model_copy(update={"recorded": True})
+    params = params.model_copy(update={"has_record": True})
     TaskLifecycle(task_uuid, _task(params)).queue(
         lambda: run_mode.get().submit_transcription(task_uuid, params.model_dump(), queue))
 
@@ -137,5 +137,5 @@ def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> T
         device=params.device,
         recorded_at=params.recorded_at,
         file_modified_at=params.file_modified_at,
-        recorded=params.recorded,
+        has_record=params.has_record,
     )

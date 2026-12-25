@@ -39,7 +39,7 @@ class TranscriptionTaskParams(BaseModel):
     file_modified_at: Optional[datetime] = None
     # 送出時已經寫下任務紀錄（#426）：輪到時查不到紀錄就是使用者刪掉了，不再寫一筆。升級前就排在佇列裡的訊息
     # 沒有這個欄位，也沒有紀錄，照舊在開始時寫
-    recorded: bool = False
+    has_record: bool = False
 
 
 class BatchFileItemParams(BaseModel):
