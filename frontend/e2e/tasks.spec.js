@@ -40,6 +40,38 @@ test('這個版本之前失敗、沒有錯誤碼的任務，照紀錄的原因�
     await expect(page.getByText('轉錄失敗: [[分段 1 失敗]]')).toBeVisible()
 })
 
+test('還在排隊的單檔任務在任務頁寫「排隊中」，輪到它時自動換成「處理中」（#426）', async ({ page, mockBackend }) => {
+    const first = singleTask({ status: 'PROCESSING', completed_at: null })
+    let second = singleTask({
+        task_uuid: 'task-2', file_uid: 'file-2', original_filename: 'interview.mp3', status: 'QUEUED', completed_at: null,
+    })
+    await mockBackend({ routes: { 'GET /history/active': () => [first, second] } })
+    await page.clock.install()
+    await openPage(page, PAGES.tasks)
+
+    await expect(page.getByText('處理中', { exact: true })).toHaveCount(1)
+    await expect(page.getByText('排隊中', { exact: true })).toHaveCount(1)
+
+    second = { ...second, status: 'PROCESSING' }
+    await page.clock.runFor(5_000)
+    await expect(page.getByText('處理中', { exact: true })).toHaveCount(2)
+    await expect(page.getByText('排隊中', { exact: true })).toHaveCount(0)
+})
+
+test('只剩排隊中的任務時，任務頁也會自動更新（#426）', async ({ page, mockBackend }) => {
+    let task = singleTask({ status: 'QUEUED', completed_at: null })
+    await mockBackend({ routes: { 'GET /history/active': () => [task] } })
+    await page.clock.install()
+    await openPage(page, PAGES.tasks)
+    await expect(page.getByText('排隊中', { exact: true })).toBeVisible()
+    await expect(page.getByText('有任務處理中，將自動更新')).toBeVisible()
+
+    task = { ...task, status: 'COMPLETED', completed_at: '2026-10-31T10:05:00' }
+    await page.clock.runFor(5_000)
+    await expect(page.getByText('已完成', { exact: true })).toBeVisible()
+    await expect(page.getByText('有任務處理中，將自動更新')).toHaveCount(0)
+})
+
 test('完成的單檔任務可能掉尾時，任務頁寫出從哪裡起可能沒有轉錄到（#257）', async ({ page, mockBackend }) => {
     await mockBackend({
         routes: {

@@ -124,6 +124,52 @@ test('有校正的任務在清單上標出來；刪除它時，確認的文字�
     expect(backend.requests.filter((r) => r.method === 'DELETE').map((r) => r.path)).toEqual(['/history/task-1'])
 })
 
+/** 還在排隊的任務：沒有音檔長度，也還沒有結束的時間。 */
+const QUEUED_RECORD = {
+    ...RECORDS[0], task_uuid: 'task-3', original_filename: 'lecture.wav', file_uid: 'file-3', status: 'QUEUED',
+    completed_at: null, audio_duration_seconds: null, correctable: false,
+}
+
+test('還在排隊的任務在清單上標「排隊中」，也能照這個狀態篩選（#426）', async ({ page, mockBackend }) => {
+    const items = [QUEUED_RECORD, ...RECORDS]
+    const backend = await mockBackend({
+        routes: {
+            ...HISTORY_ROUTES,
+            // 形狀照後端：給了 status 就只回那個狀態的紀錄
+            'GET /history': ({ query }) => {
+                const found = items.filter((item) => !query.status || item.status === query.status)
+                return { items: found, total: found.length, page: 1, page_size: 10, total_pages: 1 }
+            },
+        },
+    })
+    await openPage(page, PAGES.history)
+    await expect(recordRow(page, 'lecture.wav')).toContainText('排隊中')
+    await expect(recordRow(page, 'meeting.wav')).not.toContainText('排隊中')
+
+    await page.getByRole('combobox').first().click()
+    await page.locator('.ant-select-dropdown:visible').getByText('排隊中').click()
+    await expect(recordRow(page, 'meeting.wav')).toHaveCount(0)
+    await expect(recordRow(page, 'lecture.wav')).toContainText('排隊中')
+    expect(backend.requests.filter((r) => r.path === '/history').at(-1).query.status).toBe('QUEUED')
+})
+
+test('任務還沒結束而不能刪除時，寫出後端的原因，紀錄還在（#426）', async ({ page, mockBackend }) => {
+    await mockBackend({
+        routes: {
+            ...HISTORY_ROUTES,
+            'GET /history': { items: [QUEUED_RECORD], total: 1, page: 1, page_size: 10, total_pages: 1 },
+            'DELETE /history/task-3': reply(409, { detail: '任務還沒結束，請先取消再刪除' }),
+        },
+    })
+    await openPage(page, PAGES.history)
+
+    await recordRow(page, 'lecture.wav').getByRole('button', { name: 'delete' }).click()
+    await page.locator('.ant-popconfirm').filter({ visible: true }).getByRole('button', { name: /^確\s?定$/ }).click()
+
+    await expect(page.getByText('任務還沒結束，請先取消再刪除')).toBeVisible()
+    await expect(recordRow(page, 'lecture.wav')).toBeVisible()
+})
+
 test('沒有校正的任務：下載選單和以前一樣只有四種輸出格式，沒有原始轉錄那一組（#346）', async ({ page, mockBackend }) => {
     await mockBackend({ routes: HISTORY_ROUTES })
     await openPage(page, PAGES.history)

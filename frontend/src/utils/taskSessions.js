@@ -149,8 +149,9 @@ export function isBatchFailed(task) {
   return task.status === "FAILED"
 }
 
+/** 單檔任務還沒結束：排隊中，或輪到它了、正在處理。 */
 export function isSingleProcessing(task) {
-  return task.status === TASK_STATUS.PROCESSING
+  return [TASK_STATUS.QUEUED, TASK_STATUS.PROCESSING].includes(task.status)
 }
 
 export function isSingleCompleted(task) {
