@@ -8,7 +8,7 @@ import '@/index.css'
  * 假的外面（#425）：校正頁之後會放進「已完成」（#434）與會議頁（#448），現在的 app 還沒有那兩頁。這裡替它們打開、收掉
  * task-1 的校正頁，測試用 window.outside 操作（support/correction.js 的 openOutside）。
  *
- * 只有測試的 dev server 開得到；npm run build 只打包 index.html，不會帶到它。
+ * dev server 才開得到；npm run build 只打包 index.html，不會帶到它。
  */
 const root = createRoot(document.getElementById('root'))
 const correction = createRef()

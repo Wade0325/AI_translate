@@ -515,7 +515,7 @@ export const api = {
       return request(`/setting/models/${provider}`);
     },
     /**
-     * @param {ProviderConfig} payload
+     * @param {ProviderConfig & { model: string }} payload
      * @returns {Promise<{ success: boolean }>}
      */
     saveProvider(payload) {

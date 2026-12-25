@@ -135,7 +135,7 @@ export function CorrectionView({ ref, transcript, back, startAt = null }) {
     const review = useReviewStates(transcript.task_uuid, setReviewStates)
     // 正在取名字的說話者（#359）：對話框放在這裡，不放在片段那一列，那一列被捲走時才不會跟著不見
     const [renaming, setRenaming] = useState(/** @type {string | null} */ (null))
-    const nameDialog = useRef(null)
+    const nameDialog = useRef(/** @type {import("./speaker-name-dialog").NameDialogHandle | null} */ (null))
     const { singleSpeaker, speakerCount, switching, switchTo } = useSingleSpeaker(
         transcript.task_uuid, Boolean(transcript.single_speaker), transcript.speaker_count ?? null,
     )
@@ -151,7 +151,7 @@ export function CorrectionView({ ref, transcript, back, startAt = null }) {
         [active, segments, spans, time],
     )
     const followIndex = canPlay ? lastStarted(spans, time) : -1
-    const [following, setFollowing] = useState(start.following)
+    const [following, setFollowing] = useState(Boolean(start.follow))
 
     // 篩選（#349）與進度。整份當成同一位說話者時不分說話者，沒有「只看說話者不確定的」：選著它時照全部顯示，切回照
     // 模型分出的說話者時回到它
@@ -306,8 +306,18 @@ export function CorrectionView({ ref, transcript, back, startAt = null }) {
 
     // 外面隨時會問（#425）：停在哪記最新的，問的時候才給，不必每次重畫都換一個 ref
     const position = useRef(/** @type {import("@/utils/correctionPosition").CorrectionPosition | null} */ (null))
+    // 列表停在目前這個片段、還沒跟過去時（follow 是 next），正在唸的片段；唸到下一個就換成 null。改完字也還算：按分頁
+    // 離開時，文字框先失去焦點、存起來，外面才問
+    const heldAt = useRef(start.follow === "next" ? followIndex : null)
     useLayoutEffect(() => {
-        position.current = { segKey: currentKey, seconds: time, following: following && canPlay && !editing }
+        if (editing) heldAt.current = followIndex
+        else if (heldAt.current !== followIndex) heldAt.current = null
+        const filteredOut = followIndex >= 0 && !visibleSet.has(followIndex)
+        /** @type {import("@/utils/correctionPosition").Follow | undefined} */
+        let follow = heldAt.current !== null || filteredOut ? "next" : "now"
+        // 不能播放時沒有正在唸的片段：還沒換過片段就是打開時的樣子，換過了就停在換到的片段
+        if (!canPlay) follow = currentKey === start.segKey ? start.follow : "next"
+        position.current = { segKey: currentKey, seconds: time, follow: following ? follow : undefined }
     })
     useImperativeHandle(ref, () => ({
         position: () => position.current,

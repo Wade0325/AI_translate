@@ -69,7 +69,7 @@ export const MEETING = [
 ]
 
 /**
- * 100 秒的錄音，200 句、每句半秒：列表要捲才看得到後面的。長短不一，有的一列、有的好幾列高。給 openCorrection 與
+ * 100 秒的錄音，200 個片段、每個半秒：列表要捲才看得到後面的。長短不一，有的一行、有的好幾行高。給 openCorrection 與
  * openOutside 的 options 用。
  */
 export const LONG_RECORDING = {

@@ -11,8 +11,10 @@ import { speakerNameProblem } from "@/utils/speakers"
  *
  * 打的名稱存好了沒，用 ref 的 unsaved() 問（#425）。
  *
+ * @typedef {{ unsaved: () => import("@/utils/segmentCorrections").Unsaved | null }} NameDialogHandle
+ *
  * @param {{
- *   ref?: import("react").Ref<{ unsaved: () => import("@/utils/segmentCorrections").Unsaved | null }>,
+ *   ref?: import("react").Ref<NameDialogHandle>,
  *   speaker: string,
  *   name: string | null,
  *   onSave: (speaker: string, name: string) => Promise<string | null>,
@@ -30,8 +32,9 @@ export function SpeakerNameDialog({ ref, speaker, name, onSave, onClose }) {
 
     useImperativeHandle(ref, () => ({
         unsaved: () => {
-            if (refused) return "failed"
+            // 同一個名稱再存一次時，上一次沒存進去的原因還留著
             if (saving) return "saving"
+            if (refused) return "failed"
             return unchanged ? null : "typing"
         },
     }), [refused, saving, unchanged])
