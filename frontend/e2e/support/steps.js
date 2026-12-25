@@ -23,6 +23,15 @@ export const sidebar = (page) => page.locator('.ant-layout-sider')
 /** 從側欄的選單換到某一頁：不重新載入，轉錄頁的檔案清單還在。 */
 export const switchPage = (page, target) => sidebar(page).getByRole('link', { name: target.name }).click()
 
+/** 切到別的分頁（shown 是 false）或切回來：照瀏覽器的做法改 document 的可見狀態，送出 visibilitychange。 */
+export async function showTab(page, shown) {
+    await page.evaluate((visible) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') })
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => !visible })
+        document.dispatchEvent(new Event('visibilitychange'))
+    }, shown)
+}
+
 /** 假的音檔。內容不重要：只經過假後端，不會被解碼。 */
 export const audioFile = (name) => ({ name, mimeType: 'audio/wav', buffer: Buffer.from('RIFF0000WAVE') })
 export const AUDIO = audioFile('meeting.wav')
