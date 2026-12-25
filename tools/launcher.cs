@@ -12,7 +12,7 @@
 //      斷線時可以接著下載（#303）；再以隨包 uv.exe 安裝，下載快取放在程式資料夾裡（#303），最後刪掉
 //      torch 執行時用不到的 .lib 靜態庫（約 2.8 GB，#305）與 uv 的下載快取
 //   3. 設定免安裝模式的環境變數 → 以隨包 Python 啟動 uvicorn（不載入使用者自己裝的套件，#301）
-//   4. 探活 /api/v1/health 後開啟預設瀏覽器
+//   4. 探活 /api/v1/health 後開啟預設瀏覽器，網址帶著版本號（#379）
 //   5. 以 Job Object 綁定子行程：關閉視窗（或啟動器被殺）時 uvicorn 一併結束
 //   6. 出錯時不讓視窗直接消失：說明原因、下一步與日誌位置，按任意鍵才關（#268）
 //   7. 沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）時，佈建之前先提示安裝，不擋啟動（#304）；
@@ -106,10 +106,11 @@ static class Launcher
         string python = Path.Combine(root, "runtime", "python.exe");
         string backend = Path.Combine(root, "backend");
         string dataDir = Path.Combine(root, "data");
+        string version = ReadVersion(backend);
 
         Log.Detail(string.Format(CultureInfo.InvariantCulture,
             "啟動器開始：版本 {0}，Windows {1}，.NET {2}，行程 {3}",
-            ReadVersion(backend), WindowsVersion(), Environment.Version,
+            version, WindowsVersion(), Environment.Version,
             Process.GetCurrentProcess().Id));
         Log.Detail("程式資料夾：" + root);
 
@@ -126,7 +127,7 @@ static class Launcher
 
         _urlFile = Path.Combine(dataDir, "launcher-url.txt");
         if (!AcquireInstance(root))
-            return ShowRunningInstance();
+            return ShowRunningInstance(version);
 
         bool vcWarned = WarnVcRuntime();
         if (Provision(root, python) && vcWarned)
@@ -178,9 +179,10 @@ static class Launcher
         Log.Detail(string.Format(CultureInfo.InvariantCulture,
             "伺服器在 {0:0} 秒後就緒", (DateTime.UtcNow - started).TotalSeconds));
         Console.WriteLine();
-        Log.Info("伺服器已就緒：" + baseUrl);
+        string pageUrl = PageUrl(baseUrl, version);
+        Log.Info("伺服器已就緒：" + pageUrl);
         Log.Info("關閉此視窗即停止 " + AppName + "。");
-        OpenBrowser(baseUrl);
+        OpenBrowser(pageUrl);
 
         _server.WaitForExit();
         // 就緒之後伺服器不會自己結束：關閉視窗或 Ctrl+C 時啟動器會跟著被結束，走不到這裡
@@ -331,15 +333,16 @@ static class Launcher
         }
     }
 
-    static int ShowRunningInstance()
+    static int ShowRunningInstance(string version)
     {
         string url = ReadUrlFile();
         Log.Detail("已有實例在執行；記下的網址：" + (url ?? "（沒有）"));
         if (url != null && Probe(url + "/api/v1/health"))
         {
+            string pageUrl = PageUrl(url, version);
             Log.Info(AppName + " 已經在執行，不會再啟動第二個。");
-            Log.Info("已在瀏覽器開啟：" + url);
-            OpenBrowser(url);
+            Log.Info("已在瀏覽器開啟：" + pageUrl);
+            OpenBrowser(pageUrl);
             Console.WriteLine("這個視窗 " + SecondInstanceCloseSeconds + " 秒後自動關閉。");
             Thread.Sleep(SecondInstanceCloseSeconds * 1000);
             return 0;
@@ -368,8 +371,17 @@ static class Launcher
         return null;
     }
 
+    // 給使用者打開的網址，帶著版本號（#379）：瀏覽器照網址存畫面，v0.1.0 又沒有要它每次都問伺服器，升級後開
+    // 同一個網址會直接拿到之前存的舊畫面。換了版本就是沒開過的網址；進到轉錄頁之後，網址上就沒有版本了
+    // （frontend/src/App.jsx）。網址檔與就緒檢查照用不帶版本的：之前的啟動器只讀得懂那個格式
+    static string PageUrl(string baseUrl, string version)
+    {
+        return baseUrl + "/?v=" + Uri.EscapeDataString(version);
+    }
+
     static void OpenBrowser(string url)
     {
+        Log.Detail("開啟瀏覽器：" + url);
         if (Environment.GetEnvironmentVariable("AIT_LAUNCHER_NO_BROWSER") == "1")
             return;
         try
