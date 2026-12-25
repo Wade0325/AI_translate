@@ -163,12 +163,12 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
     expect((await afterCancel(stuck, api)).card).toMatchObject({ status: 'cancelled' });
   });
 
-  it('失敗後重新轉錄、新的音檔還在上傳時按取消：不拿同一個檔案上一個任務的結果回答', async () => {
-    // 上一次送出（session-1）的任務失敗了，檔案上還留著它的 task_uuid
+  it('取消之後馬上重新轉錄、新的音檔還在上傳時又按取消：不拿同一個檔案上一個任務的結果回答', async () => {
+    // 上一次送出（session-1）的任務還沒停下來，它遲到的進度把自己的 task_uuid 寫上檔案卡
     const reTranscribing = { ...uploading, task_uuid: 'task-1' };
     const api = fakeApi({
       cancelled: notCancelled('not-started'),
-      records: [{ task_uuid: 'task-1', session_id: 'session-1', status: 'FAILED', error_message: '模型壞掉了' }],
+      records: [{ task_uuid: 'task-1', session_id: 'session-1', status: 'CANCELLED' }],
     });
 
     expect(await afterCancel(reTranscribing, api)).toEqual({

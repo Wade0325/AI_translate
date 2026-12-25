@@ -359,6 +359,64 @@ test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫�
     expect(downloads).toEqual([])
 })
 
+/**
+ * 標準模式的任務 task-1 失敗了，改用批次模式把同一個檔案再送一次，等檔案卡完成。batch 決定送出批次的連線怎麼回
+ * （見 mockBackend）。下載端點的形狀照後端：task-1 沒有完成，回 400。
+ */
+async function resendAsBatchAfterFailure(page, mockBackend, batch) {
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'upload.wav' },
+            'GET /history/:task_uuid/download/:fmt': ({ params }) => (params.task_uuid === 'task-1'
+                ? reply(400, { detail: '任務尚未完成，無法下載轉錄結果' })
+                : TRANSCRIPTS[params.fmt]),
+        },
+        transcribe: async (request, send) => send({
+            task_uuid: 'task-1', status_code: 'FAILED', status_text: '任務失敗: 429 RESOURCE_EXHAUSTED',
+            file_uid: request.file_uid, error_code: 'GEMINI_QUOTA', error_message: '429 RESOURCE_EXHAUSTED',
+        }),
+        batch,
+        batchReattach: async (batchId, send) => send(batchSubmitted(batchId)),
+    })
+    await openPage(page, PAGES.transcribe)
+    await page.getByLabel('供應商').selectOption('google')
+    await addAudio(page)
+    await startTranscription(page)
+    await expect(page.getByText('1 個任務失敗')).toBeVisible()
+
+    await page.getByLabel('處理模式').selectOption('batch')
+    await startTranscription(page)
+    // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
+    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+}
+
+/** 批次送出給供應商了（批次層級，形狀照後端的廣播）。 */
+const batchSubmitted = (batchId) => ({
+    client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '批次已送出，等待處理中...',
+})
+
+test('檔案卡的下載：失敗過的檔案改用批次再送，還沒收到新的任務 id 連線就斷了，請使用者到 History 頁面下載（#423）', async ({ page, mockBackend }) => {
+    await resendAsBatchAfterFailure(page, mockBackend, async (request, send, close) => close())
+
+    await pickCardFormat(page, 'SRT')
+
+    await expect(page.getByText(`meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    // 結果頁也一樣：沒有任務 id 就沒有校正的入口，不指到失敗的那個任務
+    await openResults(page)
+    await expect(page.getByText('meeting.wav', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: '校正' })).toHaveCount(0)
+})
+
+test('檔案卡的下載：失敗過的檔案改用批次再送，沒斷線時下載的是這一次的結果（#423）', async ({ page, mockBackend }) => {
+    await resendAsBatchAfterFailure(page, mockBackend, async (request, send) => {
+        uploadProgress(request).forEach(send)
+        send(batchSubmitted(request.batch_id))
+    })
+
+    expect(await download(page, () => pickCardFormat(page, 'SRT')))
+        .toEqual({ filename: 'meeting.srt', text: TRANSCRIPTS.srt })
+})
+
 test('任務失敗時，檔案卡寫出原因、下一步與錯誤碼，可以前往設定頁處理（#24 門檻 4）', async ({ page, mockBackend }) => {
     const detail = '403 PERMISSION_DENIED: Your API key was reported as leaked.'
     await mockBackend({
@@ -699,7 +757,8 @@ async function startBatchOfTwo(page) {
 /** 批次送出時每個檔案的進度（檔案層級，形狀照後端的廣播）。 */
 const uploadProgress = (request) => request.files.map((file, index) => ({
     client_id: request.batch_id, batch_id: request.batch_id, task_uuid: `task-${file.file_uid}`,
-    status_code: 'PROCESSING', status_text: `前處理與上傳 (${index + 1}/2): ${file.original_filename}`,
+    status_code: 'PROCESSING',
+    status_text: `前處理與上傳 (${index + 1}/${request.files.length}): ${file.original_filename}`,
     file_uid: file.file_uid,
 }))
 
