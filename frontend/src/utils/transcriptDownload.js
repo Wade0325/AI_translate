@@ -1,3 +1,4 @@
+import { PAGES } from '../constants/pages';
 import { renameExtension, uniqueFileNames } from './download';
 import { localDateKey } from './formatters';
 import { CORRECTED } from './transcriptVersions';
@@ -25,8 +26,8 @@ import { CORRECTED } from './transcriptVersions';
 /** 拿不到內容的原因各自怎麼說；句子的主詞是檔名（見 subjectOf），依這個順序排。 */
 const MISSING_TEXT = {
   empty: (format) => `沒有 ${format.toUpperCase()} 內容`,
-  'no-task': () => '的轉錄結果請到 History 頁面下載',
-  deleted: () => '的任務紀錄已經在 History 刪掉了，下載不到轉錄結果',
+  'no-task': () => `的轉錄結果請到 ${PAGES.history.name} 頁面下載`,
+  deleted: () => `的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`,
   failed: () => '下載失敗，請稍後再試',
 };
 

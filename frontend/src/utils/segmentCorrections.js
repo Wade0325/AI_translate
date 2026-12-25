@@ -1,3 +1,4 @@
+import { PAGES } from '../constants/pages';
 import { ApiError } from '../services/api';
 
 /**
@@ -212,7 +213,7 @@ export function shownText(segment, save) {
 }
 
 const UNREACHABLE = '連不上 Mimiji，確認它還在執行之後再重試';
-const GONE = '找不到這個任務或片段，可能已經在 History 刪掉了';
+const GONE = `找不到這個任務或片段，可能已經在 ${PAGES.history.name} 刪掉了`;
 
 /**
  * 存不進去時寫給使用者看的原因。後端擋下的請求（文字太長、任務不能校正）寫後端給的那一句；連不上或伺服器
