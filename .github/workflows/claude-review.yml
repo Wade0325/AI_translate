@@ -1,0 +1,215 @@
+name: Claude 審查
+
+# 開 PR（草稿除外）、草稿轉為 ready，或貼上 agent:review 標籤時，Claude 審查這個 PR 一次。只留言，不改程式、不推 commit。
+# 之後推的 commit 不會自動再審，要再審就貼 agent:review，開始時會自動拿掉。
+# 審查的步驟寫在 .github/claude-review/skills/pr-review/SKILL.md，它再叫起同一層的 code-review（Matt Pocock 的原版）。
+# 這兩個 skill 不放 .claude/skills/：放在那裡的 code-review 會蓋掉在這個 repo 打的內建 /code-review（2026-12-25 實測）。
+# 用 pull_request_target：跑的一律是預設分支上的這份 workflow 與 skill，PR 有衝突時也照樣觸發。
+# 要有 secret CLAUDE_CODE_OAUTH_TOKEN：claude setup-token 產生，一年到期，用的是產生它的那個 Claude 帳號的額度。
+on:
+  pull_request_target:
+    types: [opened, ready_for_review, labeled]
+
+jobs:
+  review:
+    # head.repo 那一行擋掉 fork 開的 PR，不要刪：這個 workflow 拿得到 secret，少了它，外人開 PR 就能用你的 Claude 額度
+    if: >-
+      github.event.pull_request.state == 'open'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && ((github.event.action == 'labeled' && github.event.label.name == 'agent:review')
+        || (github.event.action != 'labeled' && !github.event.pull_request.draft))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # 同一個 PR 一次只審一輪，後來的排隊
+    concurrency:
+      group: claude-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BASE: ${{ github.event.pull_request.base.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: 拿掉 agent:review 標籤
+        if: github.event.action == 'labeled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label agent:review || true
+
+      - name: 確認有 Claude token
+        env:
+          HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo '這個 repo 還沒有 secret `CLAUDE_CODE_OAUTH_TOKEN`。' > "$RUNNER_TEMP/failure_reason.txt"
+            exit 1
+          fi
+
+      - name: 取出預設分支上的審查 skill
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: base
+          sparse-checkout: .github/claude-review
+          persist-credentials: false
+
+      # 用的是預設分支上的 skill，所以 PR 裡改了審查 skill 也不影響這次審查
+      - name: 裝成使用者層的 skill
+        run: |
+          mkdir -p ~/.claude/skills
+          cp -r base/.github/claude-review/skills/pr-review base/.github/claude-review/skills/code-review ~/.claude/skills/
+
+      - name: 取出 PR 分支
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 準備 PR 資料
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/review"
+          mkdir -p "$dir"
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/pulls/$PR" \
+            --jq '{repo: .base.repo.full_name, number, title, body, author: .user.login, base: .base.ref, head: env.HEAD_SHA}' \
+            > "$dir/pr.json"
+
+          # quotePath=false：中文檔名照原樣寫，不轉成 \346\226\207 這種編碼
+          git="git -C pr -c core.quotePath=false"
+          $git diff "origin/$BASE...HEAD" > "$dir/pr.diff"
+          $git diff --name-only "origin/$BASE...HEAD" > "$dir/files.txt"
+          $git log --oneline "origin/$BASE..HEAD" > "$dir/commits.txt"
+
+          # PR 說明用 Closes、Fixes、Resolves 連到的 issue，連同它的子 issue
+          refs=$(jq -r '.body // ""' "$dir/pr.json" \
+            | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]]+#[0-9]+' \
+            | grep -oE '[0-9]+$' | sort -un || true)
+          for n in $refs; do
+            gh issue view "$n" --repo "$GITHUB_REPOSITORY" --json number,title,body,comments,url \
+              --jq 'select(.url | contains("/issues/")) | "# #\(.number) \(.title)\n\n\(.body // "")\n" + ([.comments[] | "\n---\n\(.body)\n"] | join(""))' \
+              >> "$dir/spec.md" || true
+            gh api --paginate "$api/issues/$n/sub_issues" \
+              --jq '.[] | "\n## 子 issue #\(.number)（\(.state)）\(.title)\n\n\(.body // "")\n"' \
+              >> "$dir/spec.md" || true
+          done
+
+          # PR 上已經有的留言：重審時不重複留，也讀得到開發者回覆的決定
+          {
+            gh api --paginate "$api/issues/$PR/comments" \
+              --jq '.[] | {surface: "issue_comment", author: .user.login, body}'
+            gh api --paginate "$api/pulls/$PR/reviews" \
+              --jq '.[] | select((.body // "") != "") | {surface: "review_summary", author: .user.login, state, body}'
+            gh api --paginate "$api/pulls/$PR/comments" \
+              --jq '.[] | {surface: "inline", id, reply_to: .in_reply_to_id, author: .user.login, path, line: (.line // .original_line), body}'
+          } > "$dir/pr-comments.jsonl"
+
+      # Opus 5.6、Sonnet 5.6 要 2.1.354 以上
+      - name: 安裝 Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.355
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # 每個子代理用哪個模型與 effort 寫在 pr-review 的 SKILL.md。ANTHROPIC_DEFAULT_* 把 opus、sonnet 兩個別名釘在 5.6，
+      # CLAUDE_CODE_SUBAGENT_* 是沒指定的子代理用的。
+      # Grep、Glob 一定要留在 --allowedTools：Linux 版預設沒有這兩個工具，點名才會有
+      - name: Claude 審查
+        id: claude
+        working-directory: pr
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-6
+          ANTHROPIC_DEFAULT_SONNET_MODEL: claude-sonnet-5-6
+          CLAUDE_CODE_SUBAGENT_MODEL: claude-sonnet-5-6
+          CLAUDE_CODE_SUBAGENT_EFFORT: high
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
+          CLAUDE_CODE_FORK_SUBAGENT: '0'
+          DISABLE_AUTOUPDATER: '1'
+          SCHEMA: '{"type":"object","properties":{"summary":{"type":"string","minLength":1},"inlineComments":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"body":{"type":"string"}},"required":["path","line","body"]}}},"required":["summary","inlineComments"]}'
+        run: |
+          # 執行紀錄印出每次工具呼叫，子代理那幾行附上它實際用的模型
+          claude -p "/pr-review $RUNNER_TEMP/review" \
+            --model claude-opus-5-6 \
+            --effort xhigh \
+            --add-dir "$RUNNER_TEMP/review" \
+            --permission-mode dontAsk \
+            --allowedTools "Read,Grep,Glob,Agent,Skill(code-review)" \
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch" \
+            --output-format stream-json \
+            --verbose \
+            --json-schema "$SCHEMA" \
+            | tee "$RUNNER_TEMP/claude.jsonl" \
+            | jq --unbuffered -rR '
+                def clip: tostring | gsub("\\s+"; " ") | .[0:300];
+                fromjson? |
+                if .type == "assistant" then
+                  (if .parent_tool_use_id then "  子代理 \(.message.model // "?" | ltrimstr("claude-"))｜" else "" end) as $who
+                  | .message.content[]?
+                  | if .type == "text" then $who + (.text | clip)
+                    elif .type == "tool_use" then
+                      $who + "→ " + .name + " "
+                        + ((.input.skill // .input.description // .input.file_path // .input.pattern // "") | clip)
+                    else empty end
+                elif .type == "result" then
+                  "結果：\(.subtype)，\(.num_turns) 回合，\((.duration_ms // 0) / 1000 | floor) 秒，被擋的權限 \(.permission_denials // [] | length) 次，用到的模型 \(.modelUsage // {} | keys | join("、"))"
+                else empty end' || true
+          jq -cR 'fromjson? | select(.type == "result")' "$RUNNER_TEMP/claude.jsonl" | tail -n 1 > "$RUNNER_TEMP/claude.json"
+          # 額度用完、token 失效時沒有結構化結果，原因寫在 result 裡
+          if ! jq -e '.structured_output.summary' "$RUNNER_TEMP/claude.json" > /dev/null; then
+            echo "Claude 沒有交出結果。$(jq -r '.result // ""' "$RUNNER_TEMP/claude.json")" > "$RUNNER_TEMP/failure_reason.txt"
+            exit 1
+          fi
+
+      - name: 貼上行內留言與總結
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="$RUNNER_TEMP/claude.json"
+          missed="$RUNNER_TEMP/missed.md"
+          : > "$missed"
+          # 行號不在 diff 裡的 GitHub 不收，改寫進總結
+          count=$(jq '.structured_output.inlineComments | length' "$out")
+          for i in $(seq 0 $((count - 1))); do
+            jq --argjson i "$i" \
+              '.structured_output.inlineComments[$i] | {commit_id: env.HEAD_SHA, path, line, side: "RIGHT", body}' \
+              "$out" > "$RUNNER_TEMP/comment.json"
+            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" --input "$RUNNER_TEMP/comment.json" > /dev/null; then
+              jq -r '"- `\(.path)` L\(.line)：\(.body)"' "$RUNNER_TEMP/comment.json" >> "$missed"
+            fi
+          done
+          {
+            printf '## Claude 審查\n\n'
+            jq -r '.structured_output.summary' "$out"
+            if [ -s "$missed" ]; then
+              printf '\n**標不上行號的留言**\n\n'
+              cat "$missed"
+            fi
+          } | tee "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/summary.md"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/summary.md" > /dev/null
+
+      # 超過 timeout-minutes 或在 Actions 頁面取消時，job 的狀態是 cancelled，failure() 不成立，要另外看 cancelled()
+      - name: 沒跑完時留言說明原因
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          reason="沒有寫下原因，請看執行紀錄。"
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            reason="超過時間上限，或有人在 Actions 頁面取消了這次執行。"
+          elif [ -f "$RUNNER_TEMP/failure_reason.txt" ]; then
+            reason=$(cat "$RUNNER_TEMP/failure_reason.txt")
+          fi
+          printf 'Claude 審查沒有跑完。\n\n**原因：**%s\n\n**執行紀錄：**%s\n\n貼上 `agent:review` 標籤再試一次。\n' \
+            "$reason" "$RUN_URL" > "$RUNNER_TEMP/failed.md"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/failed.md" > /dev/null
