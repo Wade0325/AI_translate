@@ -1813,15 +1813,16 @@ test('取消之後放回清單、還沒按開始時舊任務才停下來：檔�
     await expect(page.getByText('等待處理', { exact: true })).toHaveCount(2)
 })
 
-test('按取消時任務剛好轉完，照任務紀錄改成完成的檔案卡放回清單之後，才收到完成：照樣等待處理（#428）', async ({ page, mockBackend }) => {
+/** 放一個檔案、開始轉錄，按取消時任務剛好轉完：已經記下完成、正在收尾。回傳的 gate 打開之後才宣告完成。 */
+async function cancelAsItFinishes(page, mockBackend, routes = {}) {
     const announced = gate()
     await mockBackend({
         routes: {
             'POST /upload': { filename: 'meeting_1.wav' },
-            // 任務已經記下完成、正在收尾，還沒宣告
             'POST /transcription/:file_uid/cancel': ({ params }) => (
                 { file_uid: params.file_uid, cancelled: false, reason: 'finished' }),
             'GET /history/:task_uuid': ({ params }) => ({ task_uuid: params.task_uuid, status: 'COMPLETED' }),
+            ...routes,
         },
         transcribe: async (request, send) => {
             const { processing, completed } = transcriptionMessages(request)
@@ -1835,6 +1836,11 @@ test('按取消時任務剛好轉完，照任務紀錄改成完成的檔案卡�
     await startTranscription(page)
     await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
     await cancelOnCard(page)
+    return announced
+}
+
+test('按取消時任務剛好轉完，照任務紀錄改成完成的檔案卡放回清單之後，才收到完成：照樣等待處理（#428）', async ({ page, mockBackend }) => {
+    const announced = await cancelAsItFinishes(page, mockBackend)
     await waitUntilDone(page)
 
     await putBack(page)
@@ -1842,6 +1848,44 @@ test('按取消時任務剛好轉完，照任務紀錄改成完成的檔案卡�
 
     await addAnother(page)
     await expect(page.getByText('等待處理', { exact: true })).toHaveCount(2)
+})
+
+test('按取消時任務剛好轉完、轉錄結果取不回來：收到完成時檔案卡補上結果（#428）', async ({ page, mockBackend }) => {
+    const announced = await cancelAsItFinishes(page, mockBackend, {
+        'GET /history/:task_uuid/download/:fmt': reply(500, { detail: '伺服器出錯了' }),
+    })
+    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toBeVisible()
+
+    announced.open()
+
+    await waitUntilDone(page)
+})
+
+test('伺服器說取消了、已取消的廣播卻沒有送到（Docker 模式連不上 Redis）：檔案卡馬上變成已取消，之後才到的進度不改它（#428）', async ({ page, mockBackend }) => {
+    let lateProgress = null
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'meeting_1.wav' },
+            'POST /transcription/:file_uid/cancel': ({ params }) => ({ file_uid: params.file_uid, cancelled: true }),
+        },
+        transcribe: async (request, send) => {
+            const { processing } = transcriptionMessages(request)
+            send(processing)
+            lateProgress = () => send({ ...processing, status_text: '轉錄中 2/5 分鐘' })
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+
+    await cancelOnCard(page)
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
+
+    // Redis 又連得上了，舊任務還沒停下來
+    lateProgress()
+    await addAnother(page)
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
 })
 
 test('取消之後改用批次再送，送出之後舊任務才停下來：檔案卡照樣等到這一批的結果（#428）', async ({ page, mockBackend }) => {

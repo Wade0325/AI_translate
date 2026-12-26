@@ -29,18 +29,36 @@ const stuck = { ...uploading, task_uuid: 'task-2', model: 'gemini-3.5-flash' };
 // 任務紀錄（GET /history/{task_uuid}）：只留用得到的欄位
 const recordOf = (status, fields = {}) => ({ task_uuid: 'task-2', status, ...fields });
 
-// 按取消之後，檔案卡變成什麼樣子
-async function afterCancel(file, api) {
+// 按取消之後，檔案卡變成什麼樣子；card 是回應回來時的檔案卡，沒給就是按取消時的那一張。照舊等後端宣告時是 null
+async function afterCancel(file, api, card = file) {
   const { notice, apply } = await cancelFile(file, api);
-  return { notice, card: apply ? apply(file) : null };
+  return { notice, card: apply ? apply(card) : null };
 }
 
 describe('按取消之後', () => {
-  it('取消了：說取消了哪個檔案的任務，檔案卡等後端宣告已取消', async () => {
+  it('取消了：說取消了哪個檔案的任務，檔案卡馬上改成已取消，不等後端宣告', async () => {
+    expect(await afterCancel(stuck, fakeApi({ cancelled: { cancelled: true } }))).toEqual({
+      notice: { type: 'info', content: '已取消任務：a.wav' },
+      card: { ...stuck, status: 'cancelled', percent: 100, statusText: '已取消' },
+    });
+  });
+
+  it('取消了、檔案卡還沒有任務 id（還沒收到過這次送出的狀態訊息）：檔案卡等後端宣告已取消', async () => {
     expect(await afterCancel(uploading, fakeApi({ cancelled: { cancelled: true } }))).toEqual({
       notice: { type: 'info', content: '已取消任務：a.wav' },
       card: null,
     });
+  });
+
+  it('回應回來時檔案卡已經重新送出（是另一個任務，或還沒有任務 id）：不動它', async () => {
+    const completed = fakeApi({ cancelled: notCancelled('finished'), records: [recordOf('COMPLETED')] });
+    for (const api of [fakeApi({ cancelled: { cancelled: true } }), completed]) {
+      for (const task_uuid of ['task-3', null]) {
+        const resubmitted = { ...stuck, task_uuid, statusText: '轉錄中' };
+
+        expect((await afterCancel(stuck, api, resubmitted)).card).toEqual(resubmitted);
+      }
+    }
   });
 
   it('任務已經結束（完成或失敗，或正在收尾）：說來不及取消，不叫使用者再等', async () => {

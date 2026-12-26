@@ -6,6 +6,9 @@
  *   { file_uid, cancelled: true }
  *   { file_uid, cancelled: false, reason: 'not-started' | 'finished' }
  *
+ * 取消了：任務紀錄已經是已取消，檔案卡馬上跟著改，不等已取消的廣播（Docker 模式連不上 Redis 時送不出去）。檔案卡上
+ * 還沒有任務 id（還沒收到這次送出的任何狀態訊息）時，不知道取消的是不是這一次的任務，照舊等廣播。
+ *
  * 端點的回應只在這個檔案讀：tests/integration/test_provider_seam.py 對照端點，確認端點回的每一種
  * 原因這裡都認得。沒有取消時，後端用 reason 說明原因（#126），兩種要分開講，使用者才知道要不要
  * 再按一次（#161）：
@@ -25,17 +28,20 @@ import { applyFileResult } from './fileResult';
 
 /**
  * 取消一個處理中的檔案，回傳 { notice, apply }：notice 是要顯示的提示；apply 把還在處理中的檔案卡
- * 改成下一個 state，取消了時是 null（檔案卡等後端宣告已取消）。取消請求本身失敗時丟出例外。
+ * 改成下一個 state，要等後端宣告已取消時是 null。取消請求本身失敗時丟出例外。
  */
 export async function cancelFile(file, api) {
   const response = await api.transcription.cancel(file.uid);
   if (response?.cancelled === true) {
-    return { notice: { type: 'info', content: `已取消任務：${file.name}` }, apply: null };
+    return {
+      notice: { type: 'info', content: `已取消任務：${file.name}` },
+      apply: file.task_uuid ? endedCard(cancelledMessage(file.task_uuid)) : null,
+    };
   }
   // 不論原因，任務紀錄說任務已經結束，就照紀錄說：使用者才不會照提示一直再按（#186）
   const ended = await endedTask(file, api);
   if (ended) {
-    return { notice: ended.notice, apply: (f) => applyFileResult(f, ended.message) };
+    return { notice: ended.notice, apply: endedCard(ended.message) };
   }
   return {
     notice: notCancelledNotice(response?.reason),
@@ -94,12 +100,20 @@ async function endedTask(file, api) {
     case TASK_STATUS.CANCELLED:
       return {
         notice: { type: 'info', content: `任務已經取消：${file.name}` },
-        message: { ...message, status_text: '已取消' },
+        message: cancelledMessage(file.task_uuid),
       };
     default:
       return null;
   }
 }
+
+/** 照任務結束的狀態訊息改檔案卡。只改還是那個任務的：等回應的時候已經重新送出，檔案卡上就是另一個任務（或還沒有任務 id）了。 */
+const endedCard = (message) => (f) => (f.task_uuid === message.task_uuid ? applyFileResult(f, message) : f);
+
+/** 一個任務取消之後的狀態訊息，和已取消的廣播一樣。 */
+const cancelledMessage = (taskUuid) => (
+  { task_uuid: taskUuid, status_code: TASK_STATUS.CANCELLED, status_text: '已取消' }
+);
 
 /**
  * 完成的任務的轉錄結果，四種輸出格式各下載一次：任務紀錄不帶轉錄結果。回傳的形狀和完成時廣播的

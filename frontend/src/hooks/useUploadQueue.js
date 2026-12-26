@@ -32,8 +32,8 @@ import { TASK_STATUS } from '../constants/taskStatus';
  * 或檔案卡不再等它（移除、清除）。
  *
  * 單檔任務的連線收到結束的狀態就由這一端關掉。按取消時伺服器先說已取消，任務過一陣子才真的停下來、再說一次；這時
- * 同一個檔案可能已經放回清單、又送出了。連線還開著時（例如按取消時照任務紀錄改了檔案卡，utils/cancelOutcome.js），
- * 它的訊息也只改還是這次送出（sessionId）的檔案卡。
+ * 同一個檔案可能已經放回清單、又送出了。檔案卡也可能先照取消端點的回應結束了（utils/cancelOutcome.js），連線還開著。
+ * 所以它的訊息只改還是這次送出（sessionId）的檔案卡，遲到的進度不改已經結束的。
  *
  * 批次送出之後、送出給供應商之前連線斷了（#286）：批次可能還在伺服器上跑，也可能根本沒送到。batch_id 是
  * 這裡自己產生的，所以不論伺服器回過什麼，都用它接回這一批（WS_URLS.batchReattach），由伺服器說這一批
@@ -253,10 +253,15 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
           const data = parseStatus(event);
           if (!data?.file_uid) return;
           taskUuid = data.task_uuid ?? taskUuid;
+          if (!ENDED.has(data.status_code)) {
+            updateAwaiting([file.uid], sessionId, (f) => applyFileResult(f, data));
+            return;
+          }
+          // 檔案卡先照任務紀錄改成完成時，沒有說話者數目，也可能取不回轉錄結果：收到完成時照樣補上
           setFileList((current) =>
             current.map((f) => (f.uid === file.uid && f.sessionId === sessionId ? applyFileResult(f, data) : f))
           );
-          if (ENDED.has(data.status_code)) socketManager.closeSocket(file.uid);
+          socketManager.closeSocket(file.uid);
         },
         onClose: (event, { byClient }) => {
           if (byClient) return;
