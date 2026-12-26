@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database.models import Meeting, MeetingMinutes, MinutesCitation, MinutesItem, TranscriptionLog
 from app.meetings.items import Kind, MinutesStatus
 from app.meetings.merging import with_names
+from app.meetings.transcript import spoken
 from app.repositories.correction_repository import CorrectionRepository
 from app.repositories.meeting_repository import MeetingRepository
 from app.schemas.schemas import (
@@ -73,9 +74,9 @@ def _file(db: Session, log: TranscriptionLog) -> _File:
 
 def _participants(files) -> List[str]:
     """在會議裡說過話的人，照開口的先後。"""
-    found = {(file.log.task_uuid, segment["speaker"]): file.speaker(segment["speaker"])
-             for file in files for segment in file.segments if not segment["deleted"]}
-    return [name for name in found.values() if name is not None]
+    found = {(file.log.task_uuid, speaker): file.name(speaker) for file in files
+             for _, speaker in spoken(file.segments, one_speaker=file.one_speaker) if speaker is not None}
+    return list(found.values())
 
 
 def _minutes(db: Session, minutes: MeetingMinutes, files: Dict[uuid.UUID, _File]) -> MinutesResponse:

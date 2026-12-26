@@ -15,7 +15,7 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tup
 
 from app.meetings import prompts
 from app.meetings.items import Assignee, AssigneeBasis, Citation, Item, Kind, Supports
-from app.meetings.transcript import Line, Transcript
+from app.meetings.transcript import Segment, Transcript
 
 _CODE = re.compile(r"\[(P\d+)\]")
 """項目的文字裡參加的人，例如 [P1]。"""
@@ -36,9 +36,8 @@ class Reader:
     """把語言模型對這份逐字稿的回覆讀成項目。"""
 
     def __init__(self, transcript: Transcript):
-        self._lines = {line.number: line for line in transcript.lines}
         self._codes = {person.code for person in transcript.participants}
-        said = " ".join(line.text for line in transcript.lines).upper()
+        said = " ".join(segment.text for segment in transcript.segments).upper()
         self._people: Dict[str, str] = {}
         """名字是哪個代號；同名的兩位算在先開口的那一位。"""
         for person in transcript.participants:
@@ -52,15 +51,16 @@ class Reader:
         self._mentions = re.compile("|".join([_CODE.pattern, *(
             _mention(written) for written in sorted(self._written, key=len, reverse=True))]))
 
-    def items(self, reply: prompts.Extraction) -> List[Item]:
-        """一塊的項目。"""
+    def items(self, reply: prompts.Extraction, chunk: Sequence[Segment]) -> List[Item]:
+        """一塊的項目；只能引用這一塊的片段，別塊的語言模型沒有看到（ADR 0014）。"""
+        shown = {segment.number: segment for segment in chunk}
         kinds: Tuple[Tuple[Kind, Sequence[prompts.ExtractedItem]], ...] = (
             (Kind.DECISION, reply.decisions),
             (Kind.ACTION_ITEM, reply.action_items),
             (Kind.OPEN_ITEM, reply.open_items),
             (Kind.DISCUSSION_POINT, reply.discussion_points),
         )
-        found = (self._item(kind, written) for kind, several in kinds for written in several)
+        found = (self._item(kind, written, shown) for kind, several in kinds for written in several)
         return [item for item in found if item is not None]
 
     def summary(self, reply: prompts.Summary, items: Sequence[Item]) -> List[Item]:
@@ -68,16 +68,16 @@ class Reader:
         sentences = []
         for written in reply.sentences:
             based_on = [items[number - 1] for number in written.items if 1 <= number <= len(items)]
-            cited = {citation.line.number: citation.line for item in based_on for citation in item.citations}
+            cited = {citation.segment.number: citation.segment for item in based_on for citation in item.citations}
             text = self._text(written.text)
             if cited and text:
                 sentences.append(Item(Kind.SUMMARY, text, [
-                    Citation(line, Supports.MATTER) for _, line in sorted(cited.items())]))
+                    Citation(segment, Supports.MATTER) for _, segment in sorted(cited.items())]))
         return sentences[:prompts.SUMMARY_SENTENCES]
 
-    def _item(self, kind: Kind, written: prompts.ExtractedItem) -> Optional[Item]:
+    def _item(self, kind: Kind, written: prompts.ExtractedItem, shown: Dict[int, Segment]) -> Optional[Item]:
         text = self._text(written.text)
-        citations = _citations((self._lines.get(cited.segment), cited.supports) for cited in written.citations)
+        citations = _citations((shown.get(cited.segment), cited.supports) for cited in written.citations)
         if not citations or not text:
             return None
         item = Item(kind, text, citations, matter=self._optional(written.matter), aspect=written.aspect,
@@ -129,15 +129,15 @@ def _filled(text: Optional[str]) -> Optional[str]:
     return (text or "").strip() or None
 
 
-def _citations(cited: Iterable[Tuple[Optional[Line], Supports]]) -> List[Citation]:
+def _citations(cited: Iterable[Tuple[Optional[Segment], Supports]]) -> List[Citation]:
     """真的有的片段，照會議裡說的先後；同一個片段撐同一點只留一個。"""
     known: Set[Tuple[int, Supports]] = set()
     citations = []
-    for line, supports in cited:
-        if line is not None and (line.number, supports) not in known:
-            known.add((line.number, supports))
-            citations.append(Citation(line, supports))
-    return sorted(citations, key=lambda citation: citation.line.number)
+    for segment, supports in cited:
+        if segment is not None and (segment.number, supports) not in known:
+            known.add((segment.number, supports))
+            citations.append(Citation(segment, supports))
+    return sorted(citations, key=lambda citation: citation.segment.number)
 
 
 # ── 合成一項 ──────────────────────────────────────────────────────────────
@@ -153,7 +153,7 @@ def merged(chunks: Iterable[Sequence[Item]]) -> List[Item]:
     items: List[Item] = []
     for chunk in chunks:
         earlier = len(items)
-        pairs = sorted(((SequenceMatcher(None, items[i].text, new.text).ratio(), i, j)
+        pairs = sorted(((_alike(items[i], new), i, j)
                         for i in range(earlier) for j, new in enumerate(chunk) if _same(items[i], new)),
                        key=lambda pair: -pair[0])
         taken: Dict[int, int] = {}
@@ -165,26 +165,38 @@ def merged(chunks: Iterable[Sequence[Item]]) -> List[Item]:
                 items[taken[j]] = _together(items[taken[j]], new)
             else:
                 items.append(new)
-    return sorted(items, key=lambda item: (_ORDER.index(item.kind), item.citations[0].line.number))
+    return sorted(items, key=lambda item: (_ORDER.index(item.kind), item.citations[0].segment.number))
+
+
+_ALIKE = 0.5
+"""兩項的文字至少要多像才算同一件事。還沒有用真的語言模型的回覆調過。"""
+
+
+def _alike(a: Item, b: Item) -> float:
+    """文字有多像，0 到 1；參加的人與標點不算。"""
+    one, another = (re.sub(r"\W", "", _CODE.sub("", item.text)) for item in (a, b))
+    return SequenceMatcher(None, one, another).ratio()
 
 
 def _same(a: Item, b: Item) -> bool:
     """同一件事：種類相同、出處重疊，而且數字和否定的字都一樣；兩邊都寫了負責人時也要是同一位。
 
-    寧可留兩項：把「預算通過」和「沒有預算」合成一項，比同一件事列兩次嚴重。
+    文字要夠像：同一句話可以交代兩件事。寧可留兩項：把「預算通過」和「沒有預算」合成一項，比同一件事列兩次嚴重。
     """
-    lines = {citation.line.number for citation in a.citations}
+    numbers = {citation.segment.number for citation in a.citations}
     assignees = {(item.assignee.code, item.assignee.name) for item in (a, b) if item.assignee}
-    return (a.kind == b.kind and any(citation.line.number in lines for citation in b.citations)
-            and len(assignees) < 2
+    return (a.kind == b.kind and any(citation.segment.number in numbers for citation in b.citations)
+            and len(assignees) < 2 and _alike(a, b) >= _ALIKE
             and _numbers(a.text) == _numbers(b.text) and _negations(a.text) == _negations(b.text))
 
 
 def _together(a: Item, b: Item) -> Item:
-    """留先抽到的寫法，出處合在一起；負責人與期限，先抽到的沒有寫才用另一項的。"""
+    """出處合在一起。留聽到比較後面的那一項的寫法，改口才會以最後的說法為準；一樣後面時留先抽到的。
+    負責人與期限，那一項沒有寫才用另一項的。"""
+    kept, other = (b, a) if b.citations[-1].segment.number > a.citations[-1].segment.number else (a, b)
     return replace(
-        a, citations=_citations((citation.line, citation.supports) for citation in [*a.citations, *b.citations]),
-        assignee=a.assignee or b.assignee, due_text=a.due_text or b.due_text)
+        kept, citations=_citations((citation.segment, citation.supports) for citation in [*a.citations, *b.citations]),
+        assignee=kept.assignee or other.assignee, due_text=kept.due_text or other.due_text)
 
 
 _NEGATIONS = re.compile(r"取り?消し?|取消|中止|ない|なし|ません|[不沒无無未]")

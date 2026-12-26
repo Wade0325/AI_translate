@@ -12,7 +12,7 @@ from pydantic import BaseModel, BeforeValidator
 
 from app.language_model import Message
 from app.meetings.items import Aspect, AssigneeBasis, Item, Kind, Settled, Supports
-from app.meetings.transcript import Language, Line, Transcript
+from app.meetings.transcript import Language, Segment, Transcript
 
 PROMPT_VERSION = "1"
 
@@ -129,11 +129,11 @@ _KIND_NAMES = {
 }
 
 
-def extraction(transcript: Transcript, chunk: Sequence[Line], language: Language) -> List[Message]:
+def extraction(transcript: Transcript, chunk: Sequence[Segment], language: Language) -> List[Message]:
     """第一遍：從一塊逐字稿抽出項目。"""
     people = "\n".join(f"{person.code} {person.name or '（還沒取名）'}" for person in transcript.participants)
     several_files = len(transcript.task_uuids) > 1
-    words = "\n".join(_line(line, several_files) for line in chunk)
+    words = "\n".join(_segment(segment, several_files) for segment in chunk)
     return [
         Message("system", f"{_EXTRACTION}\n{_WRITE_IN[language]}"),
         Message("user", f"開會日期：{transcript.held_at:%Y-%m-%d}\n\n參加的人：\n{people or '（沒有分出說話者）'}\n\n"
@@ -149,11 +149,11 @@ def summary(items: Sequence[Item], language: Language) -> List[Message]:
     ]
 
 
-def _line(line: Line, several_files: bool) -> str:
-    minutes, seconds = divmod(int(line.start), 60)
-    where = f"錄音 {line.file_number} " if several_files else ""
-    who = f"{line.code}：" if line.code else ""
-    return f"{line.number} [{where}{minutes:02}:{seconds:02}] {who}{' '.join(line.text.split())}"
+def _segment(segment: Segment, several_files: bool) -> str:
+    minutes, seconds = divmod(int(segment.start), 60)
+    where = f"錄音 {segment.file_number} " if several_files else ""
+    who = f"{segment.code}：" if segment.code else ""
+    return f"{segment.number} [{where}{minutes:02}:{seconds:02}] {who}{' '.join(segment.text.split())}"
 
 
 def _item(number: int, item: Item) -> str:

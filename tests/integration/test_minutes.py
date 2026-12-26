@@ -279,11 +279,57 @@ def test_a_long_meeting_is_read_in_overlapping_parts_and_the_same_thing_is_liste
     assert [f"第{n}句" in second for n in (12, 13, 20)] == [False, True, True]
     # 「80 萬」和「八十萬」是同一件事；肯定和否定不是
     assert [(entry["text"], len(entry["citations"])) for entry in minutes["decisions"]] == [
-        ("預算八十萬。", 3), ("不換供應商。", 1), ("換供應商。", 1)]
+        ("預算定為 80 萬。", 3), ("不換供應商。", 1), ("換供應商。", 1)]
     assert [(entry["assignee"], entry["text"], entry["due"]) for entry in minutes["action_items"]] == [
         ("S0", "問報價", None), ("S1", "訂會議室", "明天"),
         # 同一塊裡另外列的一件，不會因為出處相同就併掉
         ("S1", "寄資料給客戶", None)]
+
+
+LONG = [(n * 0.5, n * 0.5 + 0.4, n % 2, f"第{n + 1}句" + "嗯" * 896) for n in range(20)]
+"""切成兩塊：第 1 到 13 句、第 13 到 20 句。"""
+
+
+def test_two_things_said_in_the_same_sentence_stay_two(api, fake, fake_language_model):
+    task = transcribe(api, fake, LONG)
+    fake_language_model.script = [
+        extraction(action_items=[item("訂會議室", 13, assignee="P1")]),
+        extraction(action_items=[item("寄資料給客戶", 13, assignee="P1", due_text="明天")]), summary()]
+
+    minutes = organized(api, add_meeting(api, task))["minutes"]
+
+    assert [(entry["text"], entry["due"]) for entry in minutes["action_items"]] == [
+        ("訂會議室", None), ("寄資料給客戶", "明天")]
+
+
+def test_what_was_said_last_is_kept_when_they_changed_their_minds(api, fake, fake_language_model):
+    task = transcribe(api, fake, LONG)
+    fake_language_model.script = [
+        extraction(decisions=[item("採用 A 方案。", 13)],
+                   action_items=[item("交報告", 13, assignee="P1", due_text="明天"),
+                                 item("整理測試機清單", 13, due_text="後天")]),
+        extraction(decisions=[item("採用 B 方案。", 13, 15)],
+                   action_items=[item("交報告", 13, 15, due_text="下週三"), item("整理測試機的清單", 13, 16)]),
+        summary()]
+
+    minutes = organized(api, add_meeting(api, task))["minutes"]
+
+    assert [(entry["text"], len(entry["citations"])) for entry in minutes["decisions"]] == [("採用 B 方案。", 2)]
+    # 後來沒有再說的，留著先前說的
+    assert [(entry["assignee"], entry["text"], entry["due"]) for entry in minutes["action_items"]] == [
+        ("S0", "交報告", "下週三"), (None, "整理測試機的清單", "後天")]
+
+
+def test_only_segments_the_language_model_was_shown_are_cited(api, fake, fake_language_model):
+    task = transcribe(api, fake, LONG)
+    fake_language_model.script = [
+        extraction(decisions=[item("預算八十萬。", 3, 20)]),
+        extraction(decisions=[item("換供應商。", 2, 14), item("延後上線。", 3)]), summary()]
+
+    minutes = organized(api, add_meeting(api, task))["minutes"]
+
+    assert [(entry["text"], [quote[1][:4].rstrip("嗯") for quote in quotes(entry)]) for entry in minutes["decisions"]] == [
+        ("預算八十萬。", ["第3句"]), ("換供應商。", ["第14句"])]
 
 
 # ── 存下來的 ──────────────────────────────────────────────────────────────

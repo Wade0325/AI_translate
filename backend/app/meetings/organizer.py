@@ -27,7 +27,7 @@ from app.language_model import LanguageModel, LanguageModelCancelled, LanguageMo
 from app.meetings import prompts
 from app.meetings.items import MinutesStatus, Step
 from app.meetings.merging import Reader, merged
-from app.meetings.transcript import FIRST_PASS, Language, Line, Transcript, chunks, read, written_language
+from app.meetings.transcript import FIRST_PASS, Language, Segment, Transcript, chunks, read, written_language
 from app.repositories.meeting_repository import MeetingRepository
 from app.runtime import run_mode
 from app.runtime.run_mode import RunModeClosedError
@@ -117,11 +117,11 @@ class _Organizing:
             # 排隊時還開著，輪到時設定不見了：只有測試做得到，和沒有開一樣
             raise LanguageModelNotOpen()
         found = []
-        parts = chunks(transcript.lines, FIRST_PASS)
+        parts = chunks(transcript.segments, FIRST_PASS)
         for seq, chunk in enumerate(parts):
             reply = self._ask(model, Step.EXTRACTION, prompts.extraction(transcript, chunk, language),
                               prompts.Extraction, seq=seq, chunk=chunk)
-            found.append(reader.items(reply))
+            found.append(reader.items(reply, chunk))
         items = merged(found)
         sentences = []
         if items:
@@ -129,7 +129,7 @@ class _Organizing:
             sentences = reader.summary(reply, items)
         with SessionLocal() as db:
             MeetingRepository.complete(db, self._id, [*sentences, *items])
-        logger.info(f"會議紀錄 {self._id}：{len(transcript.lines)} 個片段分 {len(parts)} 塊，整理出 {len(items)} 項")
+        logger.info(f"會議紀錄 {self._id}：{len(transcript.segments)} 個片段分 {len(parts)} 塊，整理出 {len(items)} 項")
 
     def _start(self) -> tuple[Transcript, Language]:
         with SessionLocal() as db:
@@ -138,7 +138,7 @@ class _Organizing:
                 raise _Gone()
             transcript = read(db, cast(datetime, meeting.held_at),
                               MeetingRepository.logs(db, cast(uuid.UUID, meeting.id)))
-            language = written_language(line.text for line in transcript.lines)
+            language = written_language(segment.text for segment in transcript.segments)
             MeetingRepository.still_organizing(
                 db, self._id, prompt_version=prompts.PROMPT_VERSION, language=language,
                 chunking=json.dumps({Step.EXTRACTION: asdict(FIRST_PASS)}))
@@ -147,7 +147,7 @@ class _Organizing:
         return transcript, language
 
     def _ask(self, model: LanguageModel, step: Step, messages: List[Message], reply_format: type[Format], *,
-             seq: int = 0, chunk: Optional[Sequence[Line]] = None) -> Format:
+             seq: int = 0, chunk: Optional[Sequence[Segment]] = None) -> Format:
         """問一次，存下它寫的原文。"""
         reply = model.ask(messages, reply_format, cancelled=self._cancelled)
         span: dict[str, Any] = {} if not chunk else {

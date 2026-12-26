@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple, cast
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, cast
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -29,7 +29,7 @@ class Participant:
 
 
 @dataclass(frozen=True)
-class Line:
+class Segment:
     """一個片段。"""
 
     number: int
@@ -48,30 +48,34 @@ class Line:
 class Transcript:
     held_at: datetime
     task_uuids: Sequence[UUID]
-    lines: Sequence[Line] = field(repr=False)
+    segments: Sequence[Segment] = field(repr=False)
     participants: Sequence[Participant] = field(repr=False)
 
 
+def spoken(corrected: Iterable[Dict[str, Any]], *, one_speaker: bool) -> Iterator[Tuple[Dict[str, Any], Optional[str]]]:
+    """校正後版本裡沒有刪掉的片段，與說它的人；``one_speaker``（整份當成同一位說話者）時都不知道是誰。"""
+    for segment in corrected:
+        if not segment["deleted"]:
+            yield segment, None if one_speaker else segment["speaker"]
+
+
 def read(db: Session, held_at: datetime, logs: Sequence[TranscriptionLog]) -> Transcript:
-    """這些任務的逐字稿，照會議裡檔案的先後接起來。整份當成同一位說話者的任務，每一行都沒有說話者。"""
-    lines: List[Line] = []
+    """這些任務的逐字稿，照會議裡檔案的先後接起來。整份當成同一位說話者的任務，每一個片段都沒有說話者。"""
+    segments: List[Segment] = []
     participants: Dict[Tuple[UUID, str], Participant] = {}
     for file_number, log in enumerate(logs, start=1):
         task_uuid = cast(UUID, log.task_uuid)
         one_speaker = task_speaker_labels(log) is SpeakerLabels.NONE
         names = CorrectionRepository.speaker_names(db, task_uuid)
-        for segment in CorrectionRepository.corrected_version(db, task_uuid):
-            if segment["deleted"]:
-                continue
-            speaker = None if one_speaker else segment["speaker"]
+        for row, speaker in spoken(CorrectionRepository.corrected_version(db, task_uuid), one_speaker=one_speaker):
             code = None
             if speaker is not None:
                 person = participants.setdefault((task_uuid, speaker), Participant(
                     f"P{len(participants) + 1}", task_uuid, speaker, names.get(speaker)))
                 code = person.code
-            lines.append(Line(len(lines) + 1, file_number, task_uuid, segment["seg_key"], segment["start"],
-                              speaker, code, segment["text"]))
-    return Transcript(held_at, [cast(UUID, log.task_uuid) for log in logs], lines, list(participants.values()))
+            segments.append(Segment(len(segments) + 1, file_number, task_uuid, row["seg_key"], row["start"],
+                                    speaker, code, row["text"]))
+    return Transcript(held_at, [cast(UUID, log.task_uuid) for log in logs], segments, list(participants.values()))
 
 
 # ── 用什麼語言寫 ──────────────────────────────────────────────────────────
@@ -118,22 +122,22 @@ class Chunking:
 FIRST_PASS = Chunking(characters=12_000, overlap=1_000)
 
 
-def chunks(lines: Sequence[Line], chunking: Chunking) -> List[Sequence[Line]]:
+def chunks(segments: Sequence[Segment], chunking: Chunking) -> List[Sequence[Segment]]:
     """切在片段之間；前後兩塊重疊幾個片段，切口附近的話才有前後文。比一塊還長的片段自己一塊。"""
-    result: List[Sequence[Line]] = []
+    result: List[Sequence[Segment]] = []
     start = 0
-    while start < len(lines):
-        end, size = start + 1, len(lines[start].text)
-        while end < len(lines) and size + len(lines[end].text) <= chunking.characters:
-            size += len(lines[end].text)
+    while start < len(segments):
+        end, size = start + 1, len(segments[start].text)
+        while end < len(segments) and size + len(segments[end].text) <= chunking.characters:
+            size += len(segments[end].text)
             end += 1
-        result.append(lines[start:end])
-        if end == len(lines):
+        result.append(segments[start:end])
+        if end == len(segments):
             break
         # 往回數重疊的片段，至少比這一塊的開頭往前進一個
         following, overlap = end, 0
-        while following - 1 > start and overlap + len(lines[following - 1].text) <= chunking.overlap:
+        while following - 1 > start and overlap + len(segments[following - 1].text) <= chunking.overlap:
             following -= 1
-            overlap += len(lines[following].text)
+            overlap += len(segments[following].text)
         start = following
     return result

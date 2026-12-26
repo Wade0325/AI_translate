@@ -157,8 +157,8 @@ class MeetingRepository:
             db.add(row)
             db.flush()
             db.add_all(MinutesCitation(
-                item_id=row.id, seq=order, task_uuid=cited.line.task_uuid, seg_key=cited.line.seg_key,
-                supports=cited.supports, quote=cited.line.text, speaker=cited.line.speaker)
+                item_id=row.id, seq=order, task_uuid=cited.segment.task_uuid, seg_key=cited.segment.seg_key,
+                supports=cited.supports, quote=cited.segment.text, speaker=cited.segment.speaker)
                 for order, cited in enumerate(item.citations))
         db.commit()
 

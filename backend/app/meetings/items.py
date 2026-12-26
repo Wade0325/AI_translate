@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import List, Optional
 
-from app.meetings.transcript import Line
+from app.meetings.transcript import Segment
 
 
 class MinutesStatus(StrEnum):
@@ -95,7 +95,7 @@ class Author(StrEnum):
 
 @dataclass(frozen=True)
 class Citation:
-    line: Line
+    segment: Segment
     supports: Supports
 
 
