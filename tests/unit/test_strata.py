@@ -81,6 +81,8 @@ def test_the_request_asks_for_the_format_without_thinking_and_names_every_sampli
     assert body["max_tokens"] == 8192
     # 一次收完：Strata 在串流途中出錯時，HTTP 狀態碼照樣是 200
     assert body["stream"] is False
+    # 會議的內容不留給下一次用，也就不會寫到 Strata 的硬碟資料夾
+    assert body["strata_checkpoint"] is False
 
 
 def test_without_a_model_name_the_program_uses_the_model_it_has():
