@@ -10,14 +10,10 @@ import "./minutes.css"
 /**
  * @typedef {import("@/services/api").MinutesItem} Item
  * @typedef {import("@/services/api").MinutesCitation} Quote
- * @typedef {Omit<ReturnType<typeof useQuotePlayer>, "audioProps"> & { audible: Set<string> }} Player audible 是還有錄音的任務
+ * @typedef {Omit<ReturnType<typeof useQuotePlayer>, "audioProps"> & { audible: Set<string> }} Player
  */
 
-/**
- * 整理好的會議紀錄（#443）：五段都列，沒有的寫「沒有」。決議和待辦事項的原話直接顯示，其他點了才展開。
- *
- * @param {{ minutes: import("@/services/api").Minutes, files: import("@/services/api").MeetingFile[] }} props
- */
+/** @param {{ minutes: import("@/services/api").Minutes, files: import("@/services/api").MeetingFile[] }} props */
 export function Minutes({ minutes, files }) {
     const { audioProps, ...playback } = useQuotePlayer()
     const player = { ...playback, audible: new Set(files.filter((f) => f.audio_available).map((f) => f.task_uuid)) }
@@ -33,10 +29,7 @@ export function Minutes({ minutes, files }) {
     )
 }
 
-/**
- * @param {{ title: string, items: Item[], player: Player, quoted?: boolean, byMatter?: boolean }} props
- *   quoted 是原話直接顯示；byMatter 是照說的是哪件事分開列
- */
+/** @param {{ title: string, items: Item[], player: Player, quoted?: boolean, byMatter?: boolean }} props */
 function Section({ title, items, player, quoted = false, byMatter = false }) {
     const id = useId()
     const groups = byMatter ? mattersOf(items) : [{ matter: null, items }]
@@ -60,7 +53,7 @@ function Section({ title, items, player, quoted = false, byMatter = false }) {
     )
 }
 
-/** 說同一件事的放在一起，照第一次提到的先後。 @param {Item[]} items */
+/** @param {Item[]} items */
 function mattersOf(items) {
     const matters = [...new Set(items.map((item) => item.matter))]
     return matters.map((matter) => ({ matter, items: items.filter((item) => item.matter === matter) }))
@@ -136,5 +129,5 @@ function QuoteLine({ id, quote, player }) {
     )
 }
 
-/** 那一句從幾分幾秒開始；找不到那個片段了是空的。 @param {Quote} quote */
+/** @param {Quote} quote */
 const formatStart = (quote) => (quote.start === null ? "" : formatClock(quote.start))

@@ -7,12 +7,7 @@ import { fetchTranscripts, planFileDownload, planZipDownload } from '../utils/tr
 
 const ZIP_MESSAGE_KEY = 'zipDownload';
 
-/**
- * 轉錄頁與結果頁的「下載單檔結果」與「打包所有已完成檔案」。內容向下載端點拿校正後版本（#346）；
- * 要下載什麼、檔名與拿不到內容時的訊息由 utils/transcriptDownload.js 決定，這裡只觸發下載與顯示訊息。
- */
 export function useDownloadBundle(fileList) {
-  /** file 是檔案卡上的檔案（name 與 task_uuid），format 是輸出格式。 */
   const downloadFile = useCallback(async (file, format) => {
     const [fetched] = await fetchTranscripts([file], format, api);
     const { download, notice } = planFileDownload(fetched, format);

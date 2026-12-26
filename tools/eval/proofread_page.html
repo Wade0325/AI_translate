@@ -1,10 +1,4 @@
 <!doctype html>
-<!--
-  逐句校對頁（python -m tools.eval proofread draft 產生，見 tools/eval/proofread.py）。
-  只在使用者的電腦上用瀏覽器打開，不連網路、不上傳任何東西；資料由 draft 嵌在下面的
-  <script id="data">。進度存在瀏覽器（localStorage），按「下載標準答案」存成 <名稱>.proofread.txt，
-  交給 python -m tools.eval proofread finalize。
--->
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
@@ -108,10 +102,10 @@
 "use strict";
 const data = JSON.parse(document.getElementById("data").textContent);
 const storeKey = `proofread:${data.name}:${data.digest}`;
-const PRE = 0.3;     // 播放時往前多放幾秒
-const POST = 0.4;    // 播到下一句開始之後再多放幾秒
-const MIN = 1.5;     // 至少播幾秒
-const LAST = 8;      // 最後一句播幾秒
+const PRE = 0.3;
+const POST = 0.4;
+const MIN = 1.5;
+const LAST = 8;
 const UNCLEAR = "[聽不清]";
 const audio = document.getElementById("audio");
 const list = document.getElementById("list");
@@ -119,9 +113,8 @@ const labels = data.systems.map(s => s.label);
 let state = null;
 let current = 0;
 let stopAt = null;
-const els = new Map();   // row.k → 元素
+const els = new Map();
 
-// ------------------------------------------------------------ 進度
 function freshState() {
   return {
     format: "proofread-progress", name: data.name, digest: data.digest,
@@ -142,7 +135,6 @@ function save() {
   catch (e) { document.getElementById("no-store").hidden = false; }
 }
 
-// ------------------------------------------------------------ 小工具
 function clock(sec) {
   const centis = Math.floor(Math.round(sec * 1000) / 10);
   const m = Math.floor(centis / 6000), rest = centis % 6000;
@@ -172,7 +164,6 @@ function edited(row) {
   return o !== null && (clean(row.text) !== clean(o.text) || row.speaker !== o.speaker || row.ov);
 }
 
-// ------------------------------------------------------------ 播放
 function nextStart(i) {
   const here = state.rows[i].seconds;
   for (let j = i + 1; j < state.rows.length; j++) {
@@ -193,7 +184,6 @@ function playRow(i) {
   audio.play().catch(() => {});
 }
 
-// ------------------------------------------------------------ 畫面
 function rowEl(row) {
   const el = document.createElement("article");
   el.className = "row";
@@ -433,7 +423,6 @@ function insertAfter(i) {
   focusRow(i + 1);
 }
 
-// ------------------------------------------------------------ 下載
 function referenceText() {
   const out = [data.header];
   if (data.private) out.push("# 不公開");
@@ -461,7 +450,6 @@ function download(name, body, type) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
-// ------------------------------------------------------------ 啟動
 function start() {
   state = load();
   document.getElementById("title").textContent =

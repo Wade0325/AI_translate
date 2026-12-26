@@ -6,15 +6,11 @@ from pydantic_settings import SettingsConfigDict
 
 from app.transcription.tuning import TranscriptionTuning
 
-# 設定檔搜尋順序：免安裝模式的 data 目錄/.env → backend/.env → 專案根目錄/.env
-# Docker 啟動時環境變數由 docker-compose 直接注入，此處為原生執行的備援。
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 _PROJECT_ROOT = _BACKEND_DIR.parent
 
 def _find_env_file() -> Path | None:
-    # 免安裝模式（launcher 設定 APP_MODE）只讀 data 目錄的 .env：
-    # backend/.env 是給 Docker 模式的設定（DATABASE_URL 指 Postgres 等），
-    # 一旦被免安裝模式讀到會蓋掉 SQLite 推導
+    # backend/.env 是給 Docker 模式的設定（DATABASE_URL 指 Postgres 等），一旦被免安裝模式讀到會蓋掉 SQLite 推導
     if os.environ.get("APP_MODE", "").lower() == "standalone":
         data_dir = os.environ.get("AIT_DATA_DIR")
         candidate = (Path(data_dir) if data_dir
@@ -28,32 +24,19 @@ def _find_env_file() -> Path | None:
 
 ENV_FILE_PATH = _find_env_file()
 
-# Docker 模式的模型權重位置：本機轉錄在主機的 GPU worker 執行，local_worker.bat 把 HF_HOME 設成
-# 這裡；在主機下載權重（app/transcription/local/download_weights.py）沒設 HF_HOME 時也用這裡，兩邊
-# 才是同一份（tests/unit/test_config_modes.py 檢查兩邊一致）
 DOCKER_HF_HOME = r"D:\AI_translate\models\hf_cache"
 
 
 class Settings(TranscriptionTuning):
-    """
-    應用程式集中設定管理
-
-    優先順序：環境變數 > .env 檔案 > 預設值。轉錄流程的調校設定（去靜音、切段、掉尾、接續）寫在
-    :class:`app.transcription.tuning.TranscriptionTuning`，讀法和這裡的設定相同。
-    """
-
-    # 執行模式：docker（Docker 模式：Postgres + Redis + Celery）或
-    # standalone（免安裝模式：SQLite + 行程內執行緒 + asyncio queue，由 launcher 設定）
     app_mode: str = "docker"
 
-    # 免安裝模式專用的路徑（由 launcher 以 AIT_* 環境變數注入；未設時取套件相對位置）
-    data_dir: str | None = Field(          # 可寫資料根目錄（db / 上傳檔 / 模型）
+    data_dir: str | None = Field(
         default=None,
         validation_alias=AliasChoices("ait_data_dir", "data_dir"))
-    ffmpeg_dir: str | None = Field(        # 隨包 ffmpeg/ffprobe 所在目錄
+    ffmpeg_dir: str | None = Field(
         default=None,
         validation_alias=AliasChoices("ait_ffmpeg_dir", "ffmpeg_dir"))
-    static_dir: str | None = Field(        # frontend/dist，FastAPI 直接服務
+    static_dir: str | None = Field(
         default=None,
         validation_alias=AliasChoices("ait_static_dir", "static_dir"))
     standalone_worker_concurrency: int = 4
@@ -70,14 +53,12 @@ class Settings(TranscriptionTuning):
 
     @property
     def static_path(self) -> Path | None:
-        """免安裝模式下 FastAPI 直接服務的前端靜態檔目錄。"""
         if self.static_dir:
             return Path(self.static_dir)
         if self.is_standalone:
             return _PROJECT_ROOT / "frontend" / "dist"
         return None
 
-    # Database
     postgres_user: str = "user"
     postgres_password: str = "password"
     postgres_server: str = "localhost"
@@ -98,40 +79,25 @@ class Settings(TranscriptionTuning):
 
         return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_server}:{self.postgres_port}/{self.postgres_db}"
 
-    # Redis
     redis_host: str = "localhost"
     redis_port: int = 6379
 
-    # Celery
     celery_timezone: str = "Asia/Taipei"
     celery_result_expires: int = 86400
 
-    # App
     temp_uploads_dir: str = "temp_uploads"
-    # 去靜音與切點的除錯：保留切割產物供本機試聽檢查（預設關閉）
     vad_keep_artifacts: bool = False
     vad_artifacts_dir: str = "vad_artifacts"
-    # 開發者工具（#13 Q6）：轉錄頁的「去靜音與切點預覽」。預覽一律把音檔存進 vad_artifacts，
-    # 一般使用者用不到，預設關閉；開了要重新啟動
     dev_tools: bool = False
 
-    # 語言模型（整理會議紀錄用，ADR 0016）：使用者電腦上語言模型程式的位址，與語言模型的名稱；沒填位址時，會議的
-    # 功能不出現。三個條件見 app/language_model/__init__.py 的 current；改了要重新啟動
     language_model_url: str = ""
     language_model_name: str = ""
 
-    # 轉錄完成後留下保留音檔（校正介面要能重播）；到期後由啟動清掃刪除
     retain_audio: bool = True
     audio_store_dir: str = "audio_store"
     audio_retention_days: int = 30
-    # 暫存上傳區裡超過此時數的檔案在啟動時刪除：沒有任務會收尾的（例如上傳之後沒有送出）。還沒結束的單檔任務
-    # 用的上傳檔不刪；批次的上傳檔與分段轉錄的暫存檔只看時數，重新啟動時批次可能還在等結果、Docker 模式的
-    # worker 可能還在轉錄，需大於這兩種時間（取消旗標也只留 24 小時）；0 = 停用
     temp_uploads_max_age_hours: int = 24
 
-    # 允許跨來源呼叫 API 的前端來源（逗號分隔，例如 http://192.168.1.10:5173）。
-    # 同一份清單也用於 WebSocket 的 Origin 檢查。預設只含開發用的 Vite dev server；
-    # 免安裝模式的前端由 FastAPI 同源提供，不需要另外設定。不支援萬用字元 *
     cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     @property
@@ -143,10 +109,6 @@ class Settings(TranscriptionTuning):
                 origins.append(origin)
         return origins
 
-    # 本機的模型權重快取（Hugging Face 的 HF_HOME）。設了 HF_HOME 就用它；沒設（或是空的）時，
-    # 免安裝模式放在資料目錄的 models/hf_cache，和啟動器與 start.bat 設的相同：不經過它們、
-    # 自己帶 APP_MODE 啟動時也不會寫到別處（#267）；Docker 模式用 DOCKER_HF_HOME。空字串只是
-    # 「還沒決定」，建立設定時由 _default_hf_home 補上
     hf_home: str = ""
 
     @model_validator(mode="after")
@@ -158,8 +120,6 @@ class Settings(TranscriptionTuning):
 
     @property
     def temp_uploads_path(self) -> Path:
-        # Docker 模式維持 cwd 相對路徑（容器 WORKDIR 與 local_worker.bat 都解析到 backend/，
-        # 這是兩個 worker 共享上傳檔的隱形契約）；免安裝模式集中到 data 目錄
         if self.is_standalone:
             return self.data_path / self.temp_uploads_dir
         return Path(self.temp_uploads_dir)
@@ -172,26 +132,17 @@ class Settings(TranscriptionTuning):
 
     @property
     def audio_store_path(self) -> Path:
-        # 與 temp_uploads 同樣的規則：Docker 模式用 cwd 相對路徑（容器 worker 與
-        # 主機 GPU worker 都解析到 backend/），免安裝模式集中到 data 目錄
+        # Docker 模式用 cwd 相對路徑（容器 worker 與主機 GPU worker 都解析到 backend/）
         if self.is_standalone:
             return self.data_path / self.audio_store_dir
         return Path(self.audio_store_dir)
 
-    # Transcription tuning
-    # 切段重試的下限（秒）：分段轉錄失敗的段不短於此值、模型能力又允許時，只把那一段切成兩段重試
     transcription_max_duration_seconds: int = 180
-    # 暫時錯誤（429、503 之類）：分段轉錄等一段時間再轉出錯的那一段、批次再做一次出錯的那一步，最多再
-    # 重試幾次。回應沒有建議等待秒數時，第一次等 initial 秒、之後每次加倍；有建議時照它。不論哪種都不
-    # 超過 max 秒
     transient_error_retries: int = 3
     transient_error_initial_wait_seconds: float = 10.0
     transient_error_max_wait_seconds: float = 120.0
-    # Batch / Flex 推論的費用折扣率（0.5 表示原價 50%）
     batch_cost_discount: float = 0.5
     flex_cost_discount: float = 0.5
-    # Docker 模式的單檔任務開始轉錄之後，卡在 PROCESSING 超過此時數即視為孤兒（worker 中斷後不會回寫狀態），
-    # 後端啟動時標記為 FAILED；需大於最長的合理轉錄時間（本機跑長檔可達數小時）
     stale_processing_max_age_hours: int = 12
 
     model_config = SettingsConfigDict(
@@ -206,7 +157,6 @@ class Settings(TranscriptionTuning):
 
     @property
     def celery_backend_url(self) -> str:
-        """轉換 DATABASE_URL 為 Celery 相容格式"""
         url = self.sync_database_url
         if url.startswith("postgresql+psycopg2://"):
             return url.replace("postgresql+psycopg2://", "db+postgresql://")
@@ -217,9 +167,4 @@ class Settings(TranscriptionTuning):
 
 @lru_cache()
 def get_settings() -> Settings:
-    """
-    取得應用程式設定（單例模式）
-
-    使用 lru_cache 確保每個進程只建立一次 Settings 實例
-    """
     return Settings()

@@ -1,8 +1,3 @@
-"""逐句校對（``python -m tools.eval proofread``）：一個模型的轉錄結果寫成標準答案的草稿與校對頁，
-使用者每一句都聽過、改好，再確認成標準答案（ADR 0009）。
-
-例句全是自造的，不取自任何真實錄音（tools/eval/README.md）。
-"""
 import json
 import textwrap
 import wave
@@ -59,7 +54,6 @@ def _draft(tmp_path, first=FIRST, second=SECOND, start=0.0, end=12.0, private=Fa
     return proofread.build_draft("demo_P", start, end, lrc.read(a), b, private=private)
 
 
-# ------------------------------------------------------------------ 草稿
 def test_speakers_become_letters_in_order_of_appearance(tmp_path):
     draft = _draft(tmp_path)
 
@@ -90,8 +84,6 @@ def test_more_than_26_speakers_keep_valid_codes():
 def test_second_hypothesis_lines_go_to_the_line_whose_time_they_fall_in(tmp_path):
     draft = _draft(tmp_path)
 
-    # 歸時間重疊最多的一句：第二假設早 0.1 秒開始的「我們去爬山吧」照樣歸第二句，00:08.00 的「嗯」
-    # 落在第三句的時間裡
     assert [r.alt for r in draft.rows] == ["今天天氣很好", "我們去爬山吧", "好啊要帶雨傘嗎 嗯",
                                           "不用下午就放情了"]
 
@@ -102,14 +94,12 @@ def test_second_hypothesis_lines_outside_every_line_go_to_the_nearest(tmp_path):
         [00:15.00][S2] 最後
     """)
 
-    # 「嗯」在第一句之前結束，「最後」在最後一句之後很久才開始：都歸最近的一句
     assert [r.alt for r in draft.rows] == ["嗯", "", "", "最後"]
 
 
 def test_only_differences_that_count_are_marked(tmp_path):
     draft = _draft(tmp_path)
 
-    # 標點不同不算；多了「嗯」是語助詞，計分時也去掉；「放晴」與「放情」不同
     assert [r.alt_differs for r in draft.rows] == [False, False, False, True]
 
 
@@ -126,7 +116,6 @@ def test_lines_outside_the_range_are_left_out(tmp_path):
     draft = _draft(tmp_path, start=3.0, end=9.75)
 
     assert [r.text for r in draft.rows] == ["我們去爬山吧。", "好啊，要帶雨傘嗎？"]
-    # 代號照範圍內第一次出現的順序編
     assert [r.speaker for r in draft.rows] == ["A", "B"]
 
 
@@ -178,7 +167,6 @@ def test_bad_ranges_are_refused(text):
         proofread.parse_range(text)
 
 
-# ------------------------------------------------------------------ 指令
 def _cli_draft(tmp_path, out, *extra):
     a = _write(tmp_path / "moss-align" / "x.lrc", FIRST)
     b = _write(tmp_path / "moss-qwen3-asr" / "x.lrc", SECOND)
@@ -237,7 +225,6 @@ def test_page_embeds_the_data_safely(tmp_path):
     assert json.loads(embedded)["rows"][0]["text"] == "</script><b>不能提早結束</b>"
 
 
-# ------------------------------------------------------------------ 確認
 DOWNLOADED = """
     # demo_P  00:00.00-00:12.00
     # 不公開

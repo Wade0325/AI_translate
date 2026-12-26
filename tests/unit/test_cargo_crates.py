@@ -1,4 +1,3 @@
-"""tools/cargo_crates.py：Cargo.lock 的 Rust 套件與它們的授權檔（#274）。"""
 import hashlib
 import io
 import tarfile
@@ -80,7 +79,6 @@ def _component(files: dict[str, str], spdx=lambda i: f"<{i} 標準全文>"):
 
 class TestComponent:
     def test_collects_nested_license_files(self):
-        # -sys 套件內含的 C 函式庫有自己的授權檔
         component = _component({
             "Cargo.toml": '[package]\nname = "zstd-sys"\nlicense = "MIT/Apache-2.0"\n',
             "LICENSE-MIT": "MIT\r\nCopyright (c) A\r\n",

@@ -1,4 +1,3 @@
-"""GET /api/v1/version：設定頁顯示的版本號（#85），和 /docs 上的版本號同一個來源。"""
 from app.core.version import APP_VERSION
 
 

@@ -15,7 +15,6 @@ import {
   speakerNameProblem,
 } from './speakers';
 
-/** 片段裡用得到的欄位：校正後與原始轉錄的文字與說話者。 */
 const seg = (speaker, { originalSpeaker = speaker, text = 'A', originalText = text } = {}) => ({
   seg_key: Math.random().toString(36), start: 0, speaker, original_speaker: originalSpeaker, text, original_text: originalText,
   corrected: speaker !== originalSpeaker || text !== originalText, deleted: false, has_correction_records: false,

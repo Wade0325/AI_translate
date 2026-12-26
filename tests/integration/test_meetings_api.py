@@ -1,7 +1,3 @@
-"""會議的端點（#442）：功能有沒有開，以及沒有開時一律 404。
-
-三個條件都成立才開：免安裝模式、``.env`` 填了語言模型的位址、位址是這台電腦（#421 決定 1）。
-"""
 import uuid
 
 import pytest
@@ -11,7 +7,6 @@ from app.core.config import get_settings
 
 @pytest.fixture
 def configure(monkeypatch):
-    """``configure(位址, 執行模式)``：像使用者在 ``.env`` 填好、重新啟動之後。"""
     def set_up(address: str, app_mode: str = "standalone") -> None:
         monkeypatch.setattr(get_settings(), "app_mode", app_mode)
         monkeypatch.setattr(get_settings(), "language_model_url", address)
@@ -39,9 +34,7 @@ def test_meetings_are_on_with_a_language_model_on_this_computer(client, configur
 
 
 @pytest.mark.parametrize("address", [
-    # 沒有填
     "", "  ",
-    # 別的電腦
     "http://192.168.1.20:8080",
     "http://example.com:8080",
     "http://127.0.0.1.example.com:8080",
@@ -49,7 +42,6 @@ def test_meetings_are_on_with_a_language_model_on_this_computer(client, configur
     "http://localhost@example.com:8080",
     "http://[2001:db8::1]:8080",
     "http://0.0.0.0:8080",
-    # 看不懂的
     "127.0.0.1:8080", "localhost:8080", "ftp://127.0.0.1:8080", "https://127.0.0.1:8080", "http://", "http://[::1", "語言模型",
     "http://xn--a:8080",
 ])
@@ -68,7 +60,6 @@ def test_meetings_are_off_in_docker_mode(client, configure):
 ], ids=["no-address", "another-computer", "docker-mode"])
 def test_the_meeting_endpoints_are_404_while_off(client, configure, address, app_mode):
     configure(address, app_mode)
-    # 參數不對時也一樣：不讓人看出這個端點存在
     responses = [client.post("/api/v1/meetings", json={}),
                  *(client.request(method, f"/api/v1/meetings/{meeting}{path}")
                    for method, path in (("GET", ""), ("POST", "/organize"))

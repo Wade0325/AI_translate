@@ -20,7 +20,6 @@ router = APIRouter()
 settings = get_settings()
 TEMP_UPLOADS_DIR = settings.temp_uploads_path
 
-# 影片抽不出音訊時給使用者看的原因（顯示在轉錄頁的檔案卡上）
 _EXTRACTION_FAILED = {
     AudioExtraction.NO_AUDIO: "這個影片沒有聲音，沒有可以轉錄的內容",
     AudioExtraction.FAILED: "沒辦法從這個影片抽出聲音：檔案可能損壞，或用了不支援的編碼。"
@@ -32,11 +31,6 @@ _PLAIN_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,10}")
 
 
 def stored_name(filename: str) -> str:
-    """上傳檔在暫存區的名稱：隨機名稱加上原本的副檔名（#231 Q5）。
-
-    原檔名常有人名、會議名稱，只留在請求與任務紀錄裡：暫存檔、轉成的 wav、切出的段、log，以及送到
-    Gemini 的檔案名稱，都由這個隨機名稱衍生。副檔名照留（ffmpeg 與 MIME 類型要靠它），但只收英數字。
-    """
     suffix = Path(filename).suffix
     return uuid.uuid4().hex + (suffix if _PLAIN_SUFFIX.fullmatch(suffix) else "")
 
@@ -64,7 +58,6 @@ async def upload_file(
     if not file.filename:
         raise HTTPException(status_code=400, detail="檔案沒有檔名，請重新選擇檔案")
 
-    # 檔案已經整個收進 Starlette 的暫存檔，大小是收到的位元組數；畫面上傳前就照同一個上限擋了
     checked = check_upload(Path(file.filename).name, _received_size(file))
     if isinstance(checked, Rejected):
         raise HTTPException(status_code=400, detail=checked.reason)
@@ -74,7 +67,6 @@ async def upload_file(
     temp_file_path = resolve_upload_path(stored_name(Path(file.filename).name), TEMP_UPLOADS_DIR)
 
     def _write_to_disk(src, dst: Path) -> None:
-        # "x"：隨機名稱不會撞名；萬一撞了寧可失敗，也不蓋掉別的上傳檔
         with dst.open("xb") as buffer:
             shutil.copyfileobj(src, buffer)
 
@@ -82,7 +74,6 @@ async def upload_file(
         await run_in_threadpool(_write_to_disk, file.file, temp_file_path)
         logger.info(f"臨時檔案已保存: {temp_file_path}")
     except Exception as e:
-        # 例外的文字可能帶著使用者電腦上的路徑：原因只記在 log，回應給固定訊息
         logger.error(f"保存檔案失敗: {type(e).__name__}: {e}")
         raise HTTPException(
             status_code=500,
@@ -91,16 +82,13 @@ async def upload_file(
     finally:
         await file.close()
 
-    # 抽出的音訊不帶標籤，錄音時間要在抽之前從原檔讀
     recorded_at = await run_in_threadpool(read_recorded_at, temp_file_path)
-    # 副檔名是音檔、裡面卻有影像（例如改了副檔名的 MP4）也抽：不能讓影片原檔送到供應商
     if checked.kind == "video" or await run_in_threadpool(has_video, temp_file_path):
         temp_file_path = await _audio_of(temp_file_path)
     return {"filename": temp_file_path.name, "recorded_at": recorded_at}
 
 
 def _received_size(file: UploadFile) -> int:
-    """收到的位元組數：Starlette 解析上傳時記在 ``size``；沒記的話量暫存檔。"""
     if file.size is not None:
         return file.size
     file.file.seek(0, 2)
@@ -110,7 +98,6 @@ def _received_size(file: UploadFile) -> int:
 
 
 async def _audio_of(video: Path) -> Path:
-    """從存好的影片抽出音訊，回傳音訊的路徑；影片不論成功與否都刪掉。抽不出來時回 400。"""
     audio = resolve_upload_path(stored_name(f"audio{EXTRACTED_AUDIO_SUFFIX}"), TEMP_UPLOADS_DIR)
     try:
         extraction = await run_in_threadpool(extract_audio, video, audio)

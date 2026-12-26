@@ -1,10 +1,3 @@
-"""假的 torch、transformers、accelerate 與 MOSS 套件：本機的 moss-align 路上（MOSS 與強制對齊）用到的部分（#405）。
-
-CI 沒有顯卡，也不裝這些套件（tests/conftest.py 把 torch 換成 MagicMock）。換上這裡會記錄的假模組，就能跑真的
-:mod:`app.transcription.local.moss` 與 :mod:`app.transcription.local.asr`，看模型與輸入放到哪個裝置、用什麼精度運算，
-以及有沒有碰顯卡專用的 ``torch.cuda``。數值對不對不在這裡測：顯卡的輸出照 ADR 0009 跑顯卡評測比對。
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -17,20 +10,14 @@ from typing import Any
 GIB = 2 ** 30
 
 MOSS_TEXT = "[0.50][S01]おはよう。[2.00]"
-"""假的 MOSS 寫出的輸出：一個片段。"""
 
 WORDS = [{"text": "おはよう。", "start_time": 0.1, "end_time": 1.2}]
-"""假的強制對齊給那個片段的逐字時間（段內的秒數）。"""
 
 PROMPT_TOKENS = 100
 GENERATED_TOKENS = 300
-"""假的 MOSS 生成幾個 token：超過 256 個，生成中看閒置顯存（``moss._IdleVramRelease``）與回報轉到第幾分鐘的那一步
-才會到。"""
 
 
 class Dtype:
-    """torch 的精度，例如 ``torch.bfloat16``。"""
-
     def __init__(self, name: str):
         self.name = name
 
@@ -41,14 +28,10 @@ class Dtype:
 BFLOAT16 = Dtype("bfloat16")
 FLOAT32 = Dtype("float32")
 CHECKPOINT = Dtype("checkpoint")
-"""``from_pretrained(dtype="auto")`` 載入後的精度：照權重檔，不是程式指定的。"""
 FEATURES = Dtype("features")
-"""MOSS 的處理器給的輸入特徵的精度：照處理器，不是程式指定的（transformers 5.13 在 CPU 上給 float32）。"""
 
 
 class Device:
-    """torch.device：``cuda:1``、``cpu``。和同名的字串相等。"""
-
     def __init__(self, name: Any):
         kind, _, index = str(name).partition(":")
         self.type = kind
@@ -67,8 +50,6 @@ class Device:
 
 
 class Placed:
-    """放在某個裝置上、用某個精度的東西（模型或輸入）；``to`` 和 torch 的一樣可以給裝置、精度或兩個都給。"""
-
     def __init__(self, device: str = "cpu", dtype: Dtype | None = None):
         self.device = Device(device)
         self.dtype = dtype
@@ -84,26 +65,15 @@ class Placed:
 
 @dataclass
 class LocalModelCalls:
-    """假模組看到的：模型與輸入最後放在哪裡、用什麼精度，以及碰了 ``torch.cuda`` 的什麼。"""
-
     moss: Any = None
-    """MOSS 模型（:class:`Placed`）。"""
     moss_inputs: Any = None
-    """MOSS 的輸入（:class:`Placed`）。"""
     features_on: str | None = None
-    """MOSS 的處理器在哪個裝置算音訊特徵（``prepare_inputs`` 的 ``device``）。"""
     prepared_under: tuple | None = None
-    """算音訊特徵時的 autocast：（裝置種類, 精度）；沒有 autocast 是 None。"""
     generated_under: tuple | None = None
-    """MOSS 生成時的 autocast，同上。"""
     aligner_load: dict = field(default_factory=dict)
-    """強制對齊模型 ``from_pretrained`` 收到的參數（路徑以外）。"""
     aligner: Any = None
-    """強制對齊模型（有 ``device``）。"""
     aligner_inputs: list = field(default_factory=list)
-    """強制對齊每一段的輸入（:class:`Placed`）。"""
     cuda: list = field(default_factory=list)
-    """碰了 ``torch.cuda`` 的什麼：（名稱, 問的是哪張顯卡）；沒指定哪張是 None（目前的那張）。"""
 
 
 class _Autocast:
@@ -119,8 +89,6 @@ class _Autocast:
 
 
 class _Cuda:
-    """有 ``count`` 張顯卡的 ``torch.cuda``，每張 ``vram_gib`` GiB。釋放記憶體、查記憶體都記下來。"""
-
     def __init__(self, calls: LocalModelCalls, count: int, vram_gib: float):
         self._calls = calls
         self._count = count
@@ -160,9 +128,6 @@ class _Cuda:
 
 
 class _NoCuda:
-    """沒有顯卡的電腦：碰 ``torch.cuda`` 的任何東西都記下來再出錯。要記下來，是因為強制對齊把出錯的段退回片段
-    時間戳、不往外丟（``asr._align_with_fallback``），只看例外會漏掉。"""
-
     def __init__(self, calls: LocalModelCalls):
         object.__setattr__(self, "_calls", calls)
 
@@ -172,8 +137,6 @@ class _NoCuda:
 
 
 class _Sequence:
-    """generate 輸出的一串 token（一維）。"""
-
     def __init__(self, ids: list[int]):
         self._ids = ids
 
@@ -192,8 +155,6 @@ class _Sequence:
 
 
 class _Inputs(dict, Placed):
-    """處理器給的輸入（和 transformers 的 BatchFeature 一樣是 dict，也能 ``to``）：浮點數的部分一開始是 float32、在 CPU 上。"""
-
     def __init__(self, **items: Any):
         dict.__init__(self, items)
         Placed.__init__(self, "cpu", FLOAT32)
@@ -272,7 +233,6 @@ def _moss_package(calls: LocalModelCalls, autocast: list) -> dict[str, types.Mod
 
 
 def _placed_by_transformers(device_map: Any, max_memory: dict | None) -> str:
-    """模型放得下時 transformers 放在哪裡：``auto`` 放在 ``max_memory`` 的第一張顯卡（沒給時是第一張顯卡）。"""
     if device_map != "auto":
         return str(device_map)
     cards = [key for key in (max_memory or {0: None}) if isinstance(key, int)]
@@ -344,11 +304,6 @@ def _accelerate(free: dict) -> dict[str, types.ModuleType]:
 
 
 def install(monkeypatch: Any, *, gpus: int = 1, vram_gib: float = 16.0) -> LocalModelCalls:
-    """換上假的 torch、transformers、accelerate 與 MOSS 套件，回傳它們看到的事。
-
-    ``gpus`` 是這台電腦有幾張顯卡，每張 ``vram_gib`` GiB；0 是沒有顯卡，碰 ``torch.cuda`` 就出錯。accelerate 回報
-    每張顯卡都有 10 GiB 可以用、記憶體有 30 GiB 可以用。
-    """
     calls = LocalModelCalls()
     autocast: list = []
     cuda = _Cuda(calls, gpus, vram_gib) if gpus else _NoCuda(calls)

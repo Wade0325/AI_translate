@@ -1,7 +1,3 @@
-"""語言模型的契約測試：同一組測試跑 Strata 轉接器（假的傳輸）與假的語言模型（#442）。
-
-會議的測試都用假的語言模型；它在每種情形的結果要和真的轉接器相同，那些測試才算數。
-"""
 import itertools
 
 import httpx
@@ -21,7 +17,6 @@ class Minutes(BaseModel):
 
 
 class KnownMinutes(BaseModel):
-    """自己寫的檢查碰到沒看過的內容時拋 KeyError，原文就是那段內容。"""
     summary: str
 
     @field_validator("summary")
@@ -36,8 +31,6 @@ MESSAGES = [Message("user", "整理")]
 
 
 class Strata:
-    """接上假傳輸的 Strata 轉接器。"""
-
     def replying(self, *steps):
         return FakeStrata(*(httpx.ReadError("") if step is BREAKS else chat_reply(step)
                             for step in steps)).model()
@@ -49,7 +42,6 @@ class Strata:
         return SilentStrata().model()
 
     def closed_while_replying(self):
-        """語言模型，以及問它時給的 ``cancelled``：假的靠它在回覆到一半時關掉。"""
         return FakeStrata(httpx.ReadError("")).model(), never
 
     def letting_go(self):
@@ -60,8 +52,6 @@ class Strata:
 
 
 class Fake:
-    """假的語言模型。"""
-
     def replying(self, *steps):
         return FakeLanguageModel(steps)
 
@@ -106,12 +96,8 @@ def never() -> bool:
 
 
 def soon():
-    """第一次問時還沒取消，之後就取消了。"""
     asked = itertools.count()
     return lambda: next(asked) > 0
-
-
-# ── 問一次 ──────────────────────────────────────────────────────────────
 
 
 def test_a_reply_in_the_asked_format(language_model):
@@ -165,9 +151,6 @@ def test_cancelling_a_request(language_model):
         language_model.replying(GOOD).ask(MESSAGES, Minutes, cancelled=lambda: True)
     with pytest.raises(LanguageModelCancelled):
         language_model.not_responding().ask(MESSAGES, Minutes, cancelled=soon())
-
-
-# ── 有沒有開、讓出 ──────────────────────────────────────────────────────
 
 
 def test_whether_it_is_open(language_model):

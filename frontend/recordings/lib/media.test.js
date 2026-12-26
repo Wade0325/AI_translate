@@ -5,9 +5,7 @@ import { buildTimeline } from './timeline.js'
 const step = (index, title, start, end, extra = {}) => ({ index, title, only: null, status: 'passed', start, end, error: null, ...extra })
 const SIZE = { width: 1280, height: 800 }
 
-/** 參數裡 -filter_complex 後面那一串，照分號拆開。 */
 const filters = (args) => args[args.indexOf('-filter_complex') + 1].split(';')
-/** 參數裡每一個 -i 後面的檔案。 */
 const inputs = (args) => args.flatMap((arg, i) => (arg === '-i' ? [args[i + 1]] : []))
 
 describe('compositeArgs：左右並排的影片照時間軸一段一段接起來', () => {

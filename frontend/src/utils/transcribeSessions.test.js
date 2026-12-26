@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { createMemoryStorage } from '../test/memoryStorage';
 import { registerTranscribeSession, resolveSessionIdFromStorage } from './transcribeSessions';
 
-// 把分頁裡存的每一筆資料都換成不是 JSON 的字串，不必知道模組用哪個 key
 function corruptSessionStorage() {
   for (let i = 0; i < sessionStorage.length; i++) {
     sessionStorage.setItem(sessionStorage.key(i), '{不是 JSON');

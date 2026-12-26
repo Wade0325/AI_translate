@@ -1,7 +1,3 @@
-"""
-單元測試：上傳工具函數
-測試範圍：api/upload.py 中的 stored_name（收哪些格式見 test_upload_formats.py）
-"""
 import re
 
 import pytest
@@ -9,11 +5,7 @@ import pytest
 from app.api.upload import stored_name
 
 
-# ─── stored_name ─────────────────────────────────────────────────────────────
-
 class TestStoredName:
-    """上傳檔在磁碟上的名稱：隨機名稱加上原本的副檔名，不帶原檔名（#231 Q5）。"""
-
     @pytest.mark.parametrize("original, suffix", [
         ("王小明的會議.m4a", ".m4a"),
         ("Interview.MP3", ".MP3"),
@@ -31,7 +23,6 @@ class TestStoredName:
 
     @pytest.mark.parametrize("original", ["錄音.音檔", "no-extension", "x.m4a ", "x.<script>", ".bashrc"])
     def test_extension_that_is_not_plain_ascii_is_dropped(self, original):
-        # 副檔名也是使用者取的：只留英數字的（ffmpeg 與 MIME 類型要靠它），其他的不帶
         assert re.fullmatch(r"[0-9a-f]{32}", stored_name(original))
 
     def test_every_upload_gets_its_own_name(self):

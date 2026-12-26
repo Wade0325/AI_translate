@@ -6,16 +6,9 @@ import process from 'node:process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { UsageError } from './options.js'
 
-/**
- * 啟動一邊的 app：tools/recording_app.py（免安裝模式、換上假供應商），資料只寫進 dataDir。
- */
-
-/** app 多久沒起來就放棄（毫秒）。第一次 import 後端在 Windows 上可能要十幾秒。 */
 const START_TIMEOUT = 60_000
 
 /**
- * 跑後端用的 Python：--python 指定的，否則是 repo 的 backend/.venv。
- *
  * @param {string} repoRoot
  * @param {string | null} override
  */
@@ -35,7 +28,6 @@ export function findPython(repoRoot, override) {
 /**
  * @param {{ python: string, repoRoot: string, repoDir: string, staticDir: string, dataDir: string,
  *   transcript: string | null, logFile: string }} options
- *   repoRoot 是這份工作目錄（用它的 tools/recording_app.py），repoDir 是這一邊的原始碼
  * @returns {Promise<{ url: string, stop: () => void }>}
  */
 export async function startApp({ python, repoRoot, repoDir, staticDir, dataDir, transcript, logFile }) {
@@ -68,7 +60,6 @@ export async function startApp({ python, repoRoot, repoDir, staticDir, dataDir, 
     return { url, stop: () => child.kill() }
 }
 
-/** 一個現在沒人用的埠（交給 app 之前有極小的機會被別人搶走）。 */
 function freePort() {
     return new Promise((resolve, reject) => {
         const server = net.createServer()

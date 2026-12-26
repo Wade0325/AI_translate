@@ -1,10 +1,4 @@
-"""整理一次會議紀錄（#443）：第一遍抽取、合併、摘要，存成一版。
-
-排在本機轉錄的同一條隊伍，一次只做一件（ADR 0016）；整理完不請語言模型讓出顯示卡，下一個本機任務開始前自己會請。
-等語言模型回覆時不開著資料庫的連線，不然使用者的校正會被卡住。
-
-會議的內容不進日誌：語言模型與資料庫的例外都可能帶著它，日誌只寫錯誤碼與例外的類型。
-"""
+"""等語言模型回覆時不開著資料庫的連線，不然使用者的校正會被卡住。"""
 
 from __future__ import annotations
 
@@ -39,22 +33,19 @@ Format = TypeVar("Format", bound=BaseModel)
 
 
 class _Gone(Exception):
-    """會議在整理途中刪掉了。"""
+    pass
 
 
 def submit(minutes_id: uuid.UUID) -> None:
-    """把這一版排進本機轉錄的隊伍。"""
     run_mode.get().submit_minutes(str(minutes_id))
 
 
 def stop(minutes_ids: Sequence[uuid.UUID]) -> None:
-    """這幾版的會議刪掉了：正在整理的馬上停下，還在排隊的輪到時就結束。"""
     for minutes_id in minutes_ids:
         run_mode.get().request_cancel(str(minutes_id))
 
 
 def organize(minutes_id: str) -> None:
-    """整理這一版；不拋例外，結果記在那一版的狀態。"""
     began = time.monotonic()
     status, error_code = MinutesStatus.COMPLETED, None
     try:
@@ -76,12 +67,10 @@ def organize(minutes_id: str) -> None:
 
 
 def abandon(minutes_id: str) -> None:
-    """應用程式關閉時還在排隊，不會整理了。"""
     _end(minutes_id, MinutesStatus.FAILED, ErrorCode.INTERRUPTED)
 
 
 def end_interrupted() -> int:
-    """上一次執行時沒有整理完的記成失敗，回傳有幾個。免安裝模式啟動時呼叫：整理跑在同一個行程裡，一定已經停了。"""
     with SessionLocal() as db:
         return MeetingRepository.end_interrupted(db)
 
@@ -91,7 +80,6 @@ def _end(minutes_id: str, status: MinutesStatus, error_code: Optional[ErrorCode]
         with SessionLocal() as db:
             MeetingRepository.end(db, uuid.UUID(minutes_id), status, error_code)
     except SQLAlchemyError as e:
-        # 狀態停在整理中，下次啟動時記成失敗
         logger.error(f"會議紀錄 {minutes_id}：記不下結果（{type(e).__name__}）")
 
 
@@ -104,8 +92,6 @@ def _error_code(error: Exception) -> ErrorCode:
 
 
 class _Organizing:
-    """整理一版的過程。"""
-
     def __init__(self, minutes_id: uuid.UUID):
         self._id = minutes_id
 
@@ -114,7 +100,6 @@ class _Organizing:
         reader = Reader(transcript)
         model = language_model.current()
         if model is None:
-            # 排隊時還開著，輪到時設定不見了：只有測試做得到，和沒有開一樣
             raise LanguageModelNotOpen()
         found = []
         parts = chunks(transcript.segments, FIRST_PASS)
@@ -148,7 +133,6 @@ class _Organizing:
 
     def _ask(self, model: LanguageModel, step: Step, messages: List[Message], reply_format: type[Format], *,
              seq: int = 0, chunk: Optional[Sequence[Segment]] = None) -> Format:
-        """問一次，存下它寫的原文。"""
         reply = model.ask(messages, reply_format, cancelled=self._cancelled)
         span: dict[str, Any] = {} if not chunk else {
             "first_task_uuid": chunk[0].task_uuid, "first_seg_key": chunk[0].seg_key,

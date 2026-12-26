@@ -1,23 +1,5 @@
-// 啟動器測試用的替身（tests/integration/test_launcher.py）：放在假的程式資料夾裡，
-// 改名成 runtime\python.exe 時假裝是伺服器（執行 bin\prefetch_wheels.py 時假裝是預先下載 torch），
-// 改名成 bin\uv.exe 時假裝是首次佈建的 uv。
-// 和啟動器一樣用內建 csc 編譯，只能用 C# 5 語法。
-//
-// 每次被執行都在程式資料夾（替身的上一層）的 stub-calls.txt 記一行：名稱、行程編號、參數。
-//
-// 伺服器的行為照環境變數 LAUNCHER_STUB_SERVER：
-//   exit:N             馬上以代碼 N 結束（還沒就緒就結束）
-//   hang               一直不回應就緒檢查（等啟動器逾時後停掉它）
-//   serve              回應 /api/v1/health，一直跑到被停掉
-//   serve-then-exit:N  回應第一次就緒檢查之後，以代碼 N 結束（就緒後崩潰）
-// uv 以 LAUNCHER_STUB_UV_EXIT 的代碼結束，沒設時是 0。設了 LAUNCHER_STUB_UV_COPY_FROM 與
-// LAUNCHER_STUB_UV_COPY_TO 時，先把前一個資料夾裡的檔案複製到後一個（假裝使用者趁佈建時裝了東西）。
-// 參數有 --cache-dir 時，和真的 uv 一樣在那裡留下下載快取（結束代碼是什麼都一樣）。
-// uv cache clean 以 LAUNCHER_STUB_UV_CLEAN_EXIT 的代碼結束，沒設時是 0：0 時刪掉 --cache-dir 的資料夾。
-// 清的時候在程式資料夾的 stub-clean-saw-sentinel.txt 寫下完成標記在不在（yes／no）。
-// 預先下載在最後一個參數（下載的資料夾）放一個檔案，以 LAUNCHER_STUB_PREFETCH_EXIT 的代碼結束，
-// 沒設時是 0：0 時放下載好的 wheel，其他的放下載到一半的 .part。
-// 輸出只用 ASCII，不受主控台碼頁影響。替身最多跑 60 秒，測試出錯時也不會一直留著。
+// 用內建 csc 編譯，只能用 C# 5 語法。
+// 輸出只用 ASCII，不受主控台碼頁影響。
 
 using System;
 using System.IO;
@@ -126,7 +108,6 @@ static class LauncherStub
             }
             if (exitAfterServing >= 0)
             {
-                // 讓啟動器先讀完回應、印出就緒，再結束
                 Thread.Sleep(500);
                 Console.Error.WriteLine("stub server: crashed");
                 return exitAfterServing;
@@ -135,7 +116,6 @@ static class LauncherStub
         return 98;
     }
 
-    // 參數裡 name 後面的那一個；沒有時是 null
     static string ArgAfter(string[] args, string name)
     {
         for (int i = 0; i + 1 < args.Length; i++)

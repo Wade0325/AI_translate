@@ -6,28 +6,19 @@ import {
 } from './support/correction.js'
 import { PAGES } from '../src/constants/pages.js'
 
-/**
- * 校正頁放在別的頁面裡（#425）：外面告訴它返回到哪、從哪裡開始，也問得到它停在哪、有沒有還沒存好的字。用假的外面
- * （support/correction-outside.jsx）代替之後的「已完成」與會議頁。
- */
-
 const MEETING_PAGE = { name: '會議', path: '/meetings/7' }
 
-/** 外面問校正頁停在哪。 */
 const position = (page) => page.evaluate(() => window.outside.position())
-/** 切到別的分頁再切回來：離開前問停在哪，收掉校正頁，再打開時原樣給回去。回離開時的位置。 */
 async function leaveAndComeBack(page) {
     const startAt = await position(page)
     await page.evaluate(() => window.outside.close())
-    // 真的收掉了才再打開：連著做時 React 只當成換了 props，校正頁一直開著
+    // 連著做時 React 只當成換了 props，校正頁一直開著
     await expect(page.getByLabel('片段列表')).toHaveCount(0)
     await page.evaluate((given) => window.outside.open({ back: null, startAt: given }), startAt)
     return startAt
 }
-/** 外面問有沒有還沒存好的字。 */
 const unsaved = (page) => page.evaluate(() => window.outside.unsaved())
 const editor = (page) => page.getByLabel('片段的文字')
-/** 播放位置換到第 seconds 秒，和播到那裡一樣：列表跟著走，目前這個片段不換。 */
 const playUntil = (page, seconds) => page.locator('audio').evaluate((a, t) => { a.currentTime = t }, seconds)
 
 test('返回到外面給的地方；app 裡是 History', async ({ page, mockBackend }) => {
@@ -78,7 +69,6 @@ test.describe('外面問它停在哪，原樣給回去就回到那裡', () => {
         await expect(currentRow(page)).toContainText('第 150 句')
         await page.keyboard.press('Control+f')
         await page.getByRole('textbox', { name: '尋找', exact: true }).fill('第 21 句')
-        // 點行的空白處，不點字：點了字會從那個字開始播
         await row(page, '第 21 句').click({ position: { x: 2, y: 2 } })
         await expect(currentRow(page)).toContainText('第 21 句')
         await page.keyboard.press('Enter')
@@ -95,7 +85,6 @@ test.describe('外面問它停在哪，原樣給回去就回到那裡', () => {
 
     for (const [name, leaveEditor] of [
         ['文字框還開著', async () => {}],
-        // 按分頁時，文字框先失去焦點、存起來，外面才問
         ['按分頁離開，文字框先失去焦點', (page) => editor(page).blur()],
     ]) {
         test(`正在改字時離開，播放已經走到後面（${name}）：回來時停在改的片段`, async ({ page, mockBackend }) => {
@@ -111,10 +100,8 @@ test.describe('外面問它停在哪，原樣給回去就回到那裡', () => {
             await expect.poll(() => playerTime(page)).toBe(74.8)
             await expect(currentRow(page)).toContainText('第 101 句')
             await expect(currentRow(page)).toBeInViewport()
-            // 什麼都沒做又離開，也還是這裡
             expect(await position(page)).toEqual(left)
 
-            // 和離開前一樣還跟著播放：接著播，唸到下一個片段列表就跟過去
             await expect(page.getByRole('button', { name: '回到正在播放的片段' })).toHaveCount(0)
             await page.getByRole('button', { name: '播放' }).click()
             await expect(page.locator('[data-active]')).toBeInViewport()
@@ -143,7 +130,6 @@ test.describe('外面問它停在哪，原樣給回去就回到那裡', () => {
         const left = await leaveAndComeBack(page)
         expect(left).toEqual({ segKey: '0.0000', seconds: 0, follow: 'now' })
         await expect(currentRow(page)).toContainText('大家早安')
-        // 第一個片段在 0.5 秒開口：從頭播時照樣跟著，不會出現「回到正在播放的片段」
         await expect.poll(() => playerTime(page)).toBe(0)
         await playUntil(page, 4.5)
         await expect(highlight(page, '前端的校正頁')).toHaveCount(1)
@@ -215,11 +201,9 @@ test.describe('給的位置不會因為還沒讀到、讀不到就丟掉', () =>
 test.describe('外面問有沒有還沒存好的字', () => {
     const PATCH = 'PATCH /transcripts/task-1/segments/:seg_key'
     const NAME = 'PUT /transcripts/task-1/speakers/:speaker/name'
-    /** 沒有逐字時間的片段（Gemini）：點文字只開始改，不會跳播。 */
     const PLAIN = MEETING.map((s) => segment(s.seq, s.start, s.end, s.speaker, s.text, { words: false }))
     const startEditing = (page, index) => rowAt(page, index).locator('.correction-text').click()
 
-    /** 打開校正頁；server.answer 決定存的時候怎麼回：'ok'、'down'（連不上），或等 server.release() 才回的 'slow'。 */
     async function openWithServer(page, mockBackend) {
         const fake = correctionsBackend(PLAIN)
         const server = { answer: 'ok', release: () => {} }
@@ -239,7 +223,6 @@ test.describe('外面問有沒有還沒存好的字', () => {
         const server = await openWithServer(page, mockBackend)
         expect(await unsaved(page)).toBeNull()
 
-        // 文字框打開了、還沒改，或改回原本的樣子，都不算
         await startEditing(page, 1)
         await expect(editor(page)).toBeFocused()
         expect(await unsaved(page)).toBeNull()
@@ -257,7 +240,6 @@ test.describe('外面問有沒有還沒存好的字', () => {
         await expect(rowAt(page, 1)).toContainText('已存')
         expect(await unsaved(page)).toBeNull()
 
-        // 按 Esc 放棄的不算；下一次打開時也不會記得上一次打的
         await startEditing(page, 2)
         await editor(page).fill('不要了')
         await editor(page).press('Escape')
@@ -316,7 +298,6 @@ test.describe('外面問有沒有還沒存好的字', () => {
         await expect(dialog.getByRole('alert')).toContainText('連不上 Mimiji')
         expect(await unsaved(page)).toBe('failed')
 
-        // 同一個名稱再存一次：上一次沒存進去的原因還寫著，但這一次正在存
         server.answer = 'slow'
         await nameInput.press('Enter')
         await expect.poll(() => unsaved(page)).toBe('saving')

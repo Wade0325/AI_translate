@@ -1,4 +1,3 @@
-"""tools/license_texts.py：認授權檔、統一換行、相同的授權全文只收一次（#274）。"""
 import pytest
 
 from tools import license_texts
@@ -17,7 +16,6 @@ def test_license_files(path):
 @pytest.mark.parametrize("path", [
     "README.md", "src/license.c", "include/copyright.h", "tools/license.py", "LICENSE.json",
     "licenses.md", "docs/licensing.rst",
-    # 只認最上層的 LICENSES；更深的是程式要用的資料（例如 spdx 套件內含的各種授權全文）
     "src/text/licenses/APL-1.0",
 ])
 def test_not_license_files(path):

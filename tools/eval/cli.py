@@ -1,12 +1,3 @@
-"""``python -m tools.eval`` 的指令：eval（對標準答案計分）、summary（整理成 PR 的評測摘要）、
-selftest（自我驗證）、transcribe（跑正式的轉錄路徑，產生要計分的轉錄結果）、three-way（三方對照，
-起草標準答案）與 proofread（逐句校對，起草標準答案）。
-
-在 repo 根目錄執行，用法見同一個資料夾的 README.md。eval、summary、selftest、three-way 與 proofread
-離線執行，不呼叫任何 API、不解碼音檔（proofread draft 只讀 WAV 的檔頭取得長度）；transcribe 讀音檔、
-用本機模型轉錄，見 transcribe.py。
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -24,8 +15,6 @@ from . import reference_set
 from .custom_vocabulary import CustomVocabulary, load_custom_vocabulary
 from .reference_set import Excerpt
 
-# 計分的 mer 與 selftest 要 opencc、rapidfuzz、pypinyin（requirements-dev.txt），用到時才
-# import：只裝了應用程式依賴的 venv 也能跑 transcribe
 if TYPE_CHECKING:
     from . import mer
 
@@ -34,7 +23,7 @@ LAB_ENV = "AIT_LAB_DIR"
 
 
 class UsageError(Exception):
-    """參數指到不存在或不能用的檔案；訊息直接給人看。"""
+    pass
 
 
 def _git(*args: str, cwd: Path) -> str | None:
@@ -47,11 +36,6 @@ def _git(*args: str, cwd: Path) -> str | None:
 
 
 def default_lab_dir(repo_root: Path = REPO_ROOT) -> Path:
-    """研究區：環境變數 AIT_LAB_DIR，否則是主 checkout 旁邊的 ``<主 checkout 名稱>-lab``。
-
-    主 checkout 是 ``git rev-parse --path-format=absolute --git-common-dir`` 的上一層，所以
-    從 worktree 執行也找到同一個研究區；不在 git 裡時以這份程式所在的 repo 為準。
-    """
     env = os.environ.get(LAB_ENV)
     if env:
         return Path(env)
@@ -61,7 +45,6 @@ def default_lab_dir(repo_root: Path = REPO_ROOT) -> Path:
 
 
 def _tool_version() -> str | None:
-    """這份工具的 commit；tools/eval 有沒 commit 的改動時加上 +dirty。"""
     commit = _git("rev-parse", "HEAD", cwd=REPO_ROOT)
     if commit is None:
         return None
@@ -78,7 +61,6 @@ def _available(directory: Path, suffix: str) -> str:
 
 
 def _resolve(names: Sequence[str], directory: Path, suffix: str, what: str) -> list[Path]:
-    """存在的檔案照用；否則當成名稱，到資料夾裡找 ``<名稱><suffix>``。"""
     out = []
     for name in names:
         path = Path(name)
@@ -100,12 +82,10 @@ def _refuse_writing_references(target: Path, protected_dirs: Sequence[Path],
 
 @dataclass
 class _Scored:
-    """一份轉錄結果在評測集上的分數。"""
-
     transcript: Path
     results: list[mer.Result]
     global_map: dict[str, str]
-    cp_global: float | None  # 每一段都註明「cpMER 不計」時是 None
+    cp_global: float | None
 
     def report(self) -> str:
         from . import mer
@@ -137,8 +117,6 @@ def _score(excerpts: Sequence[Excerpt], transcript: Path, vocabulary: CustomVoca
 
 @dataclass
 class _Paired:
-    """兩份轉錄結果的成對比較：MER 差（後者 − 前者）與它的 95% 區間。"""
-
     delta: float
     low: float
     high: float
@@ -224,7 +202,6 @@ def cmd_eval(args) -> int:
 
 
 def cmd_three_way(args) -> int:
-    # 用到時才 import：three_way 要 rapidfuzz 與 opencc（requirements-dev.txt）
     from . import three_way
 
     if args.three_way_cmd == "compare":
@@ -233,7 +210,6 @@ def cmd_three_way(args) -> int:
 
 
 def cmd_proofread(args) -> int:
-    # 用到時才 import：proofread 要 rapidfuzz 與 opencc（requirements-dev.txt）
     from . import proofread
 
     if args.proofread_cmd == "draft":
@@ -273,7 +249,6 @@ def _parser() -> argparse.ArgumentParser:
                    help="另外把數字寫成 JSON；不能寫進標準答案的資料夾")
     p.set_defaults(fn=cmd_eval)
 
-    # 在函式裡 import：summary.py 與 transcribe.py 從這裡拿共用的函式
     from .summary import cmd_summary
     from .transcribe import cmd_transcribe
 

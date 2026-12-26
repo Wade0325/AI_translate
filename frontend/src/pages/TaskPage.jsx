@@ -23,7 +23,6 @@ import {
 
 const { Text } = Typography
 
-// 請求還沒回來的批次 id 記在 setIds 管的集合裡（卡片的按鈕顯示載入中），請求結束就拿掉
 async function whilePending(setIds, batchId, request) {
     setIds(prev => new Set(prev).add(batchId))
     try {
@@ -67,8 +66,6 @@ export default function TaskPage() {
         [tasks, singleTasks]
     )
 
-    // 取回結果與恢復都呼叫復原端點（POST /batch/{id}/recover）：完成的批次回結果，沒有任務看著的批次
-    // 由復原入口接手。金鑰由後端從資料庫取用；尚未設定時後端回 400 並提示先到 Settings 設定
     const retrieveResults = (batchId) => whilePending(setRetrievingIds, batchId, async () => {
         try {
             const result = await api.batch.recover(batchId, {})
@@ -89,7 +86,6 @@ export default function TaskPage() {
         }
     })
 
-    // 停住或失敗的批次：接著等到批次結束，之後再取回結果
     const recoverBatch = (batchId) => whilePending(setRecoveringIds, batchId, async () => {
         try {
             await api.batch.recover(batchId, {})

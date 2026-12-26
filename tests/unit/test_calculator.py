@@ -1,7 +1,3 @@
-"""
-單元測試：費用計算服務
-測試範圍：calculator/flows.py 與 calculator/service.py
-"""
 import pytest
 
 from app.services.calculator.models import (
@@ -13,33 +9,24 @@ from app.services.calculator.flows import calculate_price_flow, MODEL_PRICES
 from app.services.calculator.service import CalculatorService
 
 
-# ─── MODEL_PRICES 定義 ───────────────────────────────────────────────────────
-
 class TestModelPricesDefinition:
     def test_default_price_exists(self):
         assert "default" in MODEL_PRICES
 
-    # 清單上每個模型都有價格、價格表沒有清單外的模型：見 tests/unit/test_model_tables_in_sync.py
-
     def test_prices_are_non_negative(self):
-        """本機的模型（如 vibevoice-qwen3-asr）價格為 0，故僅要求非負"""
         for model_name, price in MODEL_PRICES.items():
             assert price.input_text >= 0, f"{model_name} input_text should be non-negative"
             assert price.input_audio >= 0, f"{model_name} input_audio should be non-negative"
             assert price.output_text >= 0, f"{model_name} output_text should be non-negative"
 
     def test_audio_price_higher_than_text_input(self):
-        """音訊輸入通常比文字輸入貴"""
         for model_name, price in MODEL_PRICES.items():
             assert price.input_audio >= price.input_text, (
                 f"{model_name}: audio input should cost >= text input"
             )
 
 
-# ─── calculate_price_flow ────────────────────────────────────────────────────
-
 class TestCalculatePriceFlow:
-    # 計價的規則和價格表裡有哪些模型無關：換上一個文字輸入、音訊輸入、輸出單價都不同的模型
     MODEL = "priced-model"
 
     @pytest.fixture(autouse=True)
@@ -59,7 +46,6 @@ class TestCalculatePriceFlow:
         )]
         req = self._make_request(items)
         result = calculate_price_flow(req)
-        # 1M text input tokens = $0.30 for priced-model
         assert abs(result.cost - 0.30) < 1e-6
 
     def test_single_audio_item_cost(self):
@@ -71,7 +57,6 @@ class TestCalculatePriceFlow:
         )]
         req = self._make_request(items)
         result = calculate_price_flow(req)
-        # 1M audio input tokens = $1.00 for priced-model
         assert abs(result.cost - 1.00) < 1e-6
 
     def test_output_tokens_cost(self):
@@ -83,7 +68,6 @@ class TestCalculatePriceFlow:
         )]
         req = self._make_request(items)
         result = calculate_price_flow(req)
-        # 1M output tokens = $2.50 for priced-model
         assert abs(result.cost - 2.50) < 1e-6
 
     def test_total_tokens_sum(self):
@@ -109,7 +93,6 @@ class TestCalculatePriceFlow:
         ]
         req = self._make_request(items)
         result = calculate_price_flow(req)
-        # 1M total text input = $0.30
         assert abs(result.cost - 0.30) < 1e-6
 
     def test_unknown_model_uses_default_price(self):
@@ -162,8 +145,6 @@ class TestCalculatePriceFlow:
         result = calculate_price_flow(req)
         assert result.model == "gemini-4-hydrogen"
 
-
-# ─── CalculatorService ───────────────────────────────────────────────────────
 
 class TestCalculatorService:
     def setup_method(self):

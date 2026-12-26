@@ -1,8 +1,3 @@
-"""型別閘門（#34）：tools/typecheck_py.py 的判定，與 tools/ratchet.py 的棘輪。
-
-要緊的性質：分析到 0 個檔案不算通過；@ts-nocheck 的檔案數與 baseline 的條目數
-比 origin/main 多就失敗（逐檔、逐規則，不只比總數），origin/main 還沒有那道閘門時不比。
-"""
 import importlib.util
 import json
 import subprocess
@@ -20,9 +15,6 @@ def _load(monkeypatch, name):
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     return module
-
-
-# ── basedpyright 的判定 ─────────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -64,9 +56,6 @@ def test_warnings_do_not_fail(typecheck):
     assert lines == []
 
 
-# ── 棘輪 ──────────────────────────────────────────────────────────────────────
-
-
 @pytest.fixture
 def ratchet(monkeypatch):
     return _load(monkeypatch, "ratchet")
@@ -87,7 +76,6 @@ def _baseline(entries, path="./backend/x.py"):
 
 @pytest.fixture
 def repo(tmp_path):
-    """有 origin/main 的 repo：main 上 tsconfig、一個 @ts-nocheck 的檔與兩條 baseline。"""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
@@ -130,7 +118,6 @@ def test_moving_ts_nocheck_to_another_file_fails(ratchet, repo):
 
 
 def test_swapping_a_fixed_error_for_a_new_one_fails(ratchet, repo):
-    # 總數一樣是 2，但 y.py 的錯誤是 main 沒有的：重產錯誤清單吸收了新錯誤
     swapped = {"files": {"./backend/x.py": [{"code": "r"}],
                          "./backend/y.py": [{"code": "r"}]}}
     _write(repo, ".basedpyright/baseline.json", json.dumps(swapped))

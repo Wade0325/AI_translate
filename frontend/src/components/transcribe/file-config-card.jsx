@@ -43,12 +43,6 @@ const statusConfig = {
     cancelled: { icon: Ban, color: "#8888a8", label: "已取消" },
 }
 
-/**
- * disabledReasons：所選的模型不支援的輸入與原因（{ prompt, userText }，見 utils/providerList.js 的
- * disabledReasonsFor）；
- * 有原因的提示詞欄位停用並顯示它，已經填了的提示詞與使用者文稿標成不會送出。使用者文稿的按鈕
- * 只在模型吃使用者文稿時才有（由 onAttachText 決定）。
- */
 export function FileConfigCard({
     config,
     globalConfig,
@@ -86,22 +80,13 @@ export function FileConfigCard({
     const isError = config.status === "error"
     const isActive = config.status === "processing"
     const isCancelled = config.status === "cancelled"
-    // 失敗的原因與下一步寫在卡片下方（FailureNotice），標籤只寫「失敗」；沒有錯誤碼的失敗（連線錯誤）
-    // 照舊顯示狀態文字
     const failure = isError ? config.failure : null
-    // 送出之後連線斷了：任務仍是處理中，標籤寫連線的狀況，原因與下一步寫在卡片下方（ConnectionNotice）
     const connection = isActive ? describeConnection(config.connection) : null
-    // 處理中的提示（例如本機用 CPU、可用的記憶體不夠時，#409）：寫在卡片下方，不被下一則進度蓋掉。連線斷了時不知道
-    // 現在的狀況，先不寫；接回之後的廣播會再帶上
     const progressNotice = isActive && !connection ? config.progressNotice : null
 
-    // 還會送出的檔案（等待中、失敗、已取消）才標出所選的模型不支援、送出時不會帶上的輸入；
-    // notSentReason 是不會帶上的原因，會帶上時是 null
     const submittable = ["waiting", "error", "cancelled"].includes(config.status)
     const notSentReason = (reason) => (submittable ? reason : null)
 
-    // 提示詞標籤顯示會送出的補充說明，和請求用同一個函式算；已送出的檔案顯示當初送出的。提示詞範本
-    // 每次都送，不顯示在這裡。所選的模型不吃提示詞時，填了的值照 #108 劃掉並寫出原因
     const shownPrompt = submittable ? config.promptToSend : config.sentPrompt
     const typedPrompt = (config.filePrompt ?? "").trim().length > 0
 
@@ -215,7 +200,6 @@ export function FileConfigCard({
                             </Text>
                         )}
                     </div>
-                    {/* 劃掉的輸入不會送出，原因直接寫出來 */}
                     {tags.filter((tag) => tag.notSentReason).map((tag) => (
                         <ReasonText key={tag.label} reason={tag.notSentReason} />
                     ))}
@@ -237,7 +221,6 @@ export function FileConfigCard({
                         <Dropdown
                             menu={{
                                 items: downloadFormats,
-                                // 拿不到內容時（原因見 utils/transcriptDownload.js）由 onDownload 提示，不是點了沒反應
                                 onClick: ({ key }) => onDownload(config, key),
                             }}
                         >
@@ -251,7 +234,6 @@ export function FileConfigCard({
                             </Tooltip>
                         </Dropdown>
                     )}
-                    {/* 去靜音與切點預覽（開發者工具，#13 Q6）：開了才有 onVadTest，僅等待中的本機音訊 */}
                     {!readOnly && !isCompleted && !isActive && onVadTest && (
                         <Tooltip title="去靜音與切點預覽（不轉錄）">
                             <Button
@@ -265,7 +247,6 @@ export function FileConfigCard({
                             />
                         </Tooltip>
                     )}
-                    {/* 使用者文稿：處理中時隱藏；所選的模型吃使用者文稿時才有 onAttachText（#13 Q4） */}
                     {!readOnly && !isCompleted && !isActive && onAttachText && (
                         <Tooltip title="附加使用者文稿">
                             <Button
@@ -282,7 +263,6 @@ export function FileConfigCard({
                             />
                         </Tooltip>
                     )}
-                    {/* Cancel：僅執行中且由單檔轉錄啟動的任務 */}
                     {!readOnly && isActive && onCancel && (
                         <Popconfirm
                             title="確定取消此任務？"
@@ -314,7 +294,6 @@ export function FileConfigCard({
                             />
                         </Tooltip>
                     )}
-                    {/* Settings：處理中時隱藏 */}
                     {!readOnly && !isActive && (
                         <Button
                             type="text"
@@ -346,10 +325,8 @@ export function FileConfigCard({
             {failure && <FailureNotice failure={failure} />}
             {connection && <ConnectionNotice connection={config.connection} />}
             {progressNotice && <ProgressNotice text={progressNotice} />}
-            {/* 完成了，轉錄結果卻可能少了一段（#257）：寫出從哪裡起可能沒有轉錄到 */}
             {isCompleted && <TailLossNotice seconds={config.tailLossFrom} />}
 
-            {/* Expanded per-file override settings：處理中時強制收起 */}
             {expanded && !isActive && (
                 <div style={{ borderTop: "1px solid #3a3a5c", background: "rgba(20, 20, 40, 0.8)", padding: "12px 16px" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -409,8 +386,6 @@ export function FileConfigCard({
                                 <span style={{ fontSize: 10, color: "rgba(136, 136, 168, 0.5)", marginLeft: 4 }}>(same as global)</span>
                             )}
                         </Text>
-                        {/* 欄位只放這個檔案自己的提示詞；清空就回到跟著全域，placeholder 顯示全域的。
-                            兩者都是補充說明，送出時接在提示詞範本後面（#144） */}
                         <TextArea
                             value={config.prompt}
                             onChange={(e) => update({ prompt: e.target.value })}

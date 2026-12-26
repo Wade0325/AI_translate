@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyFileResult } from './fileResult.js';
 
-// 本機用 CPU、每段開始前可用的記憶體不夠時（#409）：伺服器在那一段的每一則處理中廣播都帶著提示（progress_notice），
-// 檔案卡寫在卡片下方，不會被下一則進度蓋掉
 const NOTICE = '其他程式佔用了很多記憶體，轉錄可能很慢，關掉一些程式會快一點';
 const running = { uid: 'f1', name: 'meeting.wav', status: 'processing', statusText: '準備音檔中', task_uuid: 'task-1' };
 const processing = (fields) => ({ status_code: 'PROCESSING', task_uuid: 'task-1', ...fields });

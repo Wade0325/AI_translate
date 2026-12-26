@@ -35,7 +35,6 @@ export default function SettingsPage() {
                     try {
                         const config = await getProviderConfig(provider)
                         return [provider, {
-                            // 金鑰只有一個欄位（#19）：舊版存了多把時只顯示第一把，後端也只用第一把
                             apiKey: config?.apiKeys?.[0] ?? "",
                             prompt: config?.prompt || "",
                             isDirty: false
@@ -76,7 +75,6 @@ export default function SettingsPage() {
         })
 
         if (saved) {
-            // 表單改顯示後端回傳的遮罩值，剛輸入的明文金鑰不留在畫面狀態裡
             setProviderForms(prev => ({
                 ...prev,
                 [provider]: { ...form, isDirty: false, apiKey: saved.apiKeys?.[0] ?? "" }
@@ -123,10 +121,7 @@ export default function SettingsPage() {
                             }}
                         >
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                                {/* 音檔會送出本機的供應商（Gemini）先說會送到哪裡、對方怎麼用（#231 Q6） */}
                                 <UploadNotice notice={uploadNotice(providerList, provider)} />
-                                {/* 只有要使用者金鑰的供應商才有金鑰欄位（照供應商清單，本機不用）。
-                                    只有一個欄位（#19）：清空後儲存就是刪掉金鑰 */}
                                 {requiresApiKey(providerList, provider) && <div>
                                     <Text style={{ color: '#e8e8e8', fontSize: 13, display: 'block', marginBottom: 6 }}>API Key</Text>
                                     <Input.Password
@@ -146,8 +141,6 @@ export default function SettingsPage() {
                                 <Divider style={{ borderColor: '#3a3a5c', margin: '4px 0' }} />
 
                                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                                    {/* 設定頁沒有模型選單（#19），測這個供應商的預設模型；本機查的是它的權重。
-                                        要測別的模型，在轉錄頁選好再按「測試 API」 */}
                                     <Button onClick={() => handleTestProvider(provider, null)}>
                                         Test Connection
                                     </Button>
@@ -173,19 +166,10 @@ export default function SettingsPage() {
     )
 }
 
-/** 新版本的下載頁。app 不會自己檢查更新（#85），使用者點了才開。 */
 const RELEASES_URL = "https://github.com/Wade0325/AI_translate/releases"
 
-/**
- * 回報問題的入口：GitHub 的 Issue 範本選單（.github/ISSUE_TEMPLATE，#24）。app 不自動回報錯誤，
- * 回饋只走 Issues（ADR-0005）；Issues 是公開的，所以連結旁邊提醒不要附上哪些東西。
- */
 const ISSUES_URL = "https://github.com/Wade0325/AI_translate/issues/new/choose"
 
-/**
- * 版本號與新版本的下載頁連結（#85），以及回報問題的連結與「複製診斷資訊」（#24）。app 不會自己連到
- * GitHub 檢查更新：版本號問的是本機的後端，兩個連結都要使用者自己點。
- */
 function AboutCard() {
     const [version, setVersion] = useState(null)
     const [failed, setFailed] = useState(false)
@@ -228,22 +212,13 @@ function AboutCard() {
     )
 }
 
-/**
- * 免安裝模式（standalone）的本機模型權重管理卡片。
- * Docker 模式下 status.standalone 為 false，整張卡不渲染。
- */
 function LocalModelsCard() {
     const { status, starting, startError, download } = useWeightsDownload()
-    // 還沒問到、後端未支援此端點（舊版）時也整卡隱藏
     if (!status?.standalone) return null
 
     const dl = status.download
     const downloading = dl.state === 'downloading'
-    // 只列、只下載預設模型（MOSS）所需的權重：選用模型（MOSS + Qwen3-ASR、舊版 VibeVoice）不在
-    // 選單上，權重也不在這裡下載（#20）
     const requiredWeights = status.models.filter(m => m.required)
-    // 這台電腦的裝置與預設用哪一個（#402 Q16、#406、#407）：沒有可用的顯卡時預設是 CPU；顯卡和 CPU 都用不了時寫原因，
-    // 也不必下載模型權重。用哪一個由使用者在轉錄頁選，這裡只列出來
     const devices = status.devices ?? []
     const defaultDevice = devices.find(d => d.id === status.default_device) ?? null
 
@@ -259,7 +234,6 @@ function LocalModelsCard() {
                 style={{ border: '1px solid #3a3a5c', height: '100%' }}
             >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {/* 顯卡和 CPU 都用不了時照後端給的原因；顯卡記憶體低於最低需求只提示（#11） */}
                     <Text style={{ color: defaultDevice ? '#2dd4a8' : '#d46a2d', fontSize: 13 }}>
                         {defaultDevice
                             ? `預設裝置：${defaultDevice.label}`
@@ -271,7 +245,6 @@ function LocalModelsCard() {
                     {devices.length > 0 && (
                         <div>
                             <Text style={{ color: '#8888a8', fontSize: 12 }}>這台電腦的裝置（轉錄時在{PAGES.transcribe.zhName}頁選）：</Text>
-                            {/* 和轉錄頁的裝置選單同樣的文字與順序：能用的顯卡 → CPU → 停用的（寫原因） */}
                             <ul aria-label="這台電腦的裝置" style={{ margin: '4px 0 0', paddingLeft: 20 }}>
                                 {devices.map(d => (
                                     <li key={d.id} style={{ color: d.available ? '#e8e8e8' : '#8888a8', fontSize: 12 }}>
@@ -292,7 +265,6 @@ function LocalModelsCard() {
                                     ? <CheckCircle2 size={14} color="#2dd4a8" />
                                     : <Text style={{ color: '#d4a72d', fontSize: 12 }}>未下載</Text>}
                             </div>
-                            {/* 授權照模型卡 license 欄位的原文，連到釘住版本的模型卡 */}
                             <Text style={{ color: '#8888a8', fontSize: 12, display: 'block' }}>
                                 授權：<span style={{ fontFamily: 'monospace' }}>{m.license}</span>
                                 （<a href={m.model_card_url} target="_blank" rel="noopener noreferrer">Hugging Face 模型卡</a>）
@@ -337,7 +309,6 @@ function LocalModelsCard() {
     )
 }
 
-/** 權重下載中：正在下載哪一份，以及這次要下載的權重合計已經下載了多少位元組。 */
 function WeightsDownloadProgress({ download }) {
     const { percent, text } = downloadProgress(download)
     return (
@@ -353,10 +324,6 @@ function WeightsDownloadProgress({ download }) {
     )
 }
 
-/**
- * 供應商的提示詞範本；這個供應商的模型都不支援提示詞時停用並顯示原因。範本整份取代系統內建的，
- * 打了字就看不到 placeholder，所以欄位下方的說明一直顯示（#196）。
- */
 function PromptTemplateField({ value, onChange, disabledReason }) {
     return (
         <div>

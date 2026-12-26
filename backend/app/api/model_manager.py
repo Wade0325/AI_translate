@@ -34,7 +34,6 @@ async def save_model_setting(
 ):
     logger.info(f"收到模型設定請求:'{config.provider}'")
     try:
-        # 前端拿到的是遮罩值：送回遮罩值或空值時保留資料庫中原有的金鑰
         existing = await run_in_threadpool(repo.get_by_name, db, config.provider)
         stored_keys = parse_stored_api_keys(existing.api_keys) if existing else []
         api_keys = json.dumps(merge_api_keys(config.api_keys, stored_keys),
@@ -63,7 +62,6 @@ async def get_model_setting(
         db_orm_config = await run_in_threadpool(repo.get_by_name, db, provider)
 
         if db_orm_config:
-            # 只回遮罩值：明文金鑰不離開後端
             api_keys_list = [mask_api_key(k)
                              for k in parse_stored_api_keys(db_orm_config.api_keys)]
 
@@ -107,8 +105,6 @@ async def check_provider_ready(
                 "這裡檢查不到它的顯卡與模型權重"))
         api_key = ""
         if info.requires_api_key:
-            # 前端送的是遮罩值（或不送）：從資料庫取回實際金鑰，用第一把測試。帶明文就拒收，
-            # 不能默默改測資料庫裡的那把（#16 Q8b）
             try:
                 api_keys = await run_in_threadpool(
                     resolve_api_keys, db, request_data.provider, request_data.api_keys)
@@ -120,7 +116,6 @@ async def check_provider_ready(
         message = await run_in_threadpool(
             registry.check_ready, request_data.provider, request_data.model, api_key, request_data.device)
     except ValueError as e:
-        # 供應商不存在、模型不屬於它，或還不能轉錄（缺顯卡、缺模型權重、金鑰無效）
         return ProviderTestResponse(success=False, message=str(e))
     return ProviderTestResponse(success=True, message=message)
 

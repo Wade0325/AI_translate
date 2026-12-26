@@ -1,39 +1,3 @@
-"""發版附件、標題與 release notes（#278、ADR 0012）：發測試版（release.yml）與轉正式版（promote.yml）呼叫，
-判斷寫在這裡才能用 pytest 測。
-
-按下「發測試版」之後，release.yml 把下列檔案上傳到同一個 GitHub Release：
-
-- Mimiji-<tag>-win64.zip：免安裝版（build_release.ps1 產生）。
-- FFmpeg 的原始碼取得方式（#274，tools/ffmpeg_sources.py 準備並驗證）：BtbN 的 build zip、
-  FFmpeg-<commit>.tar.gz、FFmpeg-Builds-<commit>.tar.gz。
-- SHA256SUMS：以上每個檔案的 SHA-256（sha256sum -c 的格式）。
-
-流程：Windows 的建置 job 只有讀取權限，執行 prepare 與 check，把附件交給發布的 job；發布的 job
-（發測試版裡唯一能寫 release 的 job）再 check 一次，建草稿、上傳，用 verify-release 確認草稿上的附件齊全、
-大小與 SHA-256 相同，才以 Pre-release（預發布）公開。任何一步失敗都只留下草稿（workflow 會刪掉），不會半發布。
-
-同一個 Release 有三個階段（stage），標題與說明的第一段跟著換，附件從頭到尾不變：
-- prerelease：剛發布、還在跑發布前的固定流程。標題「Mimiji v0.2.1.315（測試中）」，以 Pre-release 公開。
-- official：通過固定流程，轉正式版（promote.yml）把同一個 Release 改成正式版並標成 Latest。標題
-  「Mimiji v0.2.1.315」，不寫 beta（ADR 0012；版本號開頭的 0 已經表示還在公開測試期）。
-- failed：沒通過，留在 Releases 頁、仍是 Pre-release，標題「Mimiji v0.2.1.315（未通過，請勿使用）」。
-
-用法（在 repo 根目錄執行；CI 的 portable job 用版本 ci 跑 prepare 與 check）：
-
-    python -m tools.release_assets title <tag> [--stage S]                # 印出 release 的標題
-    python -m tools.release_assets prepare <版本> <outdir>                 # 放進 zip、抓 FFmpeg 原始碼、寫 SHA256SUMS
-    python -m tools.release_assets check <版本> <dir>                      # 附件剛好是該有的那幾個，SHA256SUMS 對得上
-    python -m tools.release_assets previous <tag> <releases.json> [--stage S]   # 變更清單從哪一版算起
-    python -m tools.release_assets notes <tag> <owner/repo> <輸出檔> [--stage S] [--changes 檔案] [--readme 檔案]
-    python -m tools.release_assets verify-release <tag> <dir> <release.json> (--draft | --published) [--stage S]
-    python -m tools.release_assets check-promotion <tag> <release.json> <releases.json> --stage S
-    python -m tools.release_assets verify-promotion <tag> <轉之前.json> <轉之後.json> --stage S [--latest 檔案]
-
-release notes 的「已知限制」取自 README.md 的「已知限制」一節，那裡是唯一來源（#281 定稿時只改 README）；
-其中的相對連結改成指向這個 tag 的 README 與檔案。變更清單由 GitHub 產生（generate-notes），workflow 存成
-檔案用 --changes 接在最後。只用標準函式庫：發布的 job 用 runner 內建的 Python 執行。
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -50,31 +14,26 @@ ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
 SUMS = "SHA256SUMS"
 
-# Release 的三個階段（見最上面的說明）
 PRERELEASE = "prerelease"
 OFFICIAL = "official"
 FAILED = "failed"
 STAGES = (PRERELEASE, OFFICIAL, FAILED)
 _TITLE_SUFFIX = {PRERELEASE: "（測試中）", OFFICIAL: "", FAILED: "（未通過，請勿使用）"}
-# release notes 的第一段：測試中與未通過的才有，Releases 頁一打開就看得到。驗證時認的是粗體的那一句
 _BANNER_MARK = {PRERELEASE: "**這是測試中的版本（預發布）**", FAILED: "**這一版沒有通過發布前的固定流程，請勿使用**"}
 _BANNER = {
     PRERELEASE: f"> {_BANNER_MARK[PRERELEASE]}：還在跑發布前的固定流程，可能有還沒發現的問題；通過後這一版會原地"
                 "轉成正式版，檔案不變。想用已經通過的版本，請下載 Releases 頁上標 **Latest** 的正式版。",
     FAILED: f"> {_BANNER_MARK[FAILED]}：請改用 Releases 頁上標 **Latest** 的正式版，或更新的版本。",
 }
-# 改版前的三段 tag（例如 v0.1.0）：只用來排出變更清單從哪一版算起，不再用它發版
 _LEGACY_TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-[0-9A-Za-z.]+)?")
 KNOWN_LIMITATIONS = "已知限制"
 _LIMITATIONS_HEADING = re.compile(rf"^##\s+(?:\S+\s+)?{KNOWN_LIMITATIONS}\s*$")
 _SECTION_END = re.compile(r"^(##\s|---\s*$)")
-# Markdown 連結的目標（[文字](目標) 與 ![圖](目標)）；有 scheme 的（https:、mailto: 等）不動
 _LINK_TARGET = re.compile(r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)([^)\s]+)\)")
 _SUMS_LINE = re.compile(r"([0-9a-f]{64})  (\S.*)")
 
 
 def check_tag(tag: str) -> str:
-    """tag 是包版的版本號（vA.B.C.N，ADR 0012）就原樣回傳，不是時丟 ValueError。"""
     if versioning.Version.parse(tag) is None:
         raise ValueError(f"tag「{tag}」不是發版的格式：要寫成 vA.B.C.N，例如 v0.2.1.315")
     return tag
@@ -87,12 +46,10 @@ def _check_stage(stage: str) -> str:
 
 
 def title(tag: str, stage: str = PRERELEASE) -> str:
-    """release 的標題，例如「Mimiji v0.2.1.315（測試中）」、正式版「Mimiji v0.2.1.315」。"""
     return f"{portable_zip.PRODUCT} {check_tag(tag)}{_TITLE_SUFFIX[_check_stage(stage)]}"
 
 
 def release_key(tag: str) -> tuple[int, int, int, int] | None:
-    """排先後用的鍵：vA.B.C.N 照四個數字；改版前的三段 tag vX.Y.Z 排在 X.Y 的最前面；其他是 None。"""
     version = versioning.Version.parse(tag)
     if version is not None:
         return (version.major, version.minor, version.package, version.number)
@@ -103,11 +60,6 @@ def release_key(tag: str) -> tuple[int, int, int, int] | None:
 
 
 def previous_release(tag: str, releases: Sequence[Mapping[str, object]], stage: str = PRERELEASE) -> str | None:
-    """變更清單從哪一版算起：比 tag 早、已經公開的 release 裡最新的那一個；沒有時是 None。
-
-    測試中與未通過的版本從上一個發出去的版本算起（不管它是不是正式版）。正式版給從上一個正式版升級的人看，
-    從上一個正式版算起；還沒有正式版時，從改版前的三段版本（v0.1.0）算起。
-    """
     current = release_key(check_tag(tag))
     candidates = []
     for release in releases:
@@ -123,12 +75,10 @@ def previous_release(tag: str, releases: Sequence[Mapping[str, object]], stage: 
 
 
 def zip_name(version: str) -> str:
-    """build_release.ps1 -Version <version> 產生的 zip 的檔名。"""
     return f"{portable_zip.PRODUCT}-{version}-win64.zip"
 
 
 def expected_assets(version: str, pins: ffmpeg_sources.Pins) -> tuple[str, ...]:
-    """要上傳的附件：發布包、FFmpeg 的三個檔案，SHA256SUMS 放最後。"""
     return (zip_name(version), *pins.release_assets)
 
 
@@ -138,11 +88,6 @@ def _pins() -> ffmpeg_sources.Pins:
 
 def prepare(version: str, outdir: Path, build_dir: Path = ROOT / "build", *,
             fetch: Callable[[Path, str], list[Path]] = ffmpeg_sources.fetch) -> list[Path]:
-    """把 build_dir 裡的發布包、FFmpeg 的原始碼附件放進 outdir，寫涵蓋全部的 SHA256SUMS；回傳附件的路徑。
-
-    fetch 準備並驗證 FFmpeg 的附件（ffmpeg_sources.fetch，它也寫一份只有 FFmpeg 的 SHA256SUMS，
-    這裡換成涵蓋發布包的那一份）。
-    """
     package = build_dir / zip_name(version)
     if not package.is_file():
         raise ValueError(f"找不到發布包 {package}：先執行 build_release.ps1 -Version {version}")
@@ -155,7 +100,6 @@ def prepare(version: str, outdir: Path, build_dir: Path = ROOT / "build", *,
 
 
 def parse_sums(text: str) -> tuple[dict[str, str], list[str]]:
-    """SHA256SUMS 的內容 → （檔名 → SHA-256，格式的問題）。"""
     sums: dict[str, str] = {}
     problems = []
     for number, line in enumerate(text.splitlines(), 1):
@@ -170,7 +114,6 @@ def parse_sums(text: str) -> tuple[dict[str, str], list[str]]:
 
 
 def check(directory: Path, expected: Sequence[str]) -> list[str]:
-    """directory 裡剛好是 expected 這些檔案、都不是空檔，SHA256SUMS 列出其他每一個且雜湊相符；回傳問題。"""
     if not directory.is_dir():
         return [f"找不到附件的資料夾 {directory}"]
     present = {path.name: path for path in directory.iterdir()}
@@ -193,7 +136,6 @@ def check(directory: Path, expected: Sequence[str]) -> list[str]:
 
 
 def known_limitations(readme: str, repo: str, tag: str) -> str:
-    """README 的「已知限制」一節的內容（不含標題），相對連結改成指向這個 tag。找不到或是空的時丟 ValueError。"""
     lines = readme.replace("\r\n", "\n").split("\n")
     start = next((i for i, line in enumerate(lines) if _LIMITATIONS_HEADING.match(line)), None)
     if start is None:
@@ -210,7 +152,6 @@ def known_limitations(readme: str, repo: str, tag: str) -> str:
 
 
 def absolute_links(markdown: str, repo: str, tag: str) -> str:
-    """把 README 裡的相對連結改成這個 tag 的網址：#錨點 指向 README.md，其他路徑指向 repo 裡的檔案。"""
     blob = f"https://github.com/{repo}/blob/{tag}"
 
     def absolute(match: re.Match[str]) -> str:
@@ -224,10 +165,6 @@ def absolute_links(markdown: str, repo: str, tag: str) -> str:
 
 def release_notes(tag: str, repo: str, readme: str, pins: ffmpeg_sources.Pins, *, stage: str = PRERELEASE,
                   changes: str = "") -> str:
-    """release notes：階段的提醒（正式版沒有）、下載哪個檔案、附件的說明、回報問題與「已知限制」。
-
-    changes 是 GitHub 產生的變更清單（generate-notes 的 body），接在最後。
-    """
     check_tag(tag)
     blob = f"https://github.com/{repo}/blob/{tag}"
     package = zip_name(tag)
@@ -259,7 +196,6 @@ def release_notes(tag: str, repo: str, readme: str, pins: ffmpeg_sources.Pins, *
 
 
 def body_problems(body: object, stage: str) -> list[str]:
-    """release notes 的問題：要有「已知限制」，第一段是這個階段的提醒（正式版沒有提醒）。"""
     if not isinstance(body, str):
         return ["release 沒有說明"]
     problems = []
@@ -279,7 +215,6 @@ def _sha256_digest(path: Path) -> str:
 
 
 def _stage_problems(release: Mapping[str, object], tag: str, stage: str) -> list[str]:
-    """release 的 tag、是不是 Pre-release、標題與說明符合這個階段；回傳問題。"""
     problems = []
     if release.get("tag_name") != tag:
         problems.append(f"release 的 tag 是 {release.get('tag_name')}，不是 {tag}")
@@ -303,11 +238,6 @@ def _assets(release: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
 
 def verify_release(release: Mapping[str, object], tag: str, directory: Path, expected: Sequence[str],
                    *, draft: bool, stage: str = PRERELEASE) -> list[str]:
-    """GitHub API 回傳的 release（GET /repos/{owner}/{repo}/releases/{id}）和這次要發布的相符；回傳問題。
-
-    draft=True 是上傳後、公開前的檢查，False 是公開後的檢查。附件要剛好是 expected、都上傳完成、
-    大小與本機相同；GitHub 有算 SHA-256（digest）時也要相同。
-    """
     problems = []
     if release.get("draft") is not draft:
         problems.append(f"release 應該{'還是草稿' if draft else '已經公開'}，draft 是 {release.get('draft')}")
@@ -336,11 +266,6 @@ def verify_release(release: Mapping[str, object], tag: str, directory: Path, exp
 
 def promotion_problems(tag: str, release: Mapping[str, object], releases: Sequence[Mapping[str, object]],
                        stage: str) -> list[str]:
-    """轉正式版（stage=official）或標成未通過（failed）之前的檢查；回傳問題。
-
-    release 要是這個 tag 已經公開、還在測試中的 Pre-release（已經轉過或標過的不再動）。轉正式版時，
-    不能已經有比它新的正式版，否則「Latest」會倒退回舊版。
-    """
     if _check_stage(stage) == PRERELEASE:
         raise ValueError("只能轉成正式版（official）或標成未通過（failed）")
     problems = []
@@ -371,10 +296,6 @@ def _asset_identity(release: Mapping[str, object]) -> dict[str, tuple[object, ..
 
 def verify_promotion(tag: str, before: Mapping[str, object], after: Mapping[str, object], stage: str,
                      latest: Mapping[str, object] | None = None) -> list[str]:
-    """轉正式版或標成未通過之後的檢查：同一個 release、附件完全沒變，標題、說明與 Pre-release 符合新的階段。
-
-    轉正式版時 latest（GET /repos/{owner}/{repo}/releases/latest）也要是這個 tag。
-    """
     problems = []
     if after.get("id") != before.get("id"):
         problems.append(f"改到的 release 是 {after.get('id')}，不是 {before.get('id')}")
@@ -403,7 +324,6 @@ def _load_release(path: Path) -> dict[str, object]:
 
 
 def _load_releases(path: Path) -> list[Mapping[str, object]]:
-    """GET /repos/{owner}/{repo}/releases 的回應；gh api --paginate --slurp 存成的「每頁一個陣列」也收。"""
     data = _load_json(path)
     if not isinstance(data, list):
         raise ValueError(f"{path} 不是 release 的 JSON 陣列")
@@ -529,7 +449,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # 輸出到管線時用的是系統碼頁；印不出的字元改用跳脫，不讓腳本自己因為編碼而失敗
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.stderr.reconfigure(errors="backslashreplace")
     sys.exit(main())

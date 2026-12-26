@@ -1,15 +1,3 @@
-"""發測試版（release.yml）、轉正式版（promote.yml）、合併時打 tag（tag-main.yml）與乾淨 Windows 首次啟動
-（first-launch.yml）的結構（#278、ADR 0012）。
-
-這幾個 workflow 要在 GitHub 上按按鈕或合併到 main 才跑得到；這裡守住改 workflow 時最容易不小心弄壞的幾件事：
-- 只能手動觸發（推 tag 不會發布），只從 main 發（試跑可以選其他分支）；同一時間只跑一次。
-- 能寫的 job 只有建 tag、發布與轉正式版的那幾個，它們不執行建置或第三方套件（npm 套件與建置腳本在唯讀的 job）。
-- 發布的 job 依序：檢查附件 → 確認 tag → 建草稿 → 上傳 → 確認草稿上的附件 → 公開；失敗時刪掉這次建的草稿，
-  tag 不動。試跑時不建 tag、不發布。
-- 建置用的映像、zip 的名稱與附件的檢查，和 ci.yml 的 portable job 每個 PR 跑的相同。
-- 發版時呼叫的 CI 和合併到 main 的 CI 不會互相取消。
-- 首次啟動測的是同一次執行建好的附件（或已經發布的 Release），只有讀取權限，使用者填的版本號不直接寫進指令。
-"""
 from pathlib import Path
 
 import yaml
@@ -51,7 +39,6 @@ def _writers(workflow: dict) -> list[str]:
 
 class TestRelease:
     def test_only_a_button_publishes(self):
-        # 推 tag 不再發布：commit 的 tag 每次合併都會建
         assert list(_triggers(RELEASE)) == ["workflow_dispatch"]
         dry_run = _triggers(RELEASE)["workflow_dispatch"]["inputs"]["dry_run"]
         assert dry_run["type"] == "boolean" and dry_run["default"] is False
@@ -80,10 +67,9 @@ class TestRelease:
         assert JOBS["tag"]["needs"] == "version"
         assert JOBS["tag"]["if"] == "${{ !inputs.dry_run }}"
         assert JOBS["build"]["needs"] == ["version", "ci"]
-        # 試跑時 tag 被跳過，publish 跟著跳過（needs 裡的 job 被跳過時，沒有 if 的 job 也跳過）
+        # needs 裡的 job 被跳過時，沒有 if 的 job 也跳過
         assert JOBS["publish"]["needs"] == ["version", "tag", "build"]
         assert "if" not in JOBS["publish"]
-        # 首次啟動只等 build：不擋 publish，試跑時一樣跑
         assert JOBS["first-launch"]["needs"] == ["version", "build"]
         assert "if" not in JOBS["first-launch"]
 
@@ -119,11 +105,9 @@ class TestRelease:
         assert 'python3 -m tools.release_assets previous "$TAG"' in steps["draft"]["run"]
         assert "verify-release" in steps["verify"]["run"] and "--draft" in steps["verify"]["run"]
         assert "-F draft=false" in steps["publish"]["run"] and "--published" in steps["publish"]["run"]
-        # Pre-release 不能是 Latest：發測試版不碰 make_latest
         assert all("make_latest" not in run for run in _runs("publish"))
         cleanup = steps["cleanup"]
         assert cleanup["if"] == "${{ (failure() || cancelled()) && steps.unique.outcome == 'success' }}"
-        # 只刪草稿，不刪 tag（gh release delete --cleanup-tag 之類）
         assert '[ "$draft" = "true" ]' in cleanup["run"]
         assert "--method DELETE \"repos/$GH_REPO/releases/$id\"" in cleanup["run"]
         assert "cleanup-tag" not in cleanup["run"] and "git/refs" not in cleanup["run"]
@@ -167,7 +151,6 @@ class TestRelease:
 
 class TestCiCalledByRelease:
     def test_release_ci_does_not_cancel_or_get_cancelled_by_main_ci(self):
-        # 被呼叫的 workflow 拿到的 github.workflow 是呼叫它的「發測試版」，所以群組名稱和合併後的 CI 不同
         assert CI["concurrency"]["group"] == "ci-${{ github.workflow }}-${{ github.ref }}"
         assert CI["concurrency"]["cancel-in-progress"] is True
         assert "workflow_call" in _triggers(CI)
@@ -193,20 +176,17 @@ class TestPromote:
         assert actions == ["actions/checkout"]
 
     def test_user_input_never_goes_straight_into_a_script(self):
-        # 版本號與結果經由環境變數傳進去，${{ }} 不直接寫在 run 裡
         for run in _runs("promote", self.JOBS):
             assert "${{" not in run
 
     def test_checks_before_and_after_changing_the_release(self):
         runs = _runs("promote", self.JOBS)
         before = next(run for run in runs if "check-promotion" in run)
-        # 先確認版本號的格式，才拿它組 API 的網址
         assert before.index('release_assets title "$VERSION"') < before.index('releases/tags/$VERSION')
         change = next(run for run in runs if "--method PATCH" in run)
         assert "-F prerelease=false -f make_latest=true" in change
         assert "releases/latest" in change
         assert change.count("verify-promotion") == 2
-        # 只改標題、說明與標記：不上傳、不刪附件
         assert all("release upload" not in run and "DELETE" not in run and "/assets" not in run for run in runs)
 
     def test_known_limitations_come_from_the_released_commit(self):

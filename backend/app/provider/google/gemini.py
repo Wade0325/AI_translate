@@ -1,8 +1,3 @@
-"""google-genai 用戶端：用 API 金鑰建立，設定頁也用它測試金鑰。
-
-上傳、轉錄、刪除遠端檔與批次都在 Gemini 轉接器（:mod:`app.provider.google.provider`）。
-"""
-
 from google import genai
 
 from app.schemas.schemas import ServiceStatus
@@ -12,8 +7,6 @@ logger = setup_logger(__name__)
 
 
 class GeminiClient:
-    """Gemini SDK client 的薄包裝；金鑰無效時 self.client 為 None。"""
-
     def __init__(self, api_key: str):
         if not api_key:
             self.client = None
@@ -28,7 +21,6 @@ class GeminiClient:
             logger.error(f"初始化 GeminiClient 失敗: {e}")
 
     def test_connection(self) -> ServiceStatus:
-        """透過列出可用模型來測試與 Gemini API 的連接。"""
         if not self.client:
             error_message = "GeminiClient: 客戶端未初始化，無法測試連接。"
             logger.error(error_message)

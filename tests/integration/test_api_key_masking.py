@@ -1,18 +1,3 @@
-"""
-整合測試：API 金鑰只留在後端
-測試範圍：
-  GET  /api/v1/setting/models/{provider}   回傳遮罩值
-  POST /api/v1/setting/models              遮罩值／空值不覆蓋資料庫中的金鑰
-  POST /api/v1/setting/test                遮罩值或沒帶金鑰時改用資料庫的金鑰
-  WS   /api/v1/ws/{file_uid}、/api/v1/batch/ws/{batch_id}
-  POST /api/v1/batch/{batch_id}/recover    任務缺少金鑰或只帶遮罩值時改用資料庫的金鑰
-
-漏洞重現：設定 API 的 GET 原本回傳明文 api_keys，前端把它存進 localStorage、
-每個任務再經 WebSocket 送回後端；任何能讀到回應的頁面都拿得到金鑰。
-
-明文金鑰只在設定頁存檔時送進來：任務、批次恢復與 Test Connection 的請求帶明文就拒收，
-錯誤訊息與 log 都不帶那把金鑰（#16 Q8b）。
-"""
 import json
 import uuid
 
@@ -30,10 +15,8 @@ REAL_KEY = "AIzaSyTEST-0123456789-abcdefghij-WXYZ"
 REAL_KEY_MASKED = "AIza********WXYZ"
 SECOND_KEY = "AIzaSyTEST-second-key-000000000-LMNO"
 SECOND_KEY_MASKED = "AIza********LMNO"
-SHORT_KEY = "short_key"  # 太短的金鑰整個遮掉，不露出前後碼
+SHORT_KEY = "short_key"
 
-
-# ─── 共用 helper（stored_keys 在 tests/conftest.py）─────────────────────────
 
 def _keys_in_db(db_session, provider: str) -> list[str]:
     db_session.expire_all()
@@ -52,8 +35,6 @@ def _save(client: TestClient, provider: str, api_keys: list[str], **extra):
     return response
 
 
-# ─── GET：只回遮罩值 ─────────────────────────────────────────────────────────
-
 class TestGetMasksKeys:
     def test_get_returns_masked_keys_only(self, client: TestClient, stored_keys):
         stored_keys("MaskGetProvider", [REAL_KEY, SHORT_KEY])
@@ -65,8 +46,6 @@ class TestGetMasksKeys:
         assert REAL_KEY not in response.text
         assert SHORT_KEY not in response.text
 
-
-# ─── POST：遮罩值／空值保留原金鑰 ────────────────────────────────────────────
 
 class TestSaveKeepsStoredKeys:
     PROVIDER = "MaskSaveProvider"
@@ -83,7 +62,6 @@ class TestSaveKeepsStoredKeys:
         assert data["prompt"] == "new prompt"
 
     def test_blank_values_keep_real_keys(self, client, db_session, stored_keys):
-        """前端沒有金鑰可送（例如只改 prompt）時送空字串，不能把金鑰清掉。"""
         stored_keys(self.PROVIDER, [REAL_KEY])
         _save(client, self.PROVIDER, [""])
         assert _keys_in_db(db_session, self.PROVIDER) == [REAL_KEY]
@@ -109,21 +87,16 @@ class TestSaveKeepsStoredKeys:
         assert _keys_in_db(db_session, self.PROVIDER) == [SECOND_KEY]
 
     def test_explicit_empty_list_clears_keys(self, client, db_session, stored_keys):
-        """使用者把金鑰全部刪掉（前端過濾空白後送 []）仍然要能清除。"""
         stored_keys(self.PROVIDER, [REAL_KEY])
         _save(client, self.PROVIDER, [])
         assert _keys_in_db(db_session, self.PROVIDER) == []
 
 
-# ─── Test Connection：後端自己拿金鑰 ─────────────────────────────────────────
-
 class TestConnectionUsesStoredKey:
-    """要金鑰的供應商（供應商清單的 requires_api_key）：交給供應商檢查的是資料庫裡的金鑰。"""
     PROVIDER = "KeyedFake"
 
     @pytest.fixture
     def keyed(self):
-        """換上要 API 金鑰的假供應商，測試結束後拿掉。"""
         provider = FakeProvider()
         provider.info = ProviderInfo(label="要金鑰的假供應商", requires_api_key=True)
         previous = registry.register(self.PROVIDER, provider)
@@ -156,7 +129,6 @@ class TestConnectionUsesStoredKey:
 
     @pytest.mark.parametrize("api_keys", [[SECOND_KEY], [REAL_KEY_MASKED, SECOND_KEY]])
     def test_plain_key_is_refused(self, client, stored_keys, keyed, app_log, api_keys):
-        """帶明文就拒收（#16 Q8b），不能默默改測資料庫裡的那把：測到的不是請求帶的金鑰。"""
         stored_keys(self.PROVIDER, [REAL_KEY])
         response = self._post_test(client, api_keys)
         assert response.status_code == 400
@@ -166,11 +138,8 @@ class TestConnectionUsesStoredKey:
         assert not any(SECOND_KEY in entry for entry in app_log)
 
 
-# ─── 任務：缺少金鑰或只帶遮罩值時改用資料庫的金鑰 ───────────────────────────
-
 @pytest.fixture
 def task_env(tmp_path, monkeypatch, task_db, in_process_run_mode):
-    """WS 派發流程的測試環境：上傳目錄、測試資料庫、記錄派發參數。"""
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     (uploads / "ok.mp3").write_bytes(b"audio")
@@ -210,7 +179,7 @@ def _batch_payload(**overrides) -> str:
 
 class TestTaskKeyResolution:
     @pytest.mark.parametrize("overrides", [
-        {},                                  # 前端不再送 api_keys
+        {},
         {"api_keys": ""},
         {"api_keys": REAL_KEY_MASKED},
     ])
@@ -239,9 +208,6 @@ class TestTaskKeyResolution:
 
 
 class TestPlainKeyRefused:
-    """任務的請求帶明文金鑰就拒收（#16 Q8b）：不派發、刪掉上傳檔，錯誤訊息與 log 都不帶金鑰。
-    設定頁存檔照常收明文（上面的 TestSaveKeepsStoredKeys）。"""
-
     def test_single_task(self, client, task_env, stored_keys, app_log, tmp_path):
         stored_keys("Google", [REAL_KEY])
 
@@ -278,7 +244,6 @@ class TestRecoverUsesStoredKey:
 
     @pytest.fixture
     def polling_job(self, db_session):
-        """送出了、還在輪詢的批次，有一個送出的檔案。"""
         db_session.add(BatchJob(batch_id=self.BATCH_ID, gemini_job_name="batches/123",
                                 status="POLLING"))
         db_session.flush()

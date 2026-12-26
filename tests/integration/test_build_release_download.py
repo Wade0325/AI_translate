@@ -1,9 +1,3 @@
-"""build_release.ps1 的下載：驗 SHA-256，快取裡的檔案不符時刪掉重抓，不沿用（#266）。
-
-執行 build_release.ps1 裡真的 Get-Verified：用 PowerShell 的語法樹從腳本取出函式定義（不另寫
-一份），下載來源換成本機的 HTTP server。Windows 用內建的 Windows PowerShell 5.1（和 CI 的
-portable job、release.yml 建置時相同），其他平台有 pwsh 時用 pwsh，都沒有時跳過。
-"""
 import hashlib
 import http.server
 import os
@@ -21,7 +15,6 @@ NAME = "asset.zip"
 PINNED = b"the pinned release asset\n"
 PINNED_SHA256 = hashlib.sha256(PINNED).hexdigest()
 
-# 從 build_release.ps1 取出 Get-Verified 與它用到的函式，在 $CacheDir 下載 $Url
 HARNESS = r"""
 param($BuildScript, $CacheDir, $Url, $Name, $Sha256)
 $ErrorActionPreference = "Stop"
@@ -39,7 +32,6 @@ Write-Output "RESULT=$path"
 
 
 def _powershell() -> str | None:
-    # Windows 先找 powershell.exe（5.1）：發版建置用的是它，不是 pwsh
     return shutil.which("powershell") or shutil.which("pwsh")
 
 
@@ -55,7 +47,6 @@ class _Server:
 
 @pytest.fixture
 def server() -> Iterator[_Server]:
-    """本機的 HTTP server：每個 GET 都回 server.body，並記下路徑。"""
     state = _Server(url="")
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -92,9 +83,8 @@ def _get_verified(tmp_path: Path, url: str) -> subprocess.CompletedProcess[str]:
         cmd += ["-ExecutionPolicy", "Bypass"]
     cmd += ["-File", str(harness), str(ROOT / "build_release.ps1"), str(tmp_path / "cache"),
             url, NAME, PINNED_SHA256]
-    # 不沿用 PSModulePath：CI 的步驟在 pwsh 7 裡執行，它把自己的模組路徑放在最前面；
-    # Windows PowerShell 5.1 繼承之後載入不了內建模組，連 Get-FileHash 都找不到。
-    # 發版建置時 powershell.exe 由 runner 直接啟動，沒有這個問題
+    # CI 的步驟在 pwsh 7 裡執行，它把自己的模組路徑放在最前面；Windows PowerShell 5.1 繼承之後載入不了內建模組，
+    # 連 Get-FileHash 都找不到。
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     # 錯誤訊息是中文，Windows PowerShell 用系統碼頁輸出；只比對 ASCII 的部分
     return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
@@ -133,7 +123,6 @@ def test_uses_cached_file_without_downloading_when_hash_matches(tmp_path, server
 
 
 def test_deletes_and_downloads_again_when_cached_hash_mismatches(tmp_path, server):
-    # 上次下載中斷留下的半個檔案，或被換掉的檔案：不沿用
     _cached(tmp_path).parent.mkdir()
     _cached(tmp_path).write_bytes(PINNED[:5])
 
@@ -154,5 +143,4 @@ def test_fails_and_keeps_nothing_when_download_hash_mismatches(tmp_path, server)
     output = "".join((result.stdout + result.stderr).split())
     assert "SHA-256" in output
     assert hashlib.sha256(server.body).hexdigest() in output
-    # 驗不過的檔案不留在快取：下次建置會重新下載，不會用到它
     assert list((tmp_path / "cache").iterdir()) == []

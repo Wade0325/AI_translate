@@ -7,8 +7,8 @@ describe('toneWav：錄影時上傳的測試音檔', () => {
 
         expect(wav.toString('ascii', 0, 4)).toBe('RIFF')
         expect(wav.toString('ascii', 8, 16)).toBe('WAVEfmt ')
-        expect(wav.readUInt16LE(20)).toBe(1) // PCM
-        expect(wav.readUInt16LE(22)).toBe(1) // 單聲道
+        expect(wav.readUInt16LE(20)).toBe(1)
+        expect(wav.readUInt16LE(22)).toBe(1)
         expect(wav.readUInt32LE(24)).toBe(8000)
         expect(wav.readUInt16LE(34)).toBe(16)
         expect(wav.toString('ascii', 36, 40)).toBe('data')

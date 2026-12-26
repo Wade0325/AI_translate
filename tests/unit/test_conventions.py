@@ -1,9 +1,3 @@
-"""專案慣例的檢查：機械性的規則寫成測試，不靠 review 時記得。
-
-每條失敗時都寫明違反了什麼、該怎麼改。仍需要判斷的規範留在 CODING_STANDARDS.md；
-前端「不用 localStorage.setItem」的規則在 frontend/eslint.config.js（no-restricted-syntax）。
-檢查讀的是原始碼的語法樹（ast），不執行程式，所以註解與字串裡提到的名稱不算。
-"""
 import ast
 import functools
 import textwrap
@@ -21,12 +15,10 @@ TRANSCRIPTION = BACKEND / "app" / "transcription"
 
 
 def _backend_files() -> list[Path]:
-    """後端的程式：backend/app/ 底下與 backend/main.py；backend/.venv 不在範圍內。"""
     return [*sorted((BACKEND / "app").rglob("*.py")), BACKEND / "main.py"]
 
 
 def _api_files() -> list[Path]:
-    """api 層的程式：backend/app/api/ 底下。"""
     files = sorted(API.rglob("*.py"))
     assert files, f"{_rel(API)} 底下沒有程式：api 搬家的話，跟著改這個測試的 API"
     return files
@@ -34,7 +26,6 @@ def _api_files() -> list[Path]:
 
 @functools.cache
 def _tree(path: Path) -> ast.Module:
-    # 給 bytes，由 Python 依 PEP 263 自己判斷編碼：CI 的 Windows 腿預設用系統碼頁
     return ast.parse(path.read_bytes(), filename=str(path))
 
 
@@ -43,13 +34,11 @@ def _rel(path: Path) -> str:
 
 
 def _module_name(path: Path) -> str:
-    """backend/app/api/batch.py → app.api.batch；套件的 __init__.py 就是套件本身。"""
     parts = path.relative_to(BACKEND).with_suffix("").parts
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
 def _nodes_by_function(tree: ast.Module) -> Iterator[tuple[str | None, ast.AST]]:
-    """每個語法節點與它所在的函式（模組層級是 None）。"""
     def visit(node: ast.AST, function: str | None) -> Iterator[tuple[str | None, ast.AST]]:
         for child in ast.iter_child_nodes(node):
             yield function, child
@@ -60,16 +49,10 @@ def _nodes_by_function(tree: ast.Module) -> Iterator[tuple[str | None, ast.AST]]
     yield from visit(tree, None)
 
 
-# 一個 import 敘述：行號、所在的函式（模組層級是 None）、它載入的模組
 _ImportStatement = tuple[int, str | None, list[str]]
 
 
 def _imports(path: Path) -> Iterator[_ImportStatement]:
-    """每個 import 敘述的行號、所在的函式（模組層級是 None）與它載入的模組。
-
-    函式裡延遲的 import 也算。相對 import 換成完整名稱；``from X import Y`` 的 Y 可能是
-    子模組，所以 X 與 X.Y 都列。
-    """
     module = _module_name(path).split(".")
     package = module if path.name == "__init__.py" else module[:-1]
     for function, node in _nodes_by_function(_tree(path)):
@@ -86,7 +69,6 @@ def _imports(path: Path) -> Iterator[_ImportStatement]:
 
 
 def _matching_nodes(files: list[Path], predicate: Callable[[ast.AST], bool]) -> list[str]:
-    """這些檔案裡符合條件的語法節點，每個一行：「路徑:行號  原始碼」。"""
     return sorted({
         f"  {_rel(path)}:{node.lineno}  {ast.unparse(node)}"
         for path in files
@@ -94,9 +76,6 @@ def _matching_nodes(files: list[Path], predicate: Callable[[ast.AST], bool]) -> 
         if predicate(node)})
 
 
-# ── 上傳檔名 ────────────────────────────────────────────────────────────
-
-# api 裡指向 temp_uploads 的寫法：模組常數 TEMP_UPLOADS_DIR，或設定的屬性
 _UPLOADS_DIR_NAMES = frozenset({"TEMP_UPLOADS_DIR"})
 _UPLOADS_DIR_ATTRS = frozenset({"temp_uploads_path", "temp_uploads_dir"})
 
@@ -109,26 +88,21 @@ def _mentions_uploads_dir(node: ast.AST) -> bool:
 
 
 def _joined_parts(node: ast.AST) -> list[ast.expr]:
-    """把路徑接起來的運算裡被接起來的各段；不是這種運算時回傳空串列。
-
-    只看 ``/``、``os.path.join``、``joinpath`` 與 ``Path(a, b)``：f-string 與 ``+`` 常用在
-    log 訊息，算進來會誤判。經過別名或 helper 參數的拼接也看不到，靠 review。
-    """
+    """f-string 與 ``+`` 常用在 log 訊息，算進來會誤判。經過別名或 helper 參數的拼接也看不到，靠 review。"""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return [node.left, node.right]                 # base / name
+        return [node.left, node.right]
     if not isinstance(node, ast.Call):
         return []
     func = node.func
     if isinstance(func, ast.Attribute) and func.attr == "joinpath":
-        return [func.value, *node.args]                # base.joinpath(name)
+        return [func.value, *node.args]
     name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
     if name in ("join", "Path", "PurePath"):
-        return list(node.args)                         # os.path.join(base, name)、Path(base, name)
+        return list(node.args)
     return []
 
 
 def _joins_uploads_dir_with_a_name(node: ast.AST) -> bool:
-    """temp_uploads 和寫死的字串以外的東西接成路徑；寫死的子資料夾名稱不是前端送來的檔名。"""
     parts = _joined_parts(node)
     return any(
         _mentions_uploads_dir(part)
@@ -147,18 +121,12 @@ def test_api_joins_upload_filenames_only_through_resolve_upload_path():
         "的 GPU worker 共用上傳檔所需的相對路徑。")
 
 
-# ── 回應不轉述例外 ──────────────────────────────────────────────────────
-
 class _ExceptSite(NamedTuple):
-    """程式裡的一個 except。"""
     path: str
-    function: str | None    # 模組層級是 None
-    caught: str             # 接的例外，照原始碼的寫法；except: 是空字串
+    function: str | None
+    caught: str
 
 
-# 訊息本來就寫給使用者看的例外類別：只接這些例外的 except 可以把例外放進回應。
-# 類別 → （寫訊息的檔案（一個或幾個）, 理由）。只有寫訊息的檔案可以建立它：在別處建立，就可能包進
-# 別的例外的文字
 USER_FACING_ERRORS = {
     "UnsafeUploadFilenameError": (
         ("backend/app/utils/paths.py",),
@@ -186,7 +154,6 @@ USER_FACING_ERRORS = {
         "任務裡看得到的內容（#359）"),
 }
 
-# 刻意把例外的原文放進回應的 except。值是理由
 FORWARDING_HANDLERS = {
     _ExceptSite("backend/app/api/model_manager.py", "check_provider_ready", "ValueError"):
         "設定頁的「測試」刻意把供應商回報的原因（例如金鑰無效、缺模型權重）給使用者看："
@@ -195,31 +162,24 @@ FORWARDING_HANDLERS = {
 
 _LOG_METHODS = frozenset({"debug", "info", "warning", "error", "exception", "critical", "log"})
 
-# 不經 except 的 as 也拿得到正在處理的例外：（模組, 函式）
 _CURRENT_EXCEPTION_READERS = frozenset({
     ("traceback", "format_exc"), ("traceback", "format_exception"),
     ("traceback", "format_exception_only"), ("sys", "exc_info"), ("sys", "exception")})
 
 
 def _is_log_call(node: ast.AST) -> bool:
-    """寫進 log 的呼叫，例如 ``logger.error(…)``；api 的模組都用 setup_logger 建立 logger。"""
     return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and node.func.attr in _LOG_METHODS
             and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger")
 
 
 def _reads_current_exception(node: ast.AST) -> bool:
-    """``traceback.format_exc()``、``sys.exc_info()`` 這類拿到正在處理的例外的呼叫。"""
     return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name)
             and (node.func.value.id, node.func.attr) in _CURRENT_EXCEPTION_READERS)
 
 
 def _is_true_or_false(node: ast.AST) -> bool:
-    """結果只有真假的判斷：比較、isinstance、not。
-
-    依例外挑一句固定訊息時會用到，帶不出例外的文字。
-    """
     return (isinstance(node, ast.Compare)
             or isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
             or isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
@@ -227,25 +187,20 @@ def _is_true_or_false(node: ast.AST) -> bool:
 
 
 def _exception_names(types: Iterable[ast.expr]) -> list[str]:
-    """例外類別的名稱：``A`` 與 ``errors.A`` 都是 A。"""
     return [t.attr if isinstance(t, ast.Attribute) else ast.unparse(t) for t in types]
 
 
 def _exception_groups(trees: Iterable[ast.Module]) -> dict[str, list[str]]:
-    """把幾種例外收在一起的常數（模組層級的 ``REFUSALS = (A, errors.B)``）：名稱 → 裡面的例外類別。"""
     groups: dict[str, list[str]] = {}
     for tree in trees:
         for node in tree.body:
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple):
                 for target in node.targets:
-                    # 別的模組有同名的也合起來：每一種都要能給使用者看
                     groups.setdefault(ast.unparse(target), []).extend(_exception_names(node.value.elts))
     return groups
 
 
 def _caught(handler: ast.ExceptHandler, groups: dict[str, list[str]]) -> list[str]:
-    """except 接的例外類別：``except (A, errors.B)`` 是 A 與 B；接的是常數（``except REFUSALS``）時是它裡面的
-    每一種；``except:`` 是空的。"""
     if handler.type is None:
         return []
     types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
@@ -253,7 +208,6 @@ def _caught(handler: ast.ExceptHandler, groups: dict[str, list[str]]) -> list[st
 
 
 def _forwarding_statements(handler: ast.ExceptHandler) -> set[ast.stmt]:
-    """except 區塊裡把例外用在 log、``raise … from`` 與真假判斷以外的敘述。"""
     found: set[ast.stmt] = set()
 
     def is_the_exception(node: ast.AST | None) -> bool:
@@ -265,11 +219,9 @@ def _forwarding_statements(handler: ast.ExceptHandler) -> set[ast.stmt]:
         if is_the_exception(node) or _reads_current_exception(node):
             found.add(statement)
         elif isinstance(node, ast.Raise):
-            # raise e 原樣丟出去，from 後面只是接起來；丟出去的新例外照樣檢查
             if node.exc and not is_the_exception(node.exc):
                 visit(node.exc, statement)
         elif not (_is_log_call(node) or _is_true_or_false(node)
-                  # 裡層的 except 用同一個名稱接了別的例外：它自己另外檢查
                   or isinstance(node, ast.ExceptHandler) and node.name == handler.name):
             for child in ast.iter_child_nodes(node):
                 visit(child, statement)
@@ -281,14 +233,9 @@ def _forwarding_statements(handler: ast.ExceptHandler) -> set[ast.stmt]:
 
 def _forwarded_exceptions(rel: str, tree: ast.Module,
                           groups: dict[str, list[str]]) -> Iterator[tuple[_ExceptSite, ast.stmt]]:
-    """把接到的例外放進回應的敘述，連同它所在的 except；``groups`` 見 :func:`_exception_groups`。
-
-    例外用在 log、``raise … from`` 與真假判斷以外的地方都算：HTTP 的 detail、回傳的內容、
-    WebSocket 的訊息，以及之後才回傳的狀態。只接 USER_FACING_ERRORS 的 except 不算。
-
-    看不到、要靠 review 的：在 helper 裡接住例外再把文字傳回來（例如
-    GeminiClient.test_connection），以及 ``@app.exception_handler`` 這類不經 except 拿到的
-    例外。FORWARDING_HANDLERS 放行整個 except，同一個 except 之後加的轉述也會一起放行。
+    """看不到、要靠 review 的：在 helper 裡接住例外再把文字傳回來（例如 GeminiClient.test_connection），
+    以及 ``@app.exception_handler`` 這類不經 except 拿到的例外。FORWARDING_HANDLERS 放行整個 except，
+    同一個 except 之後加的轉述也會一起放行。
     """
     for function, node in _nodes_by_function(tree):
         if not isinstance(node, ast.ExceptHandler):
@@ -346,7 +293,6 @@ def test_user_facing_errors_are_created_only_where_their_messages_are_written():
 
 
 def _endpoint_catching(except_block: str) -> ast.Module:
-    """把一段 except 接在 api 端點的 try 後面，解析成語法樹。"""
     return ast.parse("async def endpoint():\n    try:\n        await work()\n"
                      + textwrap.indent(textwrap.dedent(except_block), "    "))
 
@@ -437,15 +383,8 @@ def test_forwarding_check_looks_at_every_exception_in_a_shared_constant(group, f
     assert bool(list(_forwarded_exceptions("backend/app/api/example.py", endpoint, groups))) is forwarded
 
 
-# ── 兩種執行模式 ────────────────────────────────────────────────────────
-
-# 免安裝版沒有安裝這些套件（backend/requirements-standalone.txt 開頭的排除清單），
-# CI 與開發環境卻都有裝：免安裝模式載入了它們，跑測試也不會失敗，只能靠這裡檢查
 DOCKER_ONLY_PACKAGES = frozenset({"celery", "redis", "psycopg2", "gevent"})
 
-# 只在 Docker 模式載入的模組：Celery 的 app 與任務，以及執行模式的 Celery＋Redis 轉接器。
-# 只有它們可以 import 上面的套件與彼此；其他模組在免安裝模式都可能被載入。
-# 要加進來之前，先確認免安裝模式不會載入它
 DOCKER_ONLY_MODULES = frozenset({
     "app.celery.celery",
     "app.celery.task",
@@ -453,13 +392,10 @@ DOCKER_ONLY_MODULES = frozenset({
     "app.runtime.celery_redis",
 })
 
-# 唯一的例外（import 它的模組、所在的函式、被 import 的模組）：run_mode.select() 依執行模式
-# 選轉接器，只有 Docker 模式才走到這個延遲的 import；搬到模組層級，免安裝模式一載入就失敗
 ALLOWED_DOCKER_ONLY_IMPORT = ("app.runtime.run_mode", "select", "app.runtime.celery_redis")
 
 
 def _is_forbidden_import(importer: str, function: str | None, name: str) -> bool:
-    """免安裝模式也會載入的模組（importer）裡，這個 import 是否會載入 Docker 模式專用的程式。"""
     if name.partition(".")[0] in DOCKER_ONLY_PACKAGES:
         return True
     return name in DOCKER_ONLY_MODULES and (importer, function, name) != ALLOWED_DOCKER_ONLY_IMPORT
@@ -486,7 +422,6 @@ def test_standalone_mode_never_imports_docker_only_code():
 
 
 def _celery_tasks() -> dict[str, str]:
-    """以 @celery_app.task 註冊的 Celery 任務：函式名稱 → 所在檔案。"""
     def is_task_decorator(node: ast.expr) -> bool:
         target = node.func if isinstance(node, ast.Call) else node
         return isinstance(target, ast.Attribute) and target.attr == "task"
@@ -500,7 +435,6 @@ def _celery_tasks() -> dict[str, str]:
 
 
 def _methods(path: Path, class_name: str) -> dict[str, ast.AST]:
-    """class 裡定義的方法：名稱 → 函式。"""
     for node in _tree(path).body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
             return {item.name: item for item in node.body
@@ -509,7 +443,6 @@ def _methods(path: Path, class_name: str) -> dict[str, ast.AST]:
 
 
 def _names_used(function: ast.AST) -> set[str]:
-    """函式裡用到的名稱，含函式裡 import 進來的名稱。"""
     names: set[str] = set()
     for node in ast.walk(function):
         if isinstance(node, ast.Name):
@@ -545,14 +478,10 @@ def test_every_celery_task_can_be_dispatched_in_both_run_modes():
         "任務本體放 backend/app/tasks/，Celery 任務只轉呼叫它；API 一律經 run_mode.get() 派送。")
 
 
-# ── 時間戳 ──────────────────────────────────────────────────────────────
-
-# 由資料庫產生「現在時間」的 SQL 函式
 DB_CLOCK_FUNCTIONS = frozenset({"now", "current_timestamp", "localtimestamp"})
 
 
 def _is_db_clock(node: ast.AST) -> bool:
-    """SQLAlchemy 的 func.now、sa.func.current_timestamp 這類寫法。"""
     if not (isinstance(node, ast.Attribute) and node.attr in DB_CLOCK_FUNCTIONS):
         return False
     owner = node.value
@@ -592,7 +521,6 @@ TRANSCRIPTION_OUTSIDE_IMPORTS = frozenset({
 
 
 def _backend_module(name: str) -> str | None:
-    """``name`` 對到的後端模組：``app.utils.audio.FFMPEG_ERRORS_ONLY`` → ``app.utils.audio``。"""
     parts = name.split(".")
     while parts:
         path = BACKEND.joinpath(*parts)
@@ -603,8 +531,6 @@ def _backend_module(name: str) -> str | None:
 
 
 def test_transcription_imports_only_the_listed_outside_modules():
-    # 決定模型寫出什麼的程式都在 backend/app/transcription/，CI 照這個資料夾標出要跑本機 GPU 驗證的 PR
-    # （docs/agents/merging.md）。轉錄流程的新模組放進這個資料夾，這裡的清單只列共用的工具與資料型別
     files = sorted(TRANSCRIPTION.rglob("*.py"))
     assert files, f"{_rel(TRANSCRIPTION)} 底下沒有程式：轉錄流程搬家的話，跟著改這個測試的 TRANSCRIPTION"
     outside = sorted({

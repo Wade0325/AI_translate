@@ -10,12 +10,10 @@ import {
   requestDefaults,
 } from './transcribeRequest.js';
 
-// 轉錄頁按 Start 時的設定：全域預設（含全域提示詞）與所選的模型支援的輸入
 const DEFAULTS = { sourceLang: 'ja-JP', speakerCount: 'auto', serviceTier: null, prompt: '人名照寫：佐藤' };
 const TAKES_PROMPT = { prompt: true, userText: true, batch: true };
 const NO_PROMPT = { prompt: false, userText: false, batch: false };
 
-// 剛加進來、沒動過每檔設定的檔案
 const untouched = (overrides = {}) => ({ uid: 'f1', name: 'a.wav', ...overrides });
 
 function singlePayload({ file = untouched(), defaults = DEFAULTS, supports = TAKES_PROMPT } = {}) {
@@ -33,7 +31,6 @@ describe('單檔任務帶的裝置（#406）', () => {
   });
 });
 
-// 送出的提示詞是補充說明：後端把它接在設定頁存的提示詞範本後面，範本由後端從設定讀（#144）
 describe('單檔任務送出的提示詞（補充說明）', () => {
   it('沒有自己設定提示詞的檔案，帶全域提示詞（不必先按 Apply to All）', () => {
     expect(singlePrompt()).toBe('人名照寫：佐藤');
@@ -62,7 +59,6 @@ describe('單檔任務送出的提示詞（補充說明）', () => {
 });
 
 describe('批次送出的提示詞（補充說明）', () => {
-  // 已經上傳、拿到伺服器檔名的檔案
   const uploaded = (overrides) => ({ name: 'a.wav', serverFilename: 'srv-a.wav', ...overrides });
   const batch = ({ files, defaults = DEFAULTS, supports = TAKES_PROMPT } = {}) => buildBatchPayload({
     files: files ?? [uploaded({ uid: 'f1' }), uploaded({ uid: 'f2', prompt: '這個檔案是關西腔' })],
@@ -81,7 +77,6 @@ describe('批次送出的提示詞（補充說明）', () => {
   });
 
   it('批次層級不帶提示詞：每個檔案已經帶了自己的補充說明，範本由後端讀', () => {
-    // 後端拿批次層級的值補沒帶提示詞的檔案（batch_core 的 file.prompt or 批次層級）；不帶就只送範本
     const payload = batch({ defaults: { ...DEFAULTS, prompt: '' } });
     expect([payload.files.map((f) => f.prompt), 'prompt' in payload])
       .toEqual([[null, '這個檔案是關西腔'], false]);
@@ -215,7 +210,6 @@ describe('單檔任務送出的內容', () => {
       speaker_count: 'auto',
       service_tier: null,
       session_id: 's1',
-      // 裝置選單上顯示的裝置（#406）
       device: 'cpu',
       recorded_at: null,
       file_modified_at: null,
@@ -223,7 +217,6 @@ describe('單檔任務送出的內容', () => {
   });
 });
 
-// 錄音時間由上傳端點從檔案讀出來、原樣帶回去；檔案修改時間是瀏覽器給的。合不合理由後端判斷（#441）
 describe('檔案的錄音時間與修改時間', () => {
   const modified = (...date) => ({ originFileObj: new File([''], 'a.wav', { lastModified: Date.UTC(...date) }) });
 

@@ -1,8 +1,3 @@
-"""缺模型權重時的下載指引：錯誤訊息指向使用者做得到的地方，下載指令補齊缺的權重（#123）。
-
-免安裝模式的設定頁有權重卡；Docker 模式在主機的 GPU worker 轉錄，設定頁沒有權重卡，
-訊息改指向在主機執行的下載指令。
-"""
 import importlib.util
 import re
 
@@ -14,7 +9,6 @@ from app.transcription.local import device_menu, download_weights, weights
 
 @pytest.fixture
 def hub(monkeypatch):
-    """有顯卡；``ready`` 裡的權重已下載，下載只記錄 repo 並把它標成已下載。"""
     ready: set[str] = set()
     downloaded: list[str] = []
 
@@ -35,8 +29,6 @@ def _missing_weights_message(model: str) -> str:
     return str(error.value)
 
 
-# ─── 錯誤訊息 ────────────────────────────────────────────────────────────
-
 def test_standalone_points_to_the_settings_page(monkeypatch, hub):
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
     message = _missing_weights_message(weights.MOSS_ALIGN)
@@ -50,11 +42,9 @@ def test_docker_mode_points_to_a_command_that_downloads_the_missing_weights(monk
     ready.add(weights.MOSS_MODEL_ID)
 
     message = _missing_weights_message(weights.MOSS_QWEN)
-    # Docker 模式的設定頁沒有權重卡
     assert "Settings" not in message
     assert weights.ASR_MODEL_ID in message and weights.ALIGNER_MODEL_ID in message
 
-    # 訊息裡的指令照著執行，就補齊這個模型缺的權重，任務的前置檢查跟著通過
     command = re.search(r"python\.exe -m (\S+) (\S+)", message)
     assert command, message
     module, model = command.groups()
@@ -64,8 +54,6 @@ def test_docker_mode_points_to_a_command_that_downloads_the_missing_weights(monk
     assert downloaded == [weights.ASR_MODEL_ID, weights.ALIGNER_MODEL_ID, weights.CAMPPLUS_MODEL_ID]
     device_menu.ensure_local_ready(weights.MOSS_QWEN)
 
-
-# ─── 下載指令 ────────────────────────────────────────────────────────────
 
 def test_without_a_model_downloads_what_the_default_model_needs(hub, capsys):
     ready, downloaded = hub
@@ -108,7 +96,6 @@ def test_failed_download_stops_and_exits_nonzero(hub, monkeypatch, capsys):
 
     monkeypatch.setattr(weights, "download_snapshot", offline)
     assert download_weights.main([]) == 1
-    # 第一個就失敗，不接著下載下一個
     assert downloaded == [weights.REQUIRED_REPOS[0]]
     err = capsys.readouterr().err
     assert "network unreachable" in err

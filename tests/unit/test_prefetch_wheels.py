@@ -1,9 +1,3 @@
-"""首次佈建前先下載 torch 的 wheel，斷線之後可以接著下載（tools/portable/prefetch_wheels.py，#303）。
-
-用本機的 HTTP 伺服器當下載來源：照測試的設定在傳到一半時切斷連線、暫時連不上、不支援續傳、
-回錯誤狀態。檢查斷線之後只下載還沒下載的部分（Range 的起點與伺服器實際送出的量）、驗 SHA-256、
-結束代碼與給使用者看的訊息。釘住的版本和 requirements-standalone.txt 與 build_release.ps1 一致。
-"""
 from __future__ import annotations
 
 import errno
@@ -28,22 +22,20 @@ from tools.portable.prefetch_wheels import Wheel
 
 ROOT = Path(__file__).resolve().parents[2]
 FILENAME = "torch-2.8.0+cu128-cp311-cp311-win_amd64.whl"
-PAYLOAD = bytes(range(256)) * (3 * 1024 * 4 + 7)  # 約 3 MB：好幾次 CHUNK
+PAYLOAD = bytes(range(256)) * (3 * 1024 * 4 + 7)
 MB = 1024 * 1024
 
 
 @dataclass
 class Server:
-    """下載來源。cut_after 依序套用在每一次回應：送出這麼多位元組的內容就切斷（None 是送完）。"""
-
     payload: bytes = PAYLOAD
     cut_after: list[int | None] = field(default_factory=list)
-    down: bool = False  # 連上之後什麼都不回就關掉（網路斷了）
-    statuses: list[int] = field(default_factory=list)  # 先依序回這些狀態，用完才正常回應
+    down: bool = False
+    statuses: list[int] = field(default_factory=list)
     ignore_range: bool = False
-    content_length: int | None = None  # 回應裡宣稱的大小；None 是照實
-    ranges: list[str | None] = field(default_factory=list)  # 每一次請求的 Range
-    sent: int = 0  # 實際送出的內容位元組
+    content_length: int | None = None
+    ranges: list[str | None] = field(default_factory=list)
+    sent: int = 0
     url: str = ""
 
 
@@ -93,7 +85,7 @@ def _handler(server: Server) -> type[BaseHTTPRequestHandler]:
 
 class _Quiet(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
-        pass  # 下載端提早關掉連線時，伺服器這邊寫不出去是預期的
+        pass
 
 
 @pytest.fixture
@@ -114,7 +106,6 @@ def _wheel(server: Server, *, sha256: str | None = None, size: int | None = None
                  sha256=sha256 or hashlib.sha256(server.payload).hexdigest())
 
 
-# 不經過環境變數設的代理伺服器：下載來源是本機
 _direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
 Run = namedtuple("Run", "code output sleeps")
@@ -136,7 +127,6 @@ class TestDownload:
         result = _run(tmp_path / "downloads", _wheel(server))
 
         assert result.code == 0
-        # 只留驗過的 wheel：資料夾直接給 uv 的 --find-links
         assert _files(tmp_path / "downloads") == {FILENAME: PAYLOAD}
         assert server.ranges == [None]
         assert result.sleeps == []
@@ -148,14 +138,12 @@ class TestDownload:
 
         assert result.code == 0
         assert _files(tmp_path) == {FILENAME: PAYLOAD}
-        # 第二次只要還沒下載的部分，伺服器總共只送了一份
         assert server.ranges == [None, f"bytes={MB + 123}-"]
         assert server.sent == len(PAYLOAD)
         assert result.sleeps == [prefetch.RETRY_DELAYS[0]]
         assert "連線中斷" in result.output and "秒後重試（第 1/5 次）" in result.output
 
     def test_keeps_retrying_while_each_attempt_gets_further(self, server, tmp_path):
-        # 每次只下載到一點就斷：連續失敗的次數每次都重新算，不會用完重試就放棄
         server.cut_after = [300_000] * (len(prefetch.RETRY_DELAYS) + 3)
 
         result = _run(tmp_path, _wheel(server))
@@ -222,7 +210,6 @@ class TestInterrupted:
         assert "從上次中斷的地方接著下載 PyTorch" in result.output
 
     def test_complete_part_is_checked_without_downloading(self, server, tmp_path):
-        # 上次下載完、還沒驗就被關掉
         (tmp_path / f"{FILENAME}.part").write_bytes(PAYLOAD)
 
         result = _run(tmp_path, _wheel(server))
@@ -234,8 +221,6 @@ class TestInterrupted:
 
 
 class TestFallback:
-    """這個來源下載不到時不重試，交給 uv 照原本的方式下載：首次佈建不會比沒有這一步時更容易失敗。"""
-
     def test_missing_file_falls_back_to_uv(self, server, tmp_path):
         (tmp_path / f"{FILENAME}.part").write_bytes(PAYLOAD[:MB])
         server.statuses = [404]
@@ -246,7 +231,6 @@ class TestFallback:
         assert result.sleeps == []
         assert "伺服器回應 HTTP 404" in result.output
         assert "改由 uv 照原本的方式下載" in result.output
-        # 可能只是暫時的：下載過的部分留著
         assert _files(tmp_path) == {f"{FILENAME}.part": PAYLOAD[:MB]}
 
     def test_certificate_that_cannot_be_verified_falls_back_to_uv(self, tmp_path):
@@ -273,7 +257,6 @@ class TestFallback:
 
         assert result.code == prefetch.EXIT_FALLBACK
         assert server.sent <= len(PAYLOAD)
-        # 不是同一個檔案：下載過的部分也不能用
         assert _files(tmp_path) == {}
 
 
@@ -303,7 +286,6 @@ class TestVerification:
         assert server.ranges == [None]
 
     def test_part_the_server_says_is_past_the_end_starts_over(self, server, tmp_path):
-        # 伺服器回 416（起點不在檔案裡），.part 卻沒有檔案那麼大：不是這個檔案的
         (tmp_path / f"{FILENAME}.part").write_bytes(PAYLOAD[:MB])
         server.statuses = [416]
 
@@ -372,8 +354,6 @@ def test_needs_the_folder():
     assert "用法" in out.getvalue()
 
 
-# ─── 釘住的 wheel ──────────────────────────────────────────────────────────
-
 def _requirement(name: str) -> str:
     text = (ROOT / "backend" / "requirements-standalone.txt").read_text(encoding="utf-8")
     found = re.findall(rf"^{name}==(\S+)$", text, re.M)
@@ -396,7 +376,6 @@ class TestPins:
         [wheel] = prefetch.WHEELS
         name, version, python, abi, platform = wheel.filename.removesuffix(".whl").split("-")
         assert (name, version) == ("torch", _requirement("torch"))
-        # 隨包的 Python（build_release.ps1 的 $PythonEmbedVersion）與 64 位元的 Windows
         script = (ROOT / "build_release.ps1").read_text(encoding="utf-8-sig")
         [embed] = re.findall(r'^\$PythonEmbedVersion = "(\d+)\.(\d+)\.\d+"', script, re.M)
         assert python == abi == f"cp{embed[0]}{embed[1]}"
@@ -409,12 +388,10 @@ class TestPins:
     def test_size_and_hash_are_pinned(self):
         [wheel] = prefetch.WHEELS
         assert re.fullmatch(r"[0-9a-f]{64}", wheel.sha256)
-        assert wheel.size > 3 * 1000 ** 3  # torch 2.8.0+cu128 是 3.46 GB
+        assert wheel.size > 3 * 1000 ** 3
 
 
 class TestCertificates:
-    # 兩張根憑證的 SHA-256 指紋：和 https://www.amazontrust.com/repository/ 列的、Mozilla 的根憑證
-    # 清單裡的相同。download.pytorch.org 換了 CDN 時，這兩張也要跟著重查
     FINGERPRINTS = {
         "8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e",  # Amazon Root CA 1
         "568d6905a2c88708a4b3025190edcfedb1974a606a13c6e5290fcb2ae63edab5",  # Starfield Services G2
@@ -438,9 +415,6 @@ class TestCertificates:
 
 
 class TestRelease:
-    """發布包裡的位置與啟動器的呼叫方式。啟動器實際怎麼用它，tests/integration/test_launcher.py
-    在 Windows 上用替身測。"""
-
     def test_release_puts_it_in_bin(self):
         script = (ROOT / "build_release.ps1").read_text(encoding="utf-8-sig")
         assert ('Copy-Item (Join-Path $Root "tools\\portable\\prefetch_wheels.py") '

@@ -1,13 +1,3 @@
-"""執行模式的 Celery＋Redis 轉接器（Docker 模式）。
-
-- 派送與撤銷：Celery（Docker 模式的 gevent worker、主機端 GPU worker 的 ``local_asr`` 佇列）
-- 狀態廣播：Redis pub/sub 的 ``transcription_updates`` 頻道，訂閱端斷線時指數退避重連
-- 取消旗標：存 Redis，橫跨 FastAPI、gevent worker 與主機端 solo GPU worker
-  三個行程共享；TTL 大於 celery visibility_timeout
-
-Celery 專用的部分只留在這個轉接器裡；celery 在派送時才 import。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -27,19 +17,12 @@ _CANCEL_KEY = "transcription:cancel:{task_id}"
 # 比 celery visibility_timeout（12h）長，確保被重派的任務啟動時旗標仍在
 _TTL_SECONDS = 24 * 60 * 60
 
-# 訂閱端重連退避（秒）
 _RECONNECT_INITIAL_DELAY = 1
 _RECONNECT_MAX_DELAY = 30
 
 
 class CeleryRedisRunMode:
     def __init__(self, client: Any, async_client_factory: Callable[[], Any]):
-        """
-        Args:
-            client: 同步 Redis 用戶端（旗標、發布）。
-            async_client_factory: 建立 ``decode_responses=True`` 的 asyncio Redis 用戶端，
-                每次（重）連線呼叫一次。
-        """
         self._redis = client
         self._async_client_factory = async_client_factory
 
@@ -52,7 +35,6 @@ class CeleryRedisRunMode:
             lambda: aioredis.from_url(url, encoding="utf-8", decode_responses=True),
         )
 
-    # ── 派送與控制 ────────────────────────────────────────────────
     def submit_transcription(self, task_id: str, task_params_dict: dict, queue: str) -> None:
         from app.celery.task import transcribe_media_task
 
@@ -69,7 +51,6 @@ class CeleryRedisRunMode:
         return batch_recover_task.delay(batch_id, api_key).id
 
     def submit_minutes(self, minutes_id: str) -> None:
-        # 會議的端點在 Docker 模式一律 404，走不到這裡
         raise NotImplementedError("Docker 模式沒有會議的功能（ADR 0016）")
 
     def revoke(self, task_id: str, terminate: bool = False) -> None:
@@ -87,18 +68,15 @@ class CeleryRedisRunMode:
             result = AsyncResult(task_id, app=celery_app)
             # STARTED = 正在執行（需要 task_track_started=True）
             # PENDING = 尚未開始 或 worker 已死 或 結果已過期
-            # SUCCESS/FAILURE/REVOKED = 已結束
             if result.state == "STARTED":
                 return True
             if result.state in ("SUCCESS", "FAILURE", "REVOKED"):
                 return False
-            # PENDING: 無法確定，交由呼叫端以任務存在時間輔助判斷
             return None
         except Exception as e:
             logger.warning(f"檢查 Celery 任務狀態失敗 ({task_id}): {e}")
             return None
 
-    # ── 狀態廣播 ──────────────────────────────────────────────────
     def publish(self, message: dict) -> None:
         self._redis.publish(
             CHANNEL, json.dumps(message, default=str, ensure_ascii=False))
@@ -113,7 +91,7 @@ class CeleryRedisRunMode:
                 pubsub = r.pubsub()
                 await pubsub.subscribe(CHANNEL)
                 logger.info(f"已訂閱 '{CHANNEL}' Redis 頻道。")
-                delay = _RECONNECT_INITIAL_DELAY  # 連線成功後重置退避
+                delay = _RECONNECT_INITIAL_DELAY
 
                 while True:
                     try:
@@ -123,7 +101,7 @@ class CeleryRedisRunMode:
                         raise
                     except Exception as e:
                         logger.error(f"Redis get_message 發生錯誤: {e}")
-                        break  # 跳出內層，由外層重連
+                        break
 
                     if not message:
                         continue
@@ -153,7 +131,6 @@ class CeleryRedisRunMode:
             await asyncio.sleep(delay)
             delay = min(delay * 2, _RECONNECT_MAX_DELAY)
 
-    # ── 取消旗標 ──────────────────────────────────────────────────
     def request_cancel(self, task_id: str) -> None:
         self._redis.set(
             _CANCEL_KEY.format(task_id=task_id), "1", ex=_TTL_SECONDS)
@@ -162,13 +139,11 @@ class CeleryRedisRunMode:
         try:
             return self._redis.exists(_CANCEL_KEY.format(task_id=task_id)) > 0
         except redis.RedisError:
-            # 查不到 Redis 時寧可讓任務繼續，也不要誤取消
             return False
 
     def clear_cancel(self, task_id: str) -> None:
         self._redis.delete(_CANCEL_KEY.format(task_id=task_id))
 
-    # ── 生命週期 ──────────────────────────────────────────────────
     def close(self) -> None:
         with suppress(Exception):
             self._redis.close()

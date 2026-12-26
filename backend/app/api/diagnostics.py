@@ -1,8 +1,3 @@
-"""設定頁「複製診斷資訊」（#24）：回報問題時貼進 GitHub Issue 的一段文字。
-
-內容與去識別的做法見 :mod:`app.services.diagnostics`；app 不會自己送出這段文字（ADR-0005）。
-"""
-
 from fastapi import APIRouter
 
 from app.services import diagnostics

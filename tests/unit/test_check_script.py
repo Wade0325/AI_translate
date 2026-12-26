@@ -1,8 +1,3 @@
-"""tools/check.py：唯一的檢查清單（folders → ruff → basedpyright → pytest → ESLint → tsc → vitest → Playwright → ratchet）。
-
-CI 的 job 與本機都經由它跑檢查，所以最要緊的性質是：任何一項失敗或跑不起來，
-結束碼就不是 0，而且其餘項目照樣跑完，一次看到全部的紅燈。
-"""
 import importlib.util
 import subprocess
 import sys
@@ -25,7 +20,6 @@ def check(monkeypatch):
 
 
 def _fake(check, tmp_path, name, code=0):
-    """執行時把自己的名字附加到 ran.txt，再以 code 結束的假檢查。"""
     log = tmp_path / "ran.txt"
     script = (f"open({str(log)!r}, 'a', encoding='utf-8').write({name!r}); "
               f"raise SystemExit({code})")
@@ -52,8 +46,7 @@ def test_python_checks_use_running_interpreter_from_repo_root(check):
 
 
 def test_vitest_runs_once_with_node_from_frontend(check):
-    # 不加 run 時，vitest 在終端機裡會進監看模式，check.py 就停不下來；直接用 node 跑入口，
-    # 理由和 eslint 一樣：Windows 上的 npx.cmd／npm.cmd 得經過 shell
+    # 不加 run 時，vitest 在終端機裡會進監看模式，check.py 就停不下來
     vitest = {c.name: c for c in check.CHECKS}["vitest"]
     assert vitest.cmd[0] == "node"
     assert vitest.cmd[-1] == "run"
@@ -61,7 +54,6 @@ def test_vitest_runs_once_with_node_from_frontend(check):
 
 
 def test_playwright_runs_browser_tests_with_node_from_frontend(check):
-    # 和 vitest 一樣直接用 node 跑入口，在 frontend 底下跑，讀的是 frontend/playwright.config.js
     playwright = {c.name: c for c in check.CHECKS}["playwright"]
     assert playwright.cmd[0] == "node"
     assert playwright.cmd[-1] == "test"
@@ -120,16 +112,12 @@ def test_missing_frontend_tool_names_the_fix_for_that_checkout(check, tmp_path, 
     assert str(tmp_path / "frontend") in remedy
 
 
-# ── pre-commit：只跑快的檢查，而且只跑和暫存區有關的（#49） ──────────────────────
-
-
 def _init_repo(path):
     subprocess.run(["git", "init", "-q", str(path)], check=True)
 
 
 @pytest.fixture
 def stage(check, monkeypatch, tmp_path):
-    """tmp_path/repo 是一個空的 repo，ROOT 指向它；回傳「把這些檔案加進暫存區」的函式。"""
     repo = tmp_path / "repo"
     _init_repo(repo)
     monkeypatch.setattr(check, "ROOT", repo)
@@ -156,7 +144,6 @@ def test_staged_runs_fast_checks_covering_staged_paths(check, monkeypatch, tmp_p
     ))
     stage("backend/x.py", "README.md")
     assert check.main(["--staged"]) == 0
-    # b 是慢的檢查（像 pytest），交給 CI；c 和暫存的檔案無關
     assert _ran(tmp_path) == "a"
 
 
@@ -176,7 +163,6 @@ def test_staged_failure_blocks_the_commit(check, monkeypatch, tmp_path, stage):
 
 
 def test_only_the_tests_are_left_to_ci(check):
-    # 瀏覽器測試也是：要先裝 Chromium，又比較慢（#51）
     assert [c.name for c in check.CHECKS if not c.pre_commit] == ["pytest", "vitest", "playwright"]
 
 
@@ -193,7 +179,6 @@ def test_python_change_triggers_ruff_and_frontend_change_triggers_eslint(check):
 
 
 def test_folders_runs_before_every_commit_whatever_is_staged(check):
-    # 資料夾分類（tools/folders.py）檢查下一個 commit 的全部檔案：只暫存了文件或音檔也要跑
     folders = {c.name: c for c in check.CHECKS}["folders"]
     assert folders.pre_commit
     assert folders.cmd[1:] == (str(ROOT / "tools" / "folders.py"),)

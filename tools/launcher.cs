@@ -1,32 +1,4 @@
-// Mimiji 免安裝版的啟動器（Mimiji.exe）：以免安裝模式執行整套服務。
-//
-// 以 Windows 內建 csc 編譯（.NET Framework 4.x，各 Windows 10/11 皆預裝），build_release.ps1 第 5 步：
-//   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize
-//     /win32icon:tools\portable\mimiji.ico /out:Mimiji.exe tools\launcher.cs build\launcher-version.cs
-// launcher-version.cs 是建置時產生的版本號（#277）；只編譯這個檔也可以，版本資訊的版本號就是 0.0.0.0。
-// 注意：內建 csc 僅支援 C# 5 語法（無字串插值、無 ?. 運算子、無 nameof）。
-//
-// 職責：
-//   1. 只允許單一實例：同一個資料夾的 exe 已在執行時，打開那個網址，不再起第二個伺服器（#268）
-//   2. 首次啟動時佈建 Python 依賴（含 torch，約 3.5 GB 下載）：先以 bin\prefetch_wheels.py 下載 torch，
-//      斷線時可以接著下載（#303）；再以隨包 uv.exe 安裝，下載快取放在程式資料夾裡（#303），最後刪掉
-//      torch 執行時用不到的 .lib 靜態庫（約 2.8 GB，#305）與 uv 的下載快取
-//   3. 設定免安裝模式的環境變數 → 以隨包 Python 啟動 uvicorn（不載入使用者自己裝的套件，#301）
-//   4. 探活 /api/v1/health 後開啟預設瀏覽器，網址帶著版本號（#379）
-//   5. 以 Job Object 綁定子行程：關閉視窗（或啟動器被殺）時 uvicorn 一併結束
-//   6. 出錯時不讓視窗直接消失：說明原因、下一步與日誌位置，按任意鍵才關（#268）
-//   7. 沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）時，佈建之前先提示安裝，不擋啟動（#304）；
-//      本機轉錄用顯卡或 CPU 都要它，有沒有 NVIDIA 驅動都提示（#412）
-//
-// 日誌：啟動器自己的輸出寫進 data\logs\launcher-YYYY-MM-DD.log，留最近 7 天，和後端的
-// app-YYYY-MM-DD.log（backend/app/utils/logger.py）放在一起；寫之前去識別：使用者家目錄寫成 ~，
-// 路徑裡和帳號名稱相同的那一層寫成 %USERNAME%（ADR 0005）。伺服器與 uv 的輸出直接顯示在
-// 視窗裡，不經過啟動器；伺服器自己寫 app-*.log。
-//
-// 測試用的環境變數（tests/integration/test_launcher.py，使用者不必設）：
-//   AIT_LAUNCHER_HEALTH_TIMEOUT  等伺服器就緒的秒數，預設 180
-//   AIT_LAUNCHER_NO_BROWSER=1    不開瀏覽器，網址照樣印在視窗裡
-//   AIT_LAUNCHER_SYSTEM_DIR      查 VC++ 可轉散發套件時，用這個資料夾代替 System32
+// 內建 csc 僅支援 C# 5 語法（無字串插值、無 ?. 運算子、無 nameof）
 
 using System;
 using System.Collections.Generic;
@@ -43,26 +15,18 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-// exe 的「內容 → 詳細資料」（#277）：產品名稱、檔案描述與著作權固定寫在這裡（著作權和 NOTICE 相同）；
-// 檔案版本與產品版本由 build_release.ps1 在建置時產生的 launcher-version.cs 給。檔案描述也是工作管理員
-// 顯示的名稱
 [assembly: AssemblyTitle(Launcher.AppName)]
 [assembly: AssemblyProduct(Launcher.AppName)]
 [assembly: AssemblyCopyright("Copyright 2026 Wade")]
 
 static class Launcher
 {
-    // 產品名稱（#26）：視窗標題與訊息、單一實例的 mutex 名稱（和 tools/portable/start.py 相同）。
-    // build_release.ps1 的 $ProductName 與 exe 的檔名也是它（tests/unit/test_portable_zip.py 檢查）
     internal const string AppName = "Mimiji";
     const string ExeName = AppName + ".exe";
     const string IssuesUrl = "https://github.com/Wade0325/AI_translate/issues";
-    const int DefaultHealthTimeoutSeconds = 180; // 首次啟動 torch import 很慢
+    const int DefaultHealthTimeoutSeconds = 180;
     const int SecondInstanceCloseSeconds = 5;
     const string VcRedistUrl = "https://aka.ms/vc14/vc_redist.x64.exe";
-    // 本機轉錄要從 System32 載入的 VC++ 可轉散發套件 DLL，以及第一個（msvcp140.dll）至少要的版本。
-    // 依據寫在 backend/app/transcription/local/weights.py 的 VC_RUNTIME_DLLS 與 VC_RUNTIME_MIN_VERSION，
-    // 和它與 tools/portable/start.py 要相同（tests/unit/test_vc_runtime.py 比對）
     static readonly string[] VcRuntimeDlls = { "msvcp140.dll", "vcomp140.dll" };
     const int VcRuntimeMinMajor = 14;
     const int VcRuntimeMinMinor = 38;
@@ -88,7 +52,6 @@ static class Launcher
         }
         catch (Exception e)
         {
-            // 沒預料到的例外：原文與堆疊只寫進日誌，視窗裡印一句話與例外的類型
             Log.Detail("未預期的例外：" + e);
             Fail(new string[] {
                 "啟動器發生未預期的錯誤（" + e.GetType().Name + "）：" + e.Message,
@@ -121,7 +84,6 @@ static class Launcher
                     + ExeName + "；不要直接在 zip 裡雙擊。");
 
         CreateFolder(dataDir);
-        // 伺服器的資料庫、上傳暫存與日誌都寫在 data：寫不進去時伺服器一定起不來，先在這裡說清楚
         CheckWritable(dataDir);
         Log.Start(Path.Combine(dataDir, "logs"));
 
@@ -144,13 +106,13 @@ static class Launcher
 
         var psi = new ProcessStartInfo();
         psi.FileName = python;
-        // -s：不載入使用者自己裝的套件（%APPDATA%\Python\Python311\site-packages 與那裡的 .pth，
-        // #301）。python311._pth 只開了隔離模式，沒有關掉使用者的 site-packages。不用 -I：它會
-        // 連 PYTHON* 環境變數一起忽略，下面設的 PYTHONIOENCODING 就失效了。旗標要放在 -m 前面
+        // -s：不載入使用者自己裝的套件（%APPDATA%\Python\Python311\site-packages 與那裡的 .pth）。
+        // python311._pth 只開了隔離模式，沒有關掉使用者的 site-packages。不用 -I：它會連 PYTHON* 環境變數一起忽略，
+        // 下面設的 PYTHONIOENCODING 就失效了
         psi.Arguments = string.Format(CultureInfo.InvariantCulture,
             "-s -m uvicorn main:app --host 127.0.0.1 --port {0}", port);
         psi.WorkingDirectory = backend;
-        psi.UseShellExecute = false; // 子行程直接沿用本 console 輸出日誌
+        psi.UseShellExecute = false;
         psi.EnvironmentVariables["APP_MODE"] = "standalone";
         psi.EnvironmentVariables["AIT_DATA_DIR"] = dataDir;
         psi.EnvironmentVariables["AIT_FFMPEG_DIR"] = Path.Combine(root, "bin");
@@ -185,7 +147,6 @@ static class Launcher
         OpenBrowser(pageUrl);
 
         _server.WaitForExit();
-        // 就緒之後伺服器不會自己結束：關閉視窗或 Ctrl+C 時啟動器會跟著被結束，走不到這裡
         int code = _server.ExitCode;
         var failure = new LaunchFailure(
             "伺服器意外停止了（結束代碼 " + ExitCodeText(code) + "）。",
@@ -195,11 +156,8 @@ static class Launcher
         throw failure;
     }
 
-    // ─── 出錯時：說明原因與日誌位置，按任意鍵才關 ─────────────────────────
-
     static void Fail(string[] lines)
     {
-        // 先讓出單一實例：使用者在這個視窗還停著時再雙擊，可以直接重新啟動
         StopServer();
         ReleaseInstance();
 
@@ -236,7 +194,6 @@ static class Launcher
         Console.WriteLine("按任意鍵關閉...");
         try
         {
-            // 先丟掉出錯之前就按下的鍵（例如等佈建時按過 Enter），免得訊息一出現視窗就關掉
             while (Console.KeyAvailable)
                 Console.ReadKey(true);
             Console.ReadKey(true);
@@ -249,7 +206,6 @@ static class Launcher
         uint value = unchecked((uint)code);
         if (value < 0xC0000000)
             return code.ToString(CultureInfo.InvariantCulture);
-        // Windows 的例外狀態碼：十進位看不出是什麼，補上十六進位與常見幾種的意思
         string text = string.Format(CultureInfo.InvariantCulture, "0x{0:X8}", value);
         string meaning = null;
         switch (value)
@@ -264,10 +220,6 @@ static class Launcher
         return meaning == null ? text : text + "，" + meaning;
     }
 
-    // ─── 單一實例 ─────────────────────────────────────────────────────────
-    // 以程式資料夾的路徑命名 mutex：同一份解壓的資料夾只能跑一個，另一個資料夾（例如舊版）不受影響。
-    // 第一個實例把網址寫進 data\launcher-url.txt，第二個實例讀它、確認伺服器在回應後打開那個網址
-
     static bool AcquireInstance(string root)
     {
         string name = "Local\\" + AppName + "-launcher-" + PathHash(root);
@@ -279,7 +231,7 @@ static class Launcher
         }
         catch (UnauthorizedAccessException)
         {
-            return false; // 另一個實例建立的 mutex 打不開：當成已在執行
+            return false;
         }
         if (!createdNew)
         {
@@ -328,7 +280,6 @@ static class Launcher
         }
         catch (Exception e)
         {
-            // 寫不進去只影響第二次雙擊時打開的網址，照樣啟動
             Log.Detail("無法寫入 " + _urlFile + "：" + e.Message);
         }
     }
@@ -358,7 +309,6 @@ static class Launcher
         try
         {
             string url = File.ReadAllText(_urlFile).Trim();
-            // 只接受啟動器自己寫的格式，不打開檔案裡的任意網址
             const string prefix = "http://127.0.0.1:";
             int port;
             if (url.StartsWith(prefix, StringComparison.Ordinal)
@@ -371,9 +321,7 @@ static class Launcher
         return null;
     }
 
-    // 給使用者打開的網址，帶著版本號（#379）：瀏覽器照網址存畫面，v0.1.0 又沒有要它每次都問伺服器，升級後開
-    // 同一個網址會直接拿到之前存的舊畫面。換了版本就是沒開過的網址；進到轉錄頁之後，網址上就沒有版本了
-    // （frontend/src/App.jsx）。網址檔與就緒檢查照用不帶版本的：ReadUrlFile 只認那個格式，之前的啟動器也是
+    // 瀏覽器照網址存畫面，v0.1.0 又沒有要它每次都問伺服器，升級後開同一個網址會直接拿到之前存的舊畫面
     static string PageUrl(string baseUrl, string version)
     {
         return baseUrl + "/?v=" + Uri.EscapeDataString(version);
@@ -395,21 +343,10 @@ static class Launcher
         }
     }
 
-    // ─── 首次佈建 ─────────────────────────────────────────────────────────
-    // 1. bin\prefetch_wheels.py 把 torch 的 wheel 下載到 runtime\downloads：斷線時自己重試，結束之後
-    //    已下載的部分也留著，下次接著下載；下載完驗 SHA-256（#303）。uv 自己下載時，中斷就要從頭再來
-    // 2. uv 照 requirements-standalone.txt 安裝，--find-links 指向 runtime\downloads：torch 用那裡的檔案，
-    //    不再下載一次（uv 遇到同一個檔名的 wheel 時用 --find-links 的）。uv 的下載快取用 --cache-dir
-    //    放在 runtime\uv-cache（#303），不放 uv 預設的 %LOCALAPPDATA%\uv\cache：程式資料夾在 D: 這類
-    //    另一顆磁碟時，預設的位置會在 C: 另外留下約 8 GB，刪掉程式資料夾也清不掉。同一顆磁碟上 uv 從
-    //    快取用硬連結裝進 site-packages，不另外佔空間；--link-mode hardlink 寫明，使用者自己設的
-    //    UV_LINK_MODE=symlink 才不會讓裝好的套件指向等一下要清掉的快取（磁碟不支援硬連結時 uv 改成複製）
-    // 3. 成功之後刪掉 runtime\downloads（約 3.5 GB）與 torch\lib 執行時用不到的 .lib（約 2.8 GB，#305），
-    //    寫完成標記，再清掉 uv 的下載快取（RemoveUvCache）。清快取要一點時間：先寫標記，清到一半時
-    //    使用者關掉視窗，下次啟動接著清就好，不會重新佈建
-    // 失敗時下載的 torch 與 uv 的快取都留著：重新執行時，已經下載完的不必再下載
+    // uv 自己下載時，中斷就要從頭再來。
+    // 不放 uv 預設的 %LOCALAPPDATA%\uv\cache：程式資料夾在 D: 這類另一顆磁碟時，會在 C: 另外留下約 8 GB。
+    // --link-mode hardlink 寫明，使用者自己設的 UV_LINK_MODE=symlink 才不會讓裝好的套件指向等一下要清掉的快取
 
-    // 回傳這次有沒有佈建（已經佈建過時是 false）
     static bool Provision(string root, string python)
     {
         string sentinel = Path.Combine(root, "runtime", ".provisioned");
@@ -418,10 +355,9 @@ static class Launcher
         string cache = Path.Combine(root, "runtime", "uv-cache");
         if (File.Exists(sentinel))
         {
-            RemoveDownloads(downloads); // 上次佈建成功、但刪不掉（例如防毒軟體正在掃描）時再刪一次
-            // 每次啟動都補刪：首次佈建時被防毒軟體鎖住沒刪掉的，或這個版本之前佈建的
+            RemoveDownloads(downloads);
             RemoveStaticLibraries(root);
-            RemoveUvCache(root, uv, cache); // 上次沒清完（清到一半關掉視窗、檔案被鎖住）時接著清
+            RemoveUvCache(root, uv, cache);
             return false;
         }
 
@@ -453,7 +389,7 @@ static class Launcher
             requirements,
             downloads);
         psi.WorkingDirectory = root;
-        psi.UseShellExecute = false; // 進度直接顯示在本 console
+        psi.UseShellExecute = false;
 
         DateTime started = DateTime.UtcNow;
         Process p = StartProcess(psi, "bin\\uv.exe");
@@ -480,13 +416,8 @@ static class Launcher
         return true;
     }
 
-    // ─── Microsoft Visual C++ 可轉散發套件（#304） ───────────────────────
-    // torch 從 System32 載入 msvcp140.dll 等 DLL，免安裝版只附 vcruntime140*.dll。缺了伺服器照樣
-    // 起得來、Gemini 照樣能用，只有本機轉錄不能用，所以只提示、不擋。伺服器啟動時才第一次載入
-    // torch：首次佈建之前就說，使用者趁下載時裝好，就不必重新開啟。每台電腦都查：本機轉錄用顯卡或
-    // CPU 都要載入 torch（#412；以前沒有 NVIDIA 驅動時不說，那時本機只能用顯卡）。
+    // torch 從 System32 載入 msvcp140.dll 等 DLL，免安裝版只附 vcruntime140*.dll
 
-    // 有問題時提示安裝，回傳有沒有提示
     static bool WarnVcRuntime()
     {
         string problem = VcRuntimeProblem(SystemFolder());
@@ -502,7 +433,6 @@ static class Launcher
         return true;
     }
 
-    // 佈建前提示過、佈建完再查一次：還沒裝就再說一次（uv 的輸出把前一次推上去了），裝好了就說一聲
     static void RecheckVcRuntime()
     {
         if (VcRuntimeProblem(SystemFolder()) == null)
@@ -511,7 +441,6 @@ static class Launcher
             WarnVcRuntime();
     }
 
-    // 給使用者看的原因；都沒問題時是 null。讀不到版本時不當成太舊
     static string VcRuntimeProblem(string system)
     {
         foreach (string dll in VcRuntimeDlls)
@@ -545,24 +474,19 @@ static class Launcher
             major, minor, VcRuntimeMinMajor, VcRuntimeMinMinor);
     }
 
-    // 64 位元的 System32：啟動器以 AnyCPU 編譯，在 64 位元的 Windows 上是 64 位元的行程，
-    // 不會被轉到 SysWOW64
     static string SystemFolder()
     {
         string folder = Environment.GetEnvironmentVariable("AIT_LAUNCHER_SYSTEM_DIR");
         return string.IsNullOrEmpty(folder) ? Environment.SystemDirectory : folder;
     }
 
-    // 結束代碼見 tools/portable/prefetch_wheels.py 的開頭；原因它自己印在視窗裡，這裡決定下一步：
-    // 2、3、4 停下來說明怎麼辦，0 與其他的接著執行 uv
     static void PrefetchWheels(string root, string python, string script, string downloads)
     {
         var psi = new ProcessStartInfo();
         psi.FileName = python;
-        // -I：不讀使用者自己裝的套件與 PYTHON* 環境變數；-X utf8：輸出導向檔案時也是 UTF-8
         psi.Arguments = string.Format("-I -X utf8 \"{0}\" \"{1}\"", script, downloads);
         psi.WorkingDirectory = root;
-        psi.UseShellExecute = false; // 進度直接顯示在本 console
+        psi.UseShellExecute = false;
 
         DateTime started = DateTime.UtcNow;
         Process p = StartProcess(psi, "runtime\\python.exe");
@@ -592,17 +516,14 @@ static class Launcher
                     "已下載的部分會保留：清出磁碟空間後重新執行 " + ExeName + "，會從中斷的地方接著下載。",
                     "防毒軟體攔下了下載的檔案時，請把這個資料夾加入防毒軟體的排除清單後再試。");
             case 5:
-                return; // 這個來源下載不到（例如伺服器上沒有這個檔案）：它已經說了改由 uv 下載
+                return;
             default:
-                // prefetch_wheels.py 自己出錯。預先下載只是讓中斷之後可以接著下載：做不到時照原本的
-                // 方式由 uv 下載，不讓首次佈建停在這裡
                 Log.Info("沒有預先下載 PyTorch（結束代碼 " + ExitCodeText(p.ExitCode)
                     + "），改由 uv 下載；這次中斷的話，PyTorch 要從頭下載。");
                 return;
         }
     }
 
-    // 刪不掉不影響啟動：寫進日誌，下次啟動再刪
     static void RemoveDownloads(string downloads)
     {
         if (!Directory.Exists(downloads))
@@ -620,11 +541,8 @@ static class Launcher
         }
     }
 
-    // 佈建完就用不到 uv 的下載快取（#303）：site-packages 裡的檔案是從快取硬連結過去的，清掉快取不影響
-    // 裝好的套件；只剩快取那一份的檔案（例如刪掉的 .lib）才真的空出空間。用 uv 自己清（uv cache clean），
-    // 不用 Directory.Delete：快取裡的路徑比 site-packages 的長約 20 個字，.NET Framework 遇到超過 260
-    // 字元的路徑會失敗，uv 不會。沒有快取時（已經清過，或這個版本之前佈建的）不執行 uv。
-    // 清不掉（例如防毒軟體正在掃描）不影響啟動：寫進日誌，下次啟動再清
+    // 不用 Directory.Delete：快取裡的路徑比 site-packages 的長約 20 個字，.NET Framework 遇到超過
+    // 260 字元的路徑會失敗，uv 不會
     static void RemoveUvCache(string root, string uv, string cache)
     {
         if (!Directory.Exists(cache))
@@ -634,7 +552,7 @@ static class Launcher
         psi.FileName = uv;
         psi.Arguments = string.Format("cache clean --quiet --cache-dir \"{0}\"", cache);
         psi.WorkingDirectory = root;
-        psi.UseShellExecute = false; // 出錯時 uv 的訊息直接顯示在本 console
+        psi.UseShellExecute = false;
 
         DateTime started = DateTime.UtcNow;
         int code;
@@ -659,10 +577,7 @@ static class Launcher
             Log.Detail("uv 的下載快取沒有清乾淨，下次啟動再清：" + cache);
     }
 
-    // torch 的 wheel 帶著約 2.8 GB 的 .lib 靜態庫（dnnl.lib 就有 2.3 GB），只有編譯要連結 torch 的
-    // C++ 擴充時才用得到，app 執行時用不到：#239 實測刪掉前後，本機轉錄的每種輸出與 Silero 的切點都
-    // 逐位元組相同。只刪 torch\lib 的：numpy 與 scikit-learn 的 .lib 合起來不到 1 MB（#305）。
-    // 刪不掉（例如防毒軟體正在掃描）時不讓啟動失敗，只寫進日誌，下次啟動再刪。
+    // torch 的 wheel 帶著約 2.8 GB 的 .lib 靜態庫，只有編譯要連結 torch 的 C++ 擴充時才用得到，app 執行時用不到
     static void RemoveStaticLibraries(string root)
     {
         string folder = Path.Combine(root, "runtime", "Lib", "site-packages", "torch", "lib");
@@ -712,7 +627,6 @@ static class Launcher
                 failed.Count, string.Join("、", failed.ToArray())));
     }
 
-    // 程式資料夾所在的磁碟：首次佈建下載與安裝的檔案都在這裡，uv 的下載快取也是（runtime\uv-cache，#303）
     static string FreeSpaceText(string root)
     {
         try
@@ -729,8 +643,6 @@ static class Launcher
             return "（查不到）";
         }
     }
-
-    // ─── 檔案與行程：失敗時用中文說明是哪個路徑、為什麼 ───────────────────
 
     static void CreateFolder(string path)
     {
@@ -789,7 +701,6 @@ static class Launcher
         return new LaunchFailure(what, "原因：" + reason[0], reason[1]);
     }
 
-    // 回傳 {原因, 下一步}
     static string[] IoReason(Exception e)
     {
         const string move = "請把整個資料夾移到可以寫入的位置（例如 D:\\Mimiji），不要放在 C:\\Program Files 底下，再重新執行。";
@@ -801,16 +712,16 @@ static class Launcher
             return new string[] { "上層資料夾或磁碟不存在（隨身碟或網路磁碟被移除了嗎？）。", move };
         switch (Marshal.GetHRForException(e) & 0xFFFF)
         {
-            case 39:  // ERROR_HANDLE_DISK_FULL
-            case 112: // ERROR_DISK_FULL
+            case 39:
+            case 112:
                 return new string[] { "磁碟空間不足。", "請清出磁碟空間後再試。" };
-            case 32:  // ERROR_SHARING_VIOLATION
-            case 33:  // ERROR_LOCK_VIOLATION
+            case 32:
+            case 33:
                 return new string[] { "檔案被其他程式占用（例如防毒軟體正在掃描）。", "請稍等一下再試，或重新開機後再試。" };
-            case 80:  // ERROR_FILE_EXISTS
-            case 183: // ERROR_ALREADY_EXISTS
+            case 80:
+            case 183:
                 return new string[] { "那個位置已經有一個同名的檔案。", "請把那個檔案改名或移走後再試。" };
-            case 19:  // ERROR_WRITE_PROTECT
+            case 19:
                 return new string[] { "磁碟有寫入保護。", move };
         }
         return new string[] { e.Message, move };
@@ -828,10 +739,10 @@ static class Launcher
             string reason;
             switch (e.NativeErrorCode)
             {
-                case 2:    reason = "檔案不見了"; break; // ERROR_FILE_NOT_FOUND
-                case 5:    reason = "存取被拒"; break; // ERROR_ACCESS_DENIED
-                case 225:  reason = "防毒軟體判定它有病毒而攔下"; break; // ERROR_VIRUS_INFECTED
-                case 1260: reason = "被系統原則封鎖"; break; // ERROR_ACCESS_DISABLED_BY_POLICY
+                case 2:    reason = "檔案不見了"; break;
+                case 5:    reason = "存取被拒"; break;
+                case 225:  reason = "防毒軟體判定它有病毒而攔下"; break;
+                case 1260: reason = "被系統原則封鎖"; break;
                 case 4551: reason = "被應用程式控制原則（例如「智慧型應用程式控制」）封鎖"; break;
                 default:   reason = e.Message; break;
             }
@@ -842,8 +753,8 @@ static class Launcher
         }
     }
 
-    // Environment.OSVersion 在沒有宣告支援 Windows 10 的 exe 裡會被降成 6.2.9200（Windows 8），
-    // 日誌要的是真正的版本：RtlGetVersion 不受相容性設定影響
+    // Environment.OSVersion 在沒有宣告支援 Windows 10 的 exe 裡會被降成 6.2.9200（Windows 8）；
+    // RtlGetVersion 不受相容性設定影響
     static string WindowsVersion()
     {
         try
@@ -879,8 +790,6 @@ static class Launcher
         return version == "" ? "dev" : version;
     }
 
-    // ─── 埠選擇與探活 ─────────────────────────────────────────────────────
-
     static int PickPort(int preferred)
     {
         try
@@ -892,7 +801,6 @@ static class Launcher
         }
         catch (SocketException)
         {
-            // 慣用埠被占：拿一個系統分配的空埠（前端 API/WS 都是相對路徑，任意埠皆可）
             var any = new TcpListener(IPAddress.Loopback, 0);
             any.Start();
             int port = ((IPEndPoint)any.LocalEndpoint).Port;
@@ -924,7 +832,6 @@ static class Launcher
                 return Health.Ready;
             Thread.Sleep(1500);
         }
-        // 最後一次探活與逾時之間結束的，也算提早結束：結束代碼比「逾時」更有用
         return _server.HasExited ? Health.Exited : Health.TimedOut;
     }
 
@@ -934,14 +841,12 @@ static class Launcher
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Timeout = 2000;
-            req.Proxy = null; // 本機位址不經過系統的代理伺服器
+            req.Proxy = null;
             using (var resp = (HttpWebResponse)req.GetResponse())
                 return (int)resp.StatusCode == 200;
         }
         catch (WebException) { return false; }
     }
-
-    // ─── Job Object：確保關閉啟動器（含被強殺）時子行程一併結束 ─────────
 
     [StructLayout(LayoutKind.Sequential)]
     struct IO_COUNTERS
@@ -1004,7 +909,6 @@ static class Launcher
     }
 }
 
-// 啟動失敗：每一行都是給使用者看的中文，Main 印出來、寫進日誌，再停下來等按鍵
 class LaunchFailure : Exception
 {
     public readonly string[] Lines;
@@ -1016,9 +920,6 @@ class LaunchFailure : Exception
     }
 }
 
-// 啟動器的日誌：data\logs\launcher-YYYY-MM-DD.log（UTF-8），留最近 7 天。
-// Start 之前的內容先留在記憶體，開始寫時一起補上。每一行都開檔、寫入、關檔：
-// 第二個實例會寫同一個檔，啟動器的輸出也少，不必一直開著。
 static class Log
 {
     const string Prefix = "launcher-";
@@ -1030,9 +931,7 @@ static class Log
     static Regex _home = HomePattern(HomeFolder());
     static Regex _user = UserPattern(UserName());
 
-    /// 日誌資料夾；還沒開始寫或寫不進去時是 null
     public static string Folder;
-    /// 寫不進日誌的原因
     public static string Problem;
 
     public static void Start(string folder)
@@ -1057,21 +956,18 @@ static class Log
         Detail("日誌檔寫在 " + folder);
     }
 
-    /// 印在視窗並寫進日誌
     public static void Info(string message)
     {
         Console.WriteLine(message);
         Write("INFO", message);
     }
 
-    /// 印在視窗的錯誤輸出並寫進日誌
     public static void Error(string message)
     {
         Console.Error.WriteLine(message);
         Write("ERROR", message);
     }
 
-    /// 只寫進日誌
     public static void Detail(string message)
     {
         Write("INFO", message);
@@ -1101,10 +997,9 @@ static class Log
             using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
                 writer.WriteLine(line);
         }
-        catch (Exception) { } // 寫不進日誌不影響啟動
+        catch (Exception) { }
     }
 
-    // 刪掉超過保留天數的日誌檔：今天和前 KeepDays - 1 天的留著；名稱不是日誌檔的不動
     static void RemoveExpired(string folder, DateTime today)
     {
         DateTime oldestKept = today.AddDays(-(KeepDays - 1));
@@ -1119,12 +1014,10 @@ static class Log
             if (date < oldestKept)
             {
                 try { File.Delete(path); }
-                catch (Exception) { } // 刪不掉（例如被別的程式開著）下次再刪
+                catch (Exception) { }
             }
         }
     }
-
-    // ─── 去識別 ───────────────────────────────────────────────────────────
 
     public static string Deidentify(string text)
     {
@@ -1135,7 +1028,6 @@ static class Log
         return text;
     }
 
-    // 和後端一樣以 USERPROFILE 為家目錄（Python 的 Path.home() 也讀它）
     static string HomeFolder()
     {
         string home = Environment.GetEnvironmentVariable("USERPROFILE");
@@ -1152,9 +1044,6 @@ static class Log
         return name;
     }
 
-    // 比對路徑裡的家目錄：\ 與 / 都算分隔符號，連續的 \\ 也算（例外訊息裡的跳脫），不分大小寫；
-    // 家目錄是根目錄時不比對。和後端的 _home_pattern（backend/app/utils/logger.py）相同，另外要求
-    // 前後是路徑的邊界：/tmp/x/root 裡的 /root、C:\Users\wade 裡的 C:\Users\wa 都不算
     static Regex HomePattern(string home)
     {
         if (string.IsNullOrEmpty(home))
@@ -1172,10 +1061,8 @@ static class Log
                          RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
-    // 資料夾名稱到這裡結束：後面不是名稱裡的字（句尾的句號不算名稱）
     const string NameEnd = @"(?![\w\-]|\.[\w\-])";
 
-    // 路徑裡和帳號名稱相同的一整層（例如 D:\王小明\Mimiji 的「王小明」）
     static Regex UserPattern(string user)
     {
         if (string.IsNullOrEmpty(user))

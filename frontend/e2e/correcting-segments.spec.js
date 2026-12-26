@@ -4,21 +4,12 @@ import {
     MEETING, audioState, correctionsBackend, openCorrection, row, rowAt, segment,
 } from './support/correction.js'
 
-/**
- * 校正頁：改文字、刪掉與還原片段（#348）。假後端照 ADR 0011 記下每次校正（support/correction.js 的
- * correctionsBackend），重新整理之後讀到的就是存過的內容。
- */
-
 const PATCH = 'PATCH /transcripts/task-1/segments/:seg_key'
-/** 送出的校正（PATCH）：[片段鍵, body]。 */
 const patches = (backend) => backend.requests.filter((r) => r.method === 'PATCH')
     .map((r) => [r.path.split('/').pop(), r.body])
-/** 正在改的那一列的文字框。 */
 const editor = (page) => page.getByLabel('片段的文字')
-/** 點一列的文字開始改。 */
 const startEditing = (page, index) => rowAt(page, index).locator('.correction-text').click()
 
-/** 沒有逐字時間的片段（Gemini）：點文字只開始改，不會跳播。 */
 const GEMINI = MEETING.map((s) => segment(s.seq, s.start, s.end, s.speaker, s.text, { words: false }))
 
 test('點文字就改，按 Enter 存成一次校正；重新整理之後還在，校正過的片段看得到原始轉錄', async ({ page, mockBackend }) => {
@@ -28,7 +19,6 @@ test('點文字就改，按 Enter 存成一次校正；重新整理之後還在�
     await startEditing(page, 1)
     await expect(editor(page)).toBeFocused()
     await expect(editor(page)).toHaveValue('前端的校正頁可以播放了。')
-    // 照使用者打的字存，簡體也不轉
     await editor(page).fill('前端的校正页可以边听边改了。')
     await editor(page).press('Enter')
 
@@ -41,7 +31,6 @@ test('點文字就改，按 Enter 存成一次校正；重新整理之後還在�
     await expect(rowAt(page, 1)).toContainText('原始轉錄')
     await expect(rowAt(page, 1)).toContainText('前端的校正頁可以播放了。')
 
-    // 沒有存檔鈕：重新整理之後讀到的就是存過的內容
     await page.reload()
     await expect(row(page, '边听边改')).toBeVisible()
     await expect(row(page, '边听边改').getByRole('button', { name: '校正過' })).toBeVisible()
@@ -70,7 +59,6 @@ test('輸入法選字時按的 Enter 不存檔；Esc 放棄，回到改之前的
 
     await startEditing(page, 0)
     await editor(page).fill('大家早安')
-    // 用注音選字：還在選字時按 Enter（Chromium 的輸入法事件，keydown 的 isComposing 是 true）
     const ime = await page.context().newCDPSession(page)
     await ime.send('Input.imeSetComposition', { text: 'ㄉㄜ˙', selectionStart: 3, selectionEnd: 3 })
     await page.keyboard.press('Enter')
@@ -79,7 +67,7 @@ test('輸入法選字時按的 Enter 不存檔；Esc 放棄，回到改之前的
     await editor(page).evaluate((textarea) => {
         textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true }))
     })
-    // 沒有存，還在改。CDP 模擬的輸入法不會吃掉選字時的 Enter，文字框可能多一個換行（真的輸入法拿它選字）
+    // CDP 模擬的輸入法不會吃掉選字時的 Enter，文字框可能多一個換行
     await expect(editor(page)).toBeFocused()
     await expect(editor(page)).toHaveValue(/^大家早安的\s*$/)
     expect(patches(backend)).toEqual([])
@@ -93,7 +81,6 @@ test('輸入法選字時按的 Enter 不存檔；Esc 放棄，回到改之前的
 test('打字時 Tab 播放或暫停、Shift+Tab 倒退 3 秒，焦點留在文字框；空白鍵與方向鍵照常打字', async ({ page, mockBackend }) => {
     const fake = correctionsBackend(GEMINI)
     await openCorrection(page, mockBackend, { segments: GEMINI, routes: fake.routes })
-    // 播放位置先放到 10 秒
     await rowAt(page, 3).getByTitle('從這個片段的開頭播放').click()
     await page.getByRole('button', { name: '暫停' }).click()
     await expect.poll(async () => (await audioState(page)).paused).toBe(true)
@@ -111,7 +98,6 @@ test('打字時 Tab 播放或暫停、Shift+Tab 倒退 3 秒，焦點留在文�
     await expect.poll(async () => (await audioState(page)).paused).toBe(true)
     await expect(editor(page)).toBeFocused()
 
-    // 空白鍵與方向鍵是打字用的：不播放，也不算捲動列表（不會停止跟著播放）
     await editor(page).press('End')
     await editor(page).press('ArrowLeft')
     await editor(page).press('Space')
@@ -212,7 +198,6 @@ test('刪掉片段：按刪除鈕或清空再存；刪掉的片段留在原位�
     await expect(rowAt(page, 2).locator('.correction-text')).toHaveCSS('text-decoration-line', 'line-through')
     await expect(rowAt(page, 2)).toContainText('等一下。')
     await expect(rowAt(page, 2)).toContainText('已刪掉')
-    // 刪掉的片段不能直接改，要先還原
     await startEditing(page, 2)
     await expect(editor(page)).toHaveCount(0)
 
@@ -220,7 +205,6 @@ test('刪掉片段：按刪除鈕或清空再存；刪掉的片段留在原位�
     await expect(rowAt(page, 2).locator('[data-deleted]')).toHaveCount(0)
     await expect(rowAt(page, 2)).toContainText('等一下。')
 
-    // 改過再清空：還原回到改過的文字，不是原始轉錄
     await startEditing(page, 3)
     await editor(page).fill('點一個字就從那裡開始。')
     await editor(page).press('Enter')
@@ -231,7 +215,6 @@ test('刪掉片段：按刪除鈕或清空再存；刪掉的片段留在原位�
     await expect(rowAt(page, 3).locator('[data-deleted]')).toHaveCount(1)
     await expect(rowAt(page, 3)).toContainText('點一個字就從那裡開始。')
 
-    // 重新整理之後還是刪掉的
     await page.reload()
     await expect(rowAt(page, 3).locator('[data-deleted]')).toHaveCount(1)
     await rowAt(page, 3).getByRole('button', { name: '還原' }).click()
@@ -248,14 +231,12 @@ test('刪掉片段：按刪除鈕或清空再存；刪掉的片段留在原位�
 
 test('校正過的片段展開看得到原始轉錄，一鍵回到原始轉錄（文字與說話者都回去，照樣是一次校正）', async ({ page, mockBackend }) => {
     const fake = correctionsBackend(GEMINI)
-    // 打開之前已經改過文字與說話者
     fake.routes[PATCH]({ params: { seg_key: '0.0001' }, body: { text: '前端的校正頁可以改了。', speaker: 'S2' } })
     const backend = await openCorrection(page, mockBackend, { segments: GEMINI, routes: fake.routes })
 
     const corrected = rowAt(page, 1)
     await expect(corrected).toContainText('前端的校正頁可以改了。')
     await corrected.getByRole('button', { name: '校正過' }).click()
-    // 展開的是這個片段的歷程（#355），最下面是原始轉錄
     const original = corrected.getByRole('listitem').filter({ hasText: '原始轉錄' })
     await expect(original).toContainText('S1')
     await expect(original).toContainText('前端的校正頁可以播放了。')
@@ -265,7 +246,6 @@ test('校正過的片段展開看得到原始轉錄，一鍵回到原始轉錄�
     await expect(corrected.getByRole('button', { name: '校正過' })).toHaveCount(0)
     await expect(page.getByRole('status').filter({ hasText: '已存檔' })).toBeVisible()
     expect(patches(backend)).toEqual([['0.0001', { text: '前端的校正頁可以播放了。', speaker: 'S1' }]])
-    // 回到原始轉錄是一次操作：文字與說話者各記一筆，共用一個操作編號
     expect(fake.records.slice(-2).map((r) => [r.field, r.operation_id])).toEqual([['text', 'op-2'], ['speaker', 'op-2']])
 })
 
@@ -297,7 +277,6 @@ test('保留音檔已經不在時，文字照樣可以校正', async ({ page, mo
 
     await expect(page.getByText('保留音檔已經不在，無法播放；文字照樣可以校正')).toBeVisible()
     await startEditing(page, 0)
-    // 沒有音檔：Tab 不做事，焦點照樣留在文字框
     await editor(page).press('Tab')
     await expect(editor(page)).toBeFocused()
     await editor(page).fill('大家早安，先看進度。')

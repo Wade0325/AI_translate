@@ -20,7 +20,6 @@ import {
   unsavedState,
 } from './segmentCorrections';
 
-/** 鍵盤事件裡用得到的欄位；沒寫的是沒按、不在選字。 */
 const key = (k, fields = {}) => ({
   key: k, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, keyCode: 0, ...fields,
 });
@@ -35,7 +34,6 @@ describe('editingKeyAction：打字時按的鍵（#348）', () => {
     expect(editingKeyAction(key('Enter', { shiftKey: true }))).toBe('save');
   });
 
-  // 有動作的鍵由文字框 preventDefault，焦點才不會被 Tab 移走；焦點真的留著由瀏覽器測試檢查（e2e/correcting-segments.spec.js）
   it('Tab 播放或暫停，Shift+Tab 倒退 3 秒（不當成移動焦點的鍵）', () => {
     expect(editingKeyAction(key('Tab'))).toBe('toggle-playback');
     expect(editingKeyAction(key('Tab', { shiftKey: true }))).toBe('rewind');
@@ -102,7 +100,6 @@ describe('normalizedText：和後端存的時候同一個規則（backend/app/ap
   });
 });
 
-/** 沒有校正過的片段（形狀照 GET /transcripts/{task_uuid} 的片段）。 */
 const segment = (fields = {}) => ({
   seg_key: '0.0001', start: 1.5, text: '今天先看進度', original_text: '今天先看進度', speaker: 'S0', original_speaker: 'S0',
   corrected: false, deleted: false, deleted_text: null, has_correction_records: false, ...fields,

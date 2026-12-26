@@ -8,13 +8,6 @@ const { Text } = Typography
 
 const noteStyle = { color: "#8888a8", fontSize: 12 }
 
-/**
- * 設定頁 About 卡片的「複製診斷資訊」（#24）：回報問題時貼進 GitHub Issue。
- *
- * 按下時才問後端（它會查顯卡、nvidia-smi 與 ffmpeg），放進剪貼簿，並把複製的內容顯示出來，使用者
- * 貼出去之前看得到裡面有什麼。內容不含檔名、金鑰、路徑與轉錄內容（app/services/diagnostics.py）；
- * app 自己不會送出它（ADR-0005）。瀏覽器不給剪貼簿時，改請使用者選取下面的文字自己複製。
- */
 export function DiagnosticsCopy() {
     const [text, setText] = useState(/** @type {string | null} */ (null))
     const [copied, setCopied] = useState(false)

@@ -1,16 +1,7 @@
-"""BtbN/FFmpeg-Builds 的 scripts.d：我們用的 build 建了哪些函式庫、各自的原始碼在哪（#274）。
+"""照 BtbN 的 generate.sh 的規則，算出 win64、lgpl、9.0 這個組合建了哪些 stage：
 
-ffmpeg.exe 是靜態 build，scripts.d 的每個 stage 建一個函式庫，裝進同一個 prefix 給 FFmpeg 連結。這裡照
-BtbN 的 generate.sh 的規則，算出 win64、lgpl、9.0 這個組合建了哪些 stage：
-
-- 從最後一個 stage（zz-final）的 ffbuild_depends 一路展開；ffbuild_enabled 不成立的 stage 不建，
-  它的依賴也不算。
+- 從最後一個 stage（zz-final）的 ffbuild_depends 一路展開；ffbuild_enabled 不成立的 stage 不建，它的依賴也不算。
 - 資料夾 stage（例如 45-fonts）：最後一個腳本成立，整個 stage 才建；裡面每個腳本再各自看 ffbuild_enabled。
-
-只解析、不執行 BtbN 的腳本：ffbuild_enabled、ffbuild_depends 只認得目前用到的幾種寫法，下載步驟
-（ffbuild_dockerdl）也只認得已知的指令。BtbN 改了寫法時直接停下來，要人看過再更新這裡，不猜。
-
-建了不代表連進 ffmpeg.exe（例如 openssl 在 Windows 上只給 libssh、srt 用），所以清單只會多、不會少。
 """
 
 from __future__ import annotations
@@ -35,7 +26,7 @@ _TEST = re.compile(r"^\$(\w+)\s*(==|!=)\s*(\S+)$")
 _ARITH = re.compile(r"^\(\(\s*\$\(ffbuild_ffver\)\s*(>=|<=|>|<|==|!=)\s*(\d+)\s*\)\)$")
 _SUBSHELL = re.compile(r"^\(\s*source\s+(\S+)\s*&&\s*ffbuild_enabled\s*\)$")
 
-# 下載步驟裡認得的指令。值是這一行代表的額外來源；None 表示不影響授權（例如產生 configure）。
+# 值是這一行代表的額外來源；None 表示不影響授權（例如產生 configure）。
 _DL_LINES: list[tuple[re.Pattern[str], str | None]] = [
     (re.compile(r'^default_dl \S+$'), None),
     (re.compile(r'^return 0$|^true$'), None),
@@ -65,7 +56,7 @@ _DL_LINES: list[tuple[re.Pattern[str], str | None]] = [
 @dataclass(frozen=True)
 class GitSource:
     repo: str
-    ref: str  # commit 或 tag
+    ref: str
     mirrors: tuple[str, ...] = ()
 
 
@@ -77,7 +68,7 @@ class SvnSource:
 
 @dataclass
 class Script:
-    path: str  # scripts.d/50-aom.sh
+    path: str
     text: str
     variables: dict[str, str] = field(init=False)
 
@@ -89,7 +80,6 @@ class Script:
         return PurePosixPath(self.path).name[3:].removesuffix(".sh")
 
     def body(self, function: str) -> list[str] | None:
-        """函式的每一行（去掉空白與註解）；腳本沒定義這個函式時是 None。"""
         match = re.search(rf"^{function}\(\)\s*\{{\n(.*?)^\}}", self.text, re.M | re.S)
         if match is None:
             return None
@@ -99,15 +89,13 @@ class Script:
 
 @dataclass
 class Stage:
-    """建進 prefix 的一個函式庫：腳本、原始碼，以及下載步驟帶進來的其他原始碼。"""
-
     script: Script
     sources: list[GitSource | SvnSource]
     submodules: tuple[str, ...] | None = None  # None 不抓子模組；() 全部；否則只抓這些路徑
     meson_wraps: tuple[str, ...] = ()
-    git_sync_deps: bool = False  # shaderc：utils/git-sync-deps 依 DEPS 檔抓其他 repo
-    cargo: bool = False  # 用 cargo 建置：Cargo.lock 的套件也連進去
-    removed: tuple[str, ...] = ()  # 下載後刪掉、沒有用到的資料夾
+    git_sync_deps: bool = False
+    cargo: bool = False
+    removed: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -115,16 +103,12 @@ class Stage:
 
 
 class Scripts:
-    """scripts.d 的所有腳本：{相對路徑: 內容}，例如 {"scripts.d/50-aom.sh": "..."}。"""
-
     def __init__(self, files: Mapping[str, str]):
         self.files = {path: Script(path, text) for path, text in files.items()
                       if path.startswith("scripts.d/") and path.endswith(".sh")}
         self._enabled: dict[str, bool] = {}
 
     def resolve(self, name: str) -> list[Script]:
-        """stage 名稱對到的腳本：一般 stage 是一個檔案，資料夾 stage 是裡面的每個腳本（照檔名排序）。"""
-        # generate.sh 用 scripts.d/??-<名稱>：前兩個字元是排序用的
         folder = [p for p in self.files if re.fullmatch(rf"scripts\.d/[^/]{{2}}-{re.escape(name)}/[^/]+", p)]
         single = [p for p in self.files if re.fullmatch(rf"scripts\.d/[^/]{{2}}-{re.escape(name)}\.sh", p)]
         paths = sorted(folder) or single
@@ -158,8 +142,6 @@ class Scripts:
         return names
 
     def closure(self) -> list[str]:
-        """從最後一個 stage（zz-final）展開的所有 stage 名稱，照第一次遇到的順序。"""
-        # generate.sh 的 ENTRYSCRIPT：scripts.d 最上層照名稱排序的最後一個
         entry = max(PurePosixPath(p).parts[1] for p in self.files)
         seen: list[str] = []
 
@@ -174,7 +156,6 @@ class Scripts:
         return seen
 
     def stages(self) -> list[Stage]:
-        """這個 build 建了的函式庫（stage 裡 ffbuild_enabled 成立的腳本），照名稱排序。"""
         built = []
         for name in self.closure():
             if not self.stage_enabled(name):
@@ -185,11 +166,8 @@ class Scripts:
         return sorted(built, key=lambda s: s.script.path)
 
     def configure_flags(self, script: Script) -> set[str]:
-        """ffbuild_configure 會輸出的 --enable-xxx（有條件的也算進來，只用來交叉檢查）。"""
         body = script.body("ffbuild_configure") or []
         return {flag for line in body for flag in re.findall(r"--enable-[\w-]+", line)}
-
-    # --- ffbuild_enabled 的解析 ---
 
     def _run_enabled(self, script: Script, body: list[str]) -> bool:
         status = 0
@@ -220,7 +198,6 @@ class Scripts:
 
 
 def _split_and(text: str) -> list[str]:
-    """以最外層的 && 切開（[[ ]]、(( ))、( ) 裡的不切）。"""
     parts, depth, start, i = [], 0, 0, 0
     while i < len(text):
         if text.startswith(("[[", "(("), i):

@@ -1,8 +1,3 @@
-"""免安裝版打包的 ffmpeg 和 CI 測的是同一個（#17、#129）。
-
-兩邊都用 BtbN 的 LGPL build，以日期 tag 釘版並驗 SHA-256：CI 的設定在 .github/workflows/ci.yml，
-打包在 build_release.ps1。升版時兩邊要一起換，少換一邊這裡會紅燈。
-"""
 import re
 from pathlib import Path
 
@@ -34,7 +29,6 @@ def test_release_bundles_the_build_ci_tests():
 
 
 def test_release_downloads_the_pinned_lgpl_zip():
-    # 不是 releases/latest，也不是 GPL build
     assert _release_variable("FfmpegAsset") == "$FfmpegBuild-win64-lgpl-9.0.zip"
     assert _release_variable("FfmpegUrl") == (
         "https://github.com/BtbN/FFmpeg-Builds/releases/download/$FfmpegTag/$FfmpegAsset")

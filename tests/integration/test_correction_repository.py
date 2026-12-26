@@ -1,9 +1,3 @@
-"""整合測試：校正紀錄的 repository（#340，ADR 0011）
-
-片段存的是原始轉錄，寫入後不再改；每一次校正另存一筆校正紀錄，只增不改；校正後版本由原始轉錄
-套上最新的校正紀錄算出來。這裡在 repository 這一層測（#25 的測試決策），用 SQLite 測試資料庫
-（tests/conftest.py 的 test_engine）。
-"""
 import threading
 import time
 import uuid
@@ -37,7 +31,6 @@ ORIGINAL = [
 
 @pytest.fixture
 def task(db_session: Session) -> uuid.UUID:
-    """一個完成的任務，片段是 ORIGINAL。"""
     task_uuid = uuid.uuid4()
     db_session.add(TranscriptionLog(task_uuid=task_uuid, status="COMPLETED",
                                     original_filename="meeting.m4a"))
@@ -68,7 +61,6 @@ def _texts(db: Session, task_uuid) -> list:
 
 
 def _one_segment_task(db: Session, text="別の任務", speaker=None) -> uuid.UUID:
-    """另一個任務，只有一個片段 0-0。"""
     task_uuid = uuid.uuid4()
     db.add(TranscriptionLog(task_uuid=task_uuid, status="COMPLETED"))
     db.add(TranscriptSegment(task_uuid=task_uuid, seg_key="0-0", seq=0, start_sec=0.0, text=text,
@@ -78,7 +70,6 @@ def _one_segment_task(db: Session, text="別の任務", speaker=None) -> uuid.UU
 
 
 def _other_task_with_a_record(db: Session):
-    """另一個任務，它的片段改過一次文字；回傳 (任務 id, 那次的操作編號)。"""
     other = _one_segment_task(db)
     return other, _record(db, other, ("0-0", TEXT, "A"))
 
@@ -138,7 +129,6 @@ class TestText:
         assert len(CorrectionRepository.records_for_segment(db_session, task, "0-0")) == 1
 
     def test_no_value_and_an_empty_string_are_the_same(self, db_session):
-        # 原始轉錄沒有說話者（NULL）、文字是 NULL：改成空字串都和現在相同
         task_uuid = _one_segment_task(db_session, text=None, speaker=None)
 
         assert _record(db_session, task_uuid, ("0-0", SPEAKER, ""), ("0-0", TEXT, ""),
@@ -167,15 +157,12 @@ class TestCorrectedVersion:
         assert _corrected(db_session, task)["0-1"]["deleted"] is True
 
     def test_a_segment_without_original_text_counts_as_deleted(self, db_session):
-        # 規則 2：校正後版本裡文字是空的片段就是刪掉的片段，原始轉錄就是空的也一樣
         segment = _corrected(db_session, _one_segment_task(db_session, text=None))["0-0"]
 
         assert (segment["text"], segment["deleted"], segment["corrected"],
                 segment["has_correction_records"]) == ("", True, False, False)
 
     def test_word_timings_follow_the_corrected_text(self, db_session):
-        # #357：改過文字的片段，逐字時間照校正後的文字重算（沒改到的字沿用原本的時間），下載與校正頁都
-        # 讀這一份；只改說話者、沒改過的片段照原樣；刪掉的片段沒有逐字時間。片段存的逐字時間不變
         timed = [
             {"seg_key": "0-0", "start": 1.0, "end": 2.5, "speaker": "S0", "text": "今天開會。",
              "words": [{"text": "今", "start": 1.0, "end": 1.2}, {"text": "天", "start": 1.2, "end": 1.4},
@@ -355,7 +342,7 @@ class TestDeletedWithTheTask:
         _record(db_session, task, ("0-0", TEXT, "A"), ("S0", SPEAKER_NAME, "王小明"))
         other, _ = _other_task_with_a_record(db_session)
         with test_engine.connect() as connection:
-            # SQLite 預設不強制外鍵：ON DELETE CASCADE 不會發生，校正紀錄要由刪除的程式自己刪
+            # SQLite 預設不強制外鍵：ON DELETE CASCADE 不會發生
             assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar() == 0
 
         assert client.delete(f"/api/v1/history/{task}").status_code == 200
@@ -366,7 +353,6 @@ class TestDeletedWithTheTask:
 
     def test_a_failed_delete_keeps_the_segments_and_correction_records(
             self, client, db_session, task, test_engine):
-        # 片段、校正紀錄與任務紀錄在同一個交易裡刪：任務紀錄刪不掉時，校正不能先不見（ADR 0007）
         _record(db_session, task, ("0-0", TEXT, "A"))
 
         with writes_fail(test_engine, "transcription_logs", "DELETE"):
@@ -404,7 +390,6 @@ class TestRefusedOperations:
         assert CorrectionRepository.touched_by_user(db_session, task) is False
 
     def test_a_speaker_name_for_a_missing_task_records_nothing(self, db_session):
-        # SQLite 不強制外鍵，不擋的話會留下孤兒紀錄；Postgres 則是 IntegrityError
         missing = uuid.uuid4()
 
         with pytest.raises(ValueError, match="找不到任務"):
@@ -416,7 +401,6 @@ class TestRefusedOperations:
 class TestOneOperationAtATime:
     def test_a_concurrent_operation_waits_and_reads_what_the_first_one_wrote(
             self, db_session, task, test_engine, monkeypatch):
-        # 兩個請求同時改同一個片段：後到的要等先到的寫完，改前才會是先到的改後，不是過時的原文
         other_session = sessionmaker(bind=test_engine)()
         second = threading.Thread(target=lambda: _record(other_session, task, ("0-0", TEXT, "B")))
         list_for_task = TranscriptSegmentRepository.list_for_task
@@ -443,9 +427,6 @@ class TestOneOperationAtATime:
 
 
 class TestReviewStatesWithTheTaskLocked:
-    """確認狀態不是校正，但和校正紀錄一樣先鎖住任務、在同一個交易裡寫（#341；API 從
-    test_transcripts_api.py 測，這裡測 API 那一層測不到的交易與鎖）。"""
-
     def test_a_refused_operation_writes_no_review_state_either(self, db_session, task):
         with pytest.raises(ValueError, match="沒有片段 9-9"):
             CorrectionRepository.record_operation(
@@ -456,8 +437,6 @@ class TestReviewStatesWithTheTaskLocked:
         assert CorrectionRepository.touched_by_user(db_session, task) is False
 
     def test_a_review_state_waits_while_the_task_is_locked(self, db_session, task, test_engine):
-        # 任務再完成一次時先鎖住任務紀錄、再判斷使用者動過沒有（app.tasks.lifecycle 的 _complete）：
-        # 標確認狀態要等那個交易 commit 才寫，判斷時才不會漏掉
         holder = sessionmaker(bind=test_engine)()
         writer_session = sessionmaker(bind=test_engine)()
         holder.execute(update(TranscriptionLog).where(TranscriptionLog.task_uuid == task)

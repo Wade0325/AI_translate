@@ -1,7 +1,3 @@
-"""tools/pr_checks.py：PR 內文的檢查與依路徑的提醒留言（#38）。
-
-CI 上的部分（呼叫 gh）用假的 gh 代替：測的是要不要留言、留在哪一則，以及留言寫了什麼。
-"""
 import json
 from pathlib import Path
 
@@ -14,7 +10,6 @@ TEMPLATE = ROOT / ".github" / "pull_request_template.md"
 
 
 def _filled(template: str, answer: str) -> str:
-    """把範本「使用者看得到的變更」那一段的註解後面填上 answer。"""
     heading = f"## {pr_checks.USER_VISIBLE}\n"
     assert heading in template
     head, tail = template.split(heading, 1)
@@ -24,7 +19,6 @@ def _filled(template: str, answer: str) -> str:
 
 class TestBody:
     def test_unfilled_template_fails_until_the_section_is_written(self):
-        # 範本那一段只有註解：照原樣送出的 PR 會紅燈，寫上「無」就轉綠
         template = TEMPLATE.read_text(encoding="utf-8")
 
         assert "是空的" in pr_checks.body_problem(template)
@@ -34,7 +28,7 @@ class TestBody:
         None,
         "",
         "## Summary\n\n改了一些東西\n",
-        "使用者看得到的變更：無\n",  # 不是標題，也不是粗體標籤
+        "使用者看得到的變更：無\n",
     ])
     def test_missing_section_fails(self, body):
         assert "沒有「使用者看得到的變更」" in pr_checks.body_problem(body)
@@ -43,10 +37,8 @@ class TestBody:
         "## 使用者看得到的變更\n\n無\n\n## 證據\n",
         "### 使用者看得到的變更 ###\r\n\r\n- 轉錄頁多一個按鈕\r\n",
         "## **使用者看得到的變更**\n\n無\n",
-        # 範本上線前的粗體標籤寫法
         "Closes #1\n\n**使用者看得到的變更**：無。只改名。\n\n**畫面**：無畫面變更。\n",
         "**使用者看得到的變更**：\n\n- 按鈕不見了\n- 錯誤訊息改了\n\n**畫面**：無\n",
-        # 子標題也算內容
         "## 使用者看得到的變更\n\n### 轉錄頁\n\n## 證據\n",
     ])
     def test_written_section_passes(self, body):
@@ -74,7 +66,6 @@ class TestOneWayDoorList:
                 "build_release.ps1"} <= set(patterns)
 
     def test_every_entry_still_points_at_something(self, patterns):
-        # 改名或搬家之後清單沒跟著改，提醒就會悄悄失效
         stale = [p for p in patterns
                  if not (any(ROOT.glob(p)) if "*" in p else (ROOT / p).exists())]
         assert stale == [], f"merging.md 的單向門清單有不存在的路徑：{stale}"
@@ -90,13 +81,13 @@ class TestReminder:
     def test_lists_one_way_door_and_ml_files(self):
         reminder = pr_checks.reminder_for([
             "backend/app/main.py",
-            "frontend/src/CLAUDE.md",           # 只有根目錄的 CLAUDE.md
+            "frontend/src/CLAUDE.md",
             "CLAUDE.md",
             "docs/agents/merging.md",
             "docs/adr/0001-transcription-is-the-core.md",
-            "backend/requirements-ml.txt",      # 兩邊都算
+            "backend/requirements-ml.txt",
             "backend/Dockerfile",
-            "docs/agents/merging.md",           # 改名前後都列出時只算一次
+            "docs/agents/merging.md",
         ], self.PATTERNS)
 
         assert reminder.one_way_door == (
@@ -122,7 +113,6 @@ class TestReminder:
         assert "dc.bat" not in body
 
     def test_lists_transcription_files(self):
-        # 模型與轉錄流程（#399）：backend/app/transcription/ 與模型的依賴
         reminder = pr_checks.reminder_for([
             "backend/app/transcription/chunked_transcription.py",
             "backend/app/transcription/local/moss.py",
@@ -166,8 +156,8 @@ class TestModelRequirements:
         pins = pr_checks.model_requirements(STANDALONE)
 
         assert {"torch", "transformers", "moss-transcribe-diarize", "silero-vad"} <= pins.keys()
-        assert "fastapi" not in pins          # Web 核心那一段
-        assert "google-genai" not in pins     # Gemini 那一段
+        assert "fastapi" not in pins
+        assert "google-genai" not in pins
 
     def test_comment_only_changes_keep_the_same_pins(self):
         edited = STANDALONE.replace("accelerate==1.14.0 #", "accelerate==1.14.0 # 改了註解；")
@@ -192,8 +182,6 @@ class TestModelRequirements:
 
 
 class FakeGh:
-    """代替 gh：照 API 路徑回答，記下每一次呼叫。``versions`` 是 {sha: requirements-standalone.txt 的內容}。"""
-
     def __init__(self, files=(), comments=(), body="", versions=None):
         self.files = list(files)
         self.comments = list(comments)
@@ -292,7 +280,6 @@ class TestPathsCommand:
         assert gh.writes() == []
 
     def test_renamed_file_counts_by_its_old_path(self, pr):
-        # API 把改名前的舊路徑放在同一筆；_changed_paths 的 jq 把兩個都列成一行一個
         gh = pr(FakeGh(files=["docs/agents/renamed.md", "docs/agents/merging.md"]))
 
         assert pr_checks.main(["paths"]) == 0
@@ -322,7 +309,6 @@ class TestPathsCommand:
         assert "要跑本機 GPU 驗證" in gh.sent[0]
 
     def test_standalone_web_change_is_only_a_one_way_door(self, pr):
-        # #396 那種改動：拿掉 Web 核心那一段的套件，模型的依賴沒變
         gh = pr(FakeGh(files=["backend/requirements-standalone.txt"], versions={
             "base": STANDALONE, "head": STANDALONE.replace("python-multipart==0.0.20", "")}))
 

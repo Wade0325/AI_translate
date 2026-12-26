@@ -1,11 +1,3 @@
-"""去靜音與切點的產物持久化 — 供本機檢查切割是否正確。
-
-啟用 ``VAD_KEEP_ARTIFACTS=true`` 後，每次去靜音或在切點分割會把 wav 與
-segments 資訊複製到 ``vad_artifacts/{檔名}_{task_id}/``，不受轉錄完成後
-temp_uploads 清理影響。去靜音（:mod:`app.transcription.silence_removal`）與找切點
-（:mod:`app.transcription.vad`）共用這裡。
-"""
-
 from __future__ import annotations
 
 import json
@@ -83,7 +75,6 @@ def persist_speech_extraction(
     used_for_transcription: bool,
     force: bool = False,
 ) -> Optional[Path]:
-    """保存去靜音的結果（speech_only.wav + segments.json）；失敗只記 log，不拋例外。"""
     try:
         run_dir = _artifact_run_dir(task_id, original_filename, force=force)
         if run_dir is None:
@@ -129,7 +120,6 @@ def persist_split(
     split_point: float,
     force: bool = False,
 ) -> Optional[Path]:
-    """保存 VAD 靜音分割結果（part1.wav + part2.wav）；失敗只記 log，不拋例外。"""
     try:
         run_dir = _artifact_run_dir(task_id, original_filename, force=force)
         if run_dir is None:

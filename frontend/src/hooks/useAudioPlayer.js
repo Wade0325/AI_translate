@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * 校正頁的播放器（#347）：包住一個沒有原生控制列的 <audio>，給播放列與片段列表需要的狀態與動作。
+ * 播放時每一格畫面讀一次目前的時間（timeupdate 一秒只有約 4 次，逐字標示會一頓一頓的）
  *
- * 播放時每一格畫面讀一次目前的時間（timeupdate 一秒只有約 4 次，逐字標示會一頓一頓的）；暫停時
- * 由 seek 與 timeupdate 更新。把 audioProps 展開到 <audio> 上才會接上事件。
- *
- * @param {number} [initialSeconds] 從第幾秒開始（#425），不自己開始播；只看打開時的
+ * @param {number} [initialSeconds]
  */
 export function useAudioPlayer(initialSeconds = 0) {
   const [startSeconds] = useState(initialSeconds);
@@ -53,7 +50,7 @@ export function useAudioPlayer(initialSeconds = 0) {
   };
 
   const play = useCallback(() => {
-    // 瀏覽器拒絕播放（例如音檔讀不到）時，<audio> 自己會再發 error 事件
+    // 音檔讀不到時，<audio> 自己會再發 error 事件
     audioRef.current?.play().catch(() => {});
   }, []);
 
@@ -64,7 +61,6 @@ export function useAudioPlayer(initialSeconds = 0) {
     else audio.pause();
   }, [play]);
 
-  /** 跳到 t 秒；andPlay 時接著播放（點片段的時間或一個字）。 */
   const seek = useCallback((t, { andPlay = false } = {}) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -73,7 +69,6 @@ export function useAudioPlayer(initialSeconds = 0) {
     if (andPlay) play();
   }, [play]);
 
-  /** 從現在的位置前進 seconds 秒（負的是倒退），不超出音檔的頭尾；播放中的照樣播放。 */
   const skip = useCallback((seconds) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -86,7 +81,7 @@ export function useAudioPlayer(initialSeconds = 0) {
   const setRate = useCallback((value) => {
     const audio = audioRef.current;
     if (audio) {
-      // defaultPlaybackRate 也要設：有些瀏覽器重新載入音檔時會把 playbackRate 換回預設值
+      // 瀏覽器重新載入音檔時會把 playbackRate 換回預設值
       audio.defaultPlaybackRate = value;
       audio.playbackRate = value;
     }

@@ -48,10 +48,6 @@ function ShortcutList() {
     )
 }
 
-/**
- * 頁面上列出快捷鍵的地方（#349）：按「快捷鍵」打開，列出不在打字時與打字時的鍵。內容照 SHORTCUT_GROUPS，
- * 和實際的對應同一份。
- */
 export function ShortcutHelp() {
     return (
         <Popover content={<ShortcutList />} trigger="click" placement="bottomRight" title="快捷鍵">

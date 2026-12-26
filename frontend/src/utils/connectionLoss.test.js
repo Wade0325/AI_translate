@@ -3,7 +3,6 @@ import { PAGES } from '../constants/pages.js';
 import { CONNECTION, connectionLost, describeConnection } from './connectionLoss.js';
 import { applyFileResult } from './fileResult.js';
 
-// 排隊中之後連線斷了的檔案卡：任務已經派送，記下了它的 task_uuid
 const queued = {
   uid: 'f1',
   name: 'meeting.wav',

@@ -1,12 +1,6 @@
-"""Windows 的顯示卡清單（#407）：裝置選單從這裡列出 Intel、AMD 顯卡（停用：本機只能用 NVIDIA 顯卡），以及 PyTorch 看不到的
-NVIDIA 顯卡（驅動太舊、CUDA 初始化失敗時停用並寫原因與怎麼修，#402 Q1）。
-
-讀 SetupAPI 的顯示卡類別（``SetupDiGetClassDevsW`` 加 ``DIGCF_PRESENT``，只列現在插著的裝置），每次約 7 毫秒，不快取。只用標準
-函式庫（ctypes）：不開 PowerShell（每次多 1 秒多）、不用 wmic（Windows 11 24H2 起沒有）、不讀登錄檔的顯示卡類別（拔掉的卡
-會留在那裡）。PCI 的位置用數字的欄位：位置的文字（``SPDRP_LOCATION_INFORMATION``）是本地化的，例如「PCI 匯流排 1，裝置 0，
-函數 0」。
-
-不是 Windows（Docker 模式的 API 容器、CI 的 Linux）或讀不到時是空的：裝置選單照樣能用，只是少了停用的那幾列。
+"""只用標準函式庫（ctypes）：不開 PowerShell（每次多 1 秒多）、不用 wmic（Windows 11 24H2 起沒有）、
+不讀登錄檔的顯示卡類別（拔掉的卡會留在那裡）。PCI 的位置用數字的欄位：位置的文字
+（``SPDRP_LOCATION_INFORMATION``）是本地化的。
 """
 
 from __future__ import annotations
@@ -23,57 +17,39 @@ from app.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 VENDORS = {"10DE": "nvidia", "8086": "intel", "1002": "amd", "1022": "amd"}
-"""PCI 的廠商代碼 → 廠商。只列這三家的顯示卡：虛擬的顯示卡（遠端桌面、Hyper-V、VMware、虛擬顯示器……）不在 PCI 上或不是這
-三家，不是使用者的顯卡。"""
 
 VENDOR_NAMES = {"nvidia": "NVIDIA", "intel": "Intel", "amd": "AMD"}
 
 BASIC_DISPLAY_SERVICE = "BasicDisplay"
-"""Microsoft 基本顯示卡驅動的服務名稱：卡沒裝自己的驅動時 Windows 用它顯示，說明只寫「Microsoft Basic Display Adapter」，
-看不出型號。"""
+"""卡沒裝自己的驅動時 Windows 用它顯示，說明只寫「Microsoft Basic Display Adapter」，看不出型號。"""
 
 
 @dataclass(frozen=True)
 class PciLocation:
-    """一張顯卡在 PCI 上的位置：匯流排與裝置的編號。PyTorch 看得到的 NVIDIA 顯卡（``pci_bus_id``、``pci_device_id``）和
-    Windows 的顯示卡清單（``SPDRP_BUSNUMBER``、``SPDRP_ADDRESS``）照它對出同一張卡。"""
-
     bus: int
     device: int
 
 
 @dataclass(frozen=True)
 class DisplayAdapter:
-    """使用者的一張顯卡：Windows 的顯示卡清單上，PCI 上的 NVIDIA、Intel 或 AMD 顯示卡。"""
-
     name: str
-    """型號，例如「Intel UHD Graphics 770」；沒裝驅動、看不出型號時寫廠商，例如「NVIDIA 顯卡」。"""
     vendor: str
-    """``nvidia``、``intel`` 或 ``amd``。"""
     pci: PciLocation | None = None
-    """PCI 上的位置：和 PyTorch 看得到的 NVIDIA 顯卡對出同一張卡；匯流排或位址有一個查不到時是 None。"""
 
 
 class Reported(NamedTuple):
-    """Windows（SetupAPI）回報的一個顯示卡類別的裝置。"""
-
     description: str
-    """裝置的說明（``SPDRP_DEVICEDESC``），例如「Intel(R) UHD Graphics 770」。"""
     hardware_ids: tuple[str, ...]
-    """硬體 ID（``SPDRP_HARDWAREID``）：PCI 上的裝置是 ``PCI\\VEN_8086&DEV_4680&…``。"""
     service: str | None = None
-    """驅動的服務名稱（``SPDRP_SERVICE``）。"""
     bus: int | None = None
-    """PCI 匯流排的編號（``SPDRP_BUSNUMBER``）。"""
     address: int | None = None
-    """PCI 位址（``SPDRP_ADDRESS``）：高 16 位元是裝置編號、低 16 位元是功能編號。"""
+    """高 16 位元是裝置編號、低 16 位元是功能編號。"""
 
 
 _PCI_VENDOR = re.compile(r"^PCI\\VEN_([0-9A-F]{4})", re.IGNORECASE)
 
 
 def adapters_from(reported: Iterable[Reported]) -> tuple[DisplayAdapter, ...]:
-    """Windows 回報的裝置裡，使用者的顯卡：PCI 上的 NVIDIA、Intel、AMD 顯示卡，照 Windows 的順序。名稱拿掉 (R)、(TM)。"""
     found = []
     for device in reported:
         vendor = _vendor(device.hardware_ids)
@@ -87,7 +63,6 @@ def adapters_from(reported: Iterable[Reported]) -> tuple[DisplayAdapter, ...]:
 
 
 def _vendor(hardware_ids: Iterable[str]) -> str | None:
-    """PCI 上這三家的顯示卡的廠商；不在 PCI 上或不是這三家時是 None。"""
     for hardware_id in hardware_ids:
         match = _PCI_VENDOR.match(hardware_id)
         if match:
@@ -99,13 +74,12 @@ _failure_logged = False
 
 
 def detect() -> tuple[DisplayAdapter, ...]:
-    """這台電腦的顯卡（Windows 的顯示卡清單）；不是 Windows 或讀不到時是空的。"""
     global _failure_logged
     if sys.platform != "win32":
         return ()
     try:
         return adapters_from(_reported())
-    except Exception as e:  # ctypes 的呼叫失敗、欄位讀不懂……：少了停用的那幾列，選單照樣能用
+    except Exception as e:
         if not _failure_logged:
             _failure_logged = True
             logger.info(f"讀不到 Windows 的顯示卡清單，裝置選單不列 Intel、AMD 顯卡：{type(e).__name__}: {e}")
@@ -123,7 +97,6 @@ _REG_MULTI_SZ = 7
 
 
 def _reported() -> list[Reported]:
-    """SetupAPI 列出的顯示卡類別（``{4d36e968-e325-11ce-bfc1-08002be10318}``）裡，現在插著的每個裝置。"""
     if sys.platform != "win32":
         return []
     import ctypes
@@ -133,7 +106,7 @@ def _reported() -> list[Reported]:
         _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
                     ("Data4", ctypes.c_ubyte * 8)]
 
-    class DevInfoData(ctypes.Structure):  # SP_DEVINFO_DATA
+    class DevInfoData(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("ClassGuid", Guid), ("DevInst", wintypes.DWORD),
                     ("Reserved", ctypes.c_size_t)]
 
@@ -187,7 +160,7 @@ def _reported() -> list[Reported]:
             info = DevInfoData()
             info.cbSize = ctypes.sizeof(DevInfoData)
             if not enumerate_device(handle, index, ctypes.byref(info)):
-                break  # ERROR_NO_MORE_ITEMS：列完了
+                break  # ERROR_NO_MORE_ITEMS
             hardware_ids = read(info, _SPDRP_HARDWAREID)
             found.append(Reported(
                 text(read(info, _SPDRP_DEVICEDESC)) or "",

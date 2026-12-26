@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SHORTCUT_GROUPS, shortcutAction } from './correctionShortcuts';
 
-/** 不在打字時的鍵盤事件裡用得到的欄位；沒寫的是沒按、不是按住不放。 */
 const key = (k, fields = {}) => ({
   key: k, code: '', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, ...fields,
 });

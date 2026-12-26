@@ -1,22 +1,3 @@
-"""``python -m tools.eval proofread``：逐句校對，起草標準答案（ADR 0009）。
-
-沒有底稿可以三方對照、或使用者要每一句都聽過時用（``three-way`` 只列不一致的地方）：
-
-* ``draft``：把一個模型的轉錄結果（預設模型 moss-align）逐行寫成標準答案的草稿，連同一個本機的
-  校對頁（HTML）。校對頁一句一列：播放這一句、改說話者與文字、插入兩個模型都漏掉的句子、刪掉多出來
-  的句子；另一個模型（第二假設）在同一段時間的寫法列在下面當參考。聽過、改好的句子打勾，下載的
-  標準答案裡沒打勾的句子帶草稿標記 ``A?:``，評測不會拿它判定（``reference_set``）。
-* ``finalize``：讀校對頁下載的標準答案，確認沒有草稿標記、讀得進來，記下確認者與日期，寫成
-  ``<名稱>.txt``；確認後自己複製到研究區的 ``data/eval``。
-
-說話者代號：轉錄結果的 ``S0``、``S1``… 依第一次出現的順序換成 ``A``、``B``…；沒有說話者標記的行也算
-一位。第二假設的寫法依時間對到草稿的句子：開始時間落在這一句與下一句的開始時間之間的行，都列在這一句
-底下；比計分的正規化（:func:`.mer.tokenize`）不同時，校對頁會標出來。
-
-終端機只印數量；轉錄結果的文字只寫進 ``--out`` 的 JSON、草稿與校對頁，不寫進標準答案的資料夾
-（``data/eval``）。``draft`` 只讀 WAV 的檔頭取得長度，不解碼音訊。
-"""
-
 from __future__ import annotations
 
 import bisect
@@ -40,20 +21,18 @@ PAGE_TEMPLATE = Path(__file__).with_name("proofread_page.html")
 NAME_RE = re.compile(r"^[\w.-]+$")
 RANGE_RE = re.compile(r"^\s*(?P<start>\d+:\d+(?:\.\d+)?)\s*-\s*(?P<end>\d+:\d+(?:\.\d+)?)\s*$")
 CONFIRMED_RE = re.compile(r"^#\s*確認\s*[:：]")
-SECONDS_PER_CHAR_CAP = 0.4   # 估一行多長時每字最多算幾秒（和 three_way 定位播放時相同）
+SECONDS_PER_CHAR_CAP = 0.4
 MIN_SPAN = 1.0
 
 
 @dataclass
 class Row:
-    """草稿的一句：第一個模型的一行，連同第二假設在同一段時間的寫法。"""
-
     id: int
     seconds: float
-    speaker: str          # 標準答案的代號（A、B…）
+    speaker: str
     text: str
-    alt: str | None       # 第二假設在這一段時間的寫法；沒給第二假設時是 None
-    alt_differs: bool     # 計分的正規化之後和 text 不同
+    alt: str | None
+    alt_differs: bool
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "seconds": round(self.seconds, 2), "speaker": self.speaker,
@@ -67,11 +46,10 @@ class Draft:
     end: float
     private: bool
     rows: list[Row]
-    speakers: dict[str, str]   # 標準答案的代號 → 轉錄結果的標記（沒有標記時是「無標記」）
+    speakers: dict[str, str]
 
 
 def clock(seconds: float) -> str:
-    """秒換成 mm:ss.xx（分鐘可以超過 59，和表頭、LRC 相同）；捨去到百分之一秒。"""
     centis = int(round(seconds * 1000)) // 10
     minutes, centis = divmod(centis, 6000)
     return f"{minutes:02d}:{centis // 100:02d}.{centis % 100:02d}"
@@ -88,7 +66,6 @@ def parse_range(text: str) -> tuple[float, float]:
 
 
 def wav_seconds(path: Path) -> float:
-    """WAV 的長度（秒），只讀檔頭；捨去到百分之一秒，表頭的範圍不會超過音檔。"""
     try:
         with wave.open(str(path), "rb") as w:
             frames, rate = w.getnframes(), w.getframerate()
@@ -98,7 +75,6 @@ def wav_seconds(path: Path) -> float:
 
 
 def speaker_codes(labels: Sequence[str | None]) -> dict[str | None, str]:
-    """轉錄結果的說話者標記依第一次出現的順序換成 A、B…（超過 26 位後是 S27、S28…）。"""
     codes: dict[str | None, str] = {}
     for label in labels:
         if label not in codes:
@@ -108,8 +84,6 @@ def speaker_codes(labels: Sequence[str | None]) -> dict[str | None, str]:
 
 
 def _spans(lines: Sequence[lrc.Line], end: float) -> list[tuple[float, float]]:
-    """LRC 只有開始時間：每一行算到下一行開始，但最多照字數估（每字 0.4 秒、至少 1 秒），最後一行也是；
-    不然後面接著一長段沒有字的地方時，一行會被算得很長。"""
     out = []
     for i, line in enumerate(lines):
         nxt = lines[i + 1].seconds if i + 1 < len(lines) else end
@@ -119,9 +93,6 @@ def _spans(lines: Sequence[lrc.Line], end: float) -> list[tuple[float, float]]:
 
 
 def _alt_texts(main: Sequence[lrc.Line], second: Sequence[lrc.Line], end: float) -> list[str]:
-    """第二假設的每一行歸到時間重疊最多的草稿句子。兩個模型切行的地方不同、開始時間也會差一點
-    （例如第二假設早 0.1 秒開始），只看開始時間落在哪一句會歸錯；和每一句都不重疊（落在兩句之間的
-    空檔、比第一句早或比最後一句晚）時歸最近的一句。"""
     starts = [line.seconds for line in main]
     rows = _spans(main, end)
     out: list[list[str]] = [[] for _ in main]
@@ -167,8 +138,6 @@ def build_draft(name: str, start: float, end: float, main: lrc.LrcText,
 
 
 def draft_text(draft: Draft, systems: Sequence[dict[str, Any]]) -> str:
-    """草稿本身也是一份標準答案：每一句都帶草稿標記，評測不會拿它判定。不想用校對頁時，可以直接
-    用文字編輯器改這一份，改好的句子刪掉代號後面的「?」。"""
     out = [f"# {draft.name}  {clock(draft.start)}-{clock(draft.end)}"]
     if draft.private:
         out.append("# 不公開")
@@ -184,7 +153,6 @@ def _provenance(systems: Sequence[dict[str, Any]]) -> str:
 
 
 def _digest(draft: Draft, systems: Sequence[dict[str, Any]]) -> str:
-    """校對頁把進度存在瀏覽器時用的指紋：換了轉錄結果，就不會讀到另一份草稿的進度。"""
     blob = json.dumps({"name": draft.name, "rows": [r.to_dict() for r in draft.rows],
                        "systems": [s["sha256"] for s in systems]}, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
@@ -210,7 +178,6 @@ def to_payload(draft: Draft, systems: Sequence[dict[str, Any]], audio: Path | No
 
 
 def render_page(payload: dict[str, Any]) -> str:
-    """把資料嵌進校對頁。``</`` 換成 ``<\\/``，文字裡有 ``</script>`` 也不會提早結束。"""
     data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     template = PAGE_TEMPLATE.read_text(encoding="utf-8")
     title = payload["name"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -218,7 +185,6 @@ def render_page(payload: dict[str, Any]) -> str:
 
 
 def _system(path: Path) -> dict[str, Any]:
-    """一份轉錄結果：模型名稱（讀 transcribe 寫在旁邊的 manifest，沒有時用資料夾名稱）、路徑與 SHA-256。"""
     return {"label": _label(path), "path": str(path), "sha256": _sha256(path)}
 
 
@@ -265,9 +231,7 @@ def cmd_draft(args) -> int:
     return 0
 
 
-# ------------------------------------------------------------------ 確認
 def finalize(text: str, path_name: str, confirmed_by: str, on: date | None = None) -> str:
-    """在校對完的標準答案記下確認者與日期，插在第一句的前面。"""
     if not confirmed_by.strip():
         raise UsageError("--confirmed-by 不能是空的。")
     lines = text.splitlines()
@@ -292,7 +256,6 @@ def cmd_finalize(args) -> int:
     src = Path(args.draft)
     if not src.is_file():
         raise UsageError(f"找不到 {src}")
-    # 照評測讀標準答案的規則讀一次：還有草稿標記、表頭或某一行讀不進來時，訊息說明哪裡要改
     excerpt = reference_set.read_reference(src)
     text = src.read_text(encoding="utf-8")
     if not any(HEADER_RE.match(line.strip()) for line in text.splitlines()):

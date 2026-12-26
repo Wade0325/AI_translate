@@ -19,7 +19,6 @@ import { correctionPath } from "@/utils/correction"
 
 const { Text } = Typography
 
-// Result 頁只會收到 completed 檔案（ResultPage 已過濾）
 const COMPLETED_STYLE = {
     bg: 'rgba(45, 212, 168, 0.1)',
     iconColor: '#2dd4a8',
@@ -27,7 +26,6 @@ const COMPLETED_STYLE = {
     text: '#2dd4a8',
 }
 
-/** 「校正」做成連結而不是按鈕：在同一個 app 裡換頁，這一頁存在瀏覽器記憶體裡的結果才不會不見；樣式和旁邊的 Download 一樣 */
 const CORRECTION_LINK_STYLE = {
     display: 'inline-flex',
     alignItems: 'center',
@@ -76,7 +74,6 @@ export function ResultFileCard({ file, onDownload }) {
                 </div>
 
                 <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {/* Row 1: filename + status */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <Text ellipsis style={{ fontSize: 13, fontWeight: 600, color: '#e8e8e8' }}>{fData.name || file.name}</Text>
                         <Tag
@@ -87,17 +84,13 @@ export function ResultFileCard({ file, onDownload }) {
                         </Tag>
                     </div>
 
-                    {/* Row 2: stats */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px' }}>
                         <StatChip icon={Languages} label={file.language || "Unknown"} />
-                        {/* 這份輸出裡有幾位說話者（後端照說話者標記的規則算，整份當成同一位說話者時是 1）；
-                            不知道或沒有任何一行時不顯示 */}
                         {fData.resultSpeakerCount > 0 && <StatChip icon={Users} label={`${fData.resultSpeakerCount} speaker(s)`} />}
                         <StatChip icon={Clock} label={formatDuration(file.audioDurationSec || 0)} />
                         {fData.cost !== undefined && <StatChip icon={Coins} label={`$${fData.cost.toFixed(4)}`} highlight />}
                     </div>
 
-                    {/* Row 3: token breakdown */}
                     <div style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -122,9 +115,6 @@ export function ResultFileCard({ file, onDownload }) {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    {/* 校正頁（#347）：這裡的檔案都是這次開 app 之後從轉錄頁送出、完成了的任務。轉錄頁不送目標語言
-                        （沒有轉錄並翻譯的任務），轉錄結果是空的任務算失敗不算完成，所以都有片段、都能校正，不必再問後端。
-                        沒收到任務 id 的（批次送出時連線斷了）沒有入口，到 History 校正 */}
                     {fData.task_uuid && (
                         <Link to={correctionPath(fData.task_uuid)} style={CORRECTION_LINK_STYLE}>
                             <PencilLine size={14} /> 校正
@@ -133,7 +123,6 @@ export function ResultFileCard({ file, onDownload }) {
                     <Dropdown
                         menu={{
                             items: downloadMenuItems,
-                            // 拿不到內容時（原因見 utils/transcriptDownload.js）由 onDownload 提示，不存出空檔
                             onClick: ({ key }) => onDownload?.(fData, key)
                         }}
                         placement="bottomRight"
@@ -144,9 +133,7 @@ export function ResultFileCard({ file, onDownload }) {
                     </Dropdown>
                 </div>
             </div>
-            {/* 選了 2 到 8 人、結果的人數不同（#351 第 4 點）；文字和檔名對齊（左邊距 12 + 圖示 36 + 間距 12） */}
             <SpeakerCountNotice selected={fData.selectedSpeakerCount} actual={fData.resultSpeakerCount} paddingLeft={60} />
-            {/* 轉錄結果可能少了一段（#257） */}
             <TailLossNotice seconds={fData.tailLossFrom} paddingLeft={60} />
         </div>
     )

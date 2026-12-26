@@ -5,11 +5,6 @@ import { fetchTranscripts, planFileDownload, planZipDownload } from './transcrip
 
 const SRT = '1\n00:00:00,000 --> 00:00:01,000\n校正後\n';
 
-/**
- * 假的後端 API：下載端點回 contents[task_uuid][fmt]；任務紀錄只有 records 裡的。其他的像後端一樣回錯誤：
- * 下載端點對沒有紀錄的任務、產生不出內容的格式都回 404，任務紀錄查不到時也是 404。notCompleted 裡的任務有
- * 紀錄、沒有完成，下載端點回 400；failing 裡的連不上（不是 HTTP 錯誤）。下載的請求記在 calls。
- */
 function fakeApi({
   contents = {}, notCompleted = [], records = [...Object.keys(contents), ...notCompleted], failing = [],
 } = {}) {
@@ -32,9 +27,7 @@ function fakeApi({
   };
 }
 
-// 檔案卡上已完成的檔案：單檔任務完成時，狀態訊息帶著任務紀錄的 id
 const done = (name, taskUuid) => ({ name, status: 'completed', task_uuid: taskUuid });
-// 批次送出時連線斷了、沒收到任務紀錄的 id 的檔案：轉錄頁只知道批次結束了
 const doneWithoutId = (name) => ({ name, status: 'completed', statusText: `完成，到 ${PAGES.history.name} 下載` });
 
 describe('fetchTranscripts：向下載端點拿校正後版本', () => {
@@ -98,7 +91,6 @@ describe('fetchTranscripts：向下載端點拿校正後版本', () => {
   });
 });
 
-// 下載端點拿到的結果：拿到內容，或拿不到的原因
 const got = (name, content = SRT) => ({ file: { name }, content });
 const missing = (name, reason) => ({ file: { name }, missing: reason });
 
@@ -159,7 +151,6 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
   });
 
   it('ZIP 檔名的日期是本地日期：台灣早上 8 點前不會變成前一天', () => {
-    // 2026-10-31 07:30（台北）是 UTC 的 2026-10-30 23:30
     expect(planZipDownload([got('a.mp3')], 'lrc', NOW).zipFileName).toBe('transcripts_LRC_2026-10-31.zip');
   });
 

@@ -1,20 +1,8 @@
-"""說話者嵌入：CAM++（中文 20 萬位說話者訓練，192 維），給分段轉錄對齊各段的說話者編號（#93；Gemini 是 #335）。
-
-模型的網路照 3D-Speaker 的 ``speakerlab/models/campplus``（DTDNN.py、layers.py，commit
-065629c313eaf1a01c65c640c46d77e61e9607b4，Apache License 2.0，
-Copyright 3D-Speaker，https://github.com/modelscope/3D-Speaker）改寫：只留推論用得到的部分
-（拿掉訓練時的 gradient checkpointing 與權重初始化），模組的名稱與層次不變，權重檔的 key 才對得上。
-特徵照它的 ``speakerlab/bin/infer_sv.py``：16 kHz 單聲道、80 維 Kaldi fbank（dither 0）、減去平均。
-
-權重是 Hugging Face 的 ``funasr/campplus``（:data:`weights.CAMPPLUS_MODEL_ID`，釘住 revision），和
-ModelScope 的 ``iic/speech_campplus_sv_zh-cn_16k-common`` 是同一個檔案（SHA-256 相同）。用
-``torch.load(weights_only=True)`` 載入：只讀張量，不執行權重檔裡的程式。
-
-在 CPU 上跑，不佔顯存：各段轉錄完、合併時才用到，模型只有約 700 萬個參數。torch 與 torchaudio 在第一次
-建立 :class:`CamPlusPlus` 時才匯入：單次轉完的音檔用不到它。
-
-本機 MOSS 模型的必要權重包含它（設定頁下載）；只用 Gemini 的人多半沒下載過，第一次要對齊時在任務裡下載，
-狀態說明寫明（#335）。
+"""模型的網路照 3D-Speaker 的 ``speakerlab/models/campplus``（DTDNN.py、layers.py，
+commit 065629c313eaf1a01c65c640c46d77e61e9607b4，Apache License 2.0，Copyright 3D-Speaker，
+https://github.com/modelscope/3D-Speaker）改寫：只留推論用得到的部分（拿掉訓練時的 gradient checkpointing
+與權重初始化），模組的名稱與層次不變，權重檔的 key 才對得上。特徵照它的 ``speakerlab/bin/infer_sv.py``：
+16 kHz 單聲道、80 維 Kaldi fbank（dither 0）、減去平均。
 """
 
 from __future__ import annotations
@@ -34,12 +22,6 @@ EMBEDDING_SIZE = 192
 
 
 class CamPlusPlus:
-    """CAM++ 說話者嵌入（:class:`app.transcription.speaker_alignment.SpeakerEmbedder`）。
-
-    建立時載入模型權重（本機沒有完整的權重時照 :func:`weights.resolve_repo` 下載，先用 ``report`` 告訴使用者）；
-    下載或載入失敗時拋出原本的錯誤，由分段轉錄退回不對齊的做法。
-    """
-
     def __init__(self, report: Callable[[str], None]) -> None:
         import torch
 
@@ -54,8 +36,6 @@ class CamPlusPlus:
         self._model = model
 
     def embed(self, audio: Path, spans: Sequence[Tuple[float, float]]) -> List[Optional[np.ndarray]]:
-        """``audio`` 裡每一段（起, 迄，秒）的嵌入（192 維、長度 1）；讀不到聲音的段（例如整段在音檔的結尾
-        之後：Gemini 寫的時間可能超過音檔，#335）是 None。"""
         import numpy as np
         import soundfile as sf
         import torch
@@ -89,10 +69,7 @@ class CamPlusPlus:
         return out
 
 
-# ── 網路（照 3D-Speaker 的 DTDNN.py、layers.py 改寫） ───────────────────────────
-
 def _network() -> Any:
-    """CAM++ 的網路：CAMPPlus(feat_dim=80, embedding_size=192)，和 3D-Speaker 的 CAMPPLUS_COMMON 相同。"""
     import torch
     import torch.nn.functional as F
     from torch import nn
@@ -275,6 +252,6 @@ def _network() -> Any:
                                                         config_str="batchnorm_"))
 
         def forward(self, x):
-            return self.xvector(self.head(x.permute(0, 2, 1)))  # (B,T,F) => (B,F,T)
+            return self.xvector(self.head(x.permute(0, 2, 1)))
 
     return CAMPPlus()

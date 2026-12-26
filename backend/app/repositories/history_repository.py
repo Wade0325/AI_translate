@@ -15,11 +15,6 @@ logger = setup_logger(__name__)
 
 
 class HistoryRepository:
-    """
-    用於查詢歷史紀錄的 Repository。
-    整合 TranscriptionLog 與 BatchJob 的資料。
-    """
-
     def get_logs_paginated(
         self,
         db: Session,
@@ -31,10 +26,6 @@ class HistoryRepository:
         end_date: Optional[datetime] = None,
         keyword: Optional[str] = None,
     ) -> Tuple[List[TranscriptionLog], int]:
-        """
-        分頁查詢 TranscriptionLog，支援篩選。
-        回傳 (結果列表, 總筆數)。
-        """
         query = db.query(TranscriptionLog)
 
         if status:
@@ -63,7 +54,6 @@ class HistoryRepository:
         return results, total
 
     def get_log_by_uuid(self, db: Session, task_uuid) -> Optional[TranscriptionLog]:
-        """根據 task_uuid 查詢單筆紀錄。"""
         uuid_val = coerce_uuid(task_uuid)
         if uuid_val is None:
             return None
@@ -72,7 +62,6 @@ class HistoryRepository:
         ).first()
 
     def delete_log(self, db: Session, task_uuid) -> bool:
-        """刪除單筆紀錄。"""
         uuid_val = coerce_uuid(task_uuid)
         if uuid_val is None:
             return False
@@ -90,15 +79,6 @@ class HistoryRepository:
         db: Session,
         recent_hours: int = 6,
     ) -> List[TranscriptionLog]:
-        """
-        取得單檔轉錄的「活躍」紀錄，供 Task 頁面顯示：
-          - 還沒結束：排隊中與處理中（不限時間）
-          - 已完成 / 失敗：結束的時間在 recent_hours 內；#426 之前的失敗沒有記結束的時間，照紀錄的時間
-
-        排除屬於批次的任務 (is_batch=True)，避免與 BatchJob 區段重複。
-        以送出的時間倒序排列。
-        """
-        # 時間都由應用層的 datetime.now() 寫入（本地時間，見 models.py），cutoff 需用本地時間對齊
         cutoff = datetime.now() - timedelta(hours=recent_hours)
         ended_at = func.coalesce(TranscriptionLog.completed_at, TranscriptionLog.request_timestamp)
         return (
@@ -122,11 +102,6 @@ class HistoryRepository:
         *,
         backfill: bool = True,
     ) -> Optional[str]:
-        """取得任務的 LRC 內容；若 log 無資料則從 batch_jobs.results_json 回退。
-
-        只有 #115 之前批次裡的任務會走到回退：之後的任務完成時都存了 LRC，#116 之後的批次也不再寫
-        results_json。
-        """
         stored = getattr(log, "lrc_content", None)
         if stored and str(stored).strip():
             return str(stored).strip()
@@ -168,23 +143,12 @@ class HistoryRepository:
                 db.refresh(log)
             except Exception as e:
                 db.rollback()
-                # 回寫的是整列 UPDATE：Postgres 附上的那一列有原始檔名與轉錄結果
                 logger.warning(f"回寫 lrc_content 失敗 ({task_uuid_str}): {without_db_details(e)}")
 
         return lrc
 
     def get_usage(self, db: Session, days: int = 180) -> dict:
-        """彙總最近 days 天內的每日與各模型用量，供 Billing 頁與轉錄頁的費用估算使用。
-
-        任務算在開始轉錄的那一天（``TranscriptionLog.began_at``）。
-
-        token 與費用加總每個記了用量的任務，不只完成的：失敗與取消的任務，供應商已經回應的部分
-        照樣收費（見 :mod:`app.tasks.lifecycle`）。檔案數只算完成的。沒有完成、也沒記到用量的任務
-        （例如開始前就取消、還在處理中）不算，不會多出全是 0 的一天或一個模型；費用由 token 數算出，
-        沒有 token 就沒有費用。
-        """
-        # 兩個時間都由應用層的 datetime.now() 寫入（本地時間；Docker 模式見 docker-compose 的 TZ），
-        # 因此窗口計算與 func.date() 分桶都必須用本地時間，不能用 utcnow()。
+        """失敗與取消的任務，供應商已經回應的部分照樣收費。"""
         since = datetime.now() - timedelta(days=days)
         day = func.date(TranscriptionLog.began_at)
         completed = TranscriptionLog.status == TaskStatus.COMPLETED
@@ -241,7 +205,6 @@ class HistoryRepository:
         }
 
     def get_stats(self, db: Session) -> dict:
-        """取得統計總覽。排隊中的不算進總數；開始轉錄了，或排隊時就取消、中斷了才算。"""
         total = db.query(func.count(TranscriptionLog.task_uuid)).filter(
             TranscriptionLog.status.is_distinct_from(TaskStatus.QUEUED)
         ).scalar() or 0
@@ -257,7 +220,6 @@ class HistoryRepository:
         avg_processing_time = db.query(func.avg(TranscriptionLog.processing_time_seconds)).filter(
             TranscriptionLog.status == TaskStatus.COMPLETED
         ).scalar() or 0.0
-        # 成功率只看已經有成敗的任務：處理中與已取消的不算進分母（#18）
         finished = completed + failed
 
         return {

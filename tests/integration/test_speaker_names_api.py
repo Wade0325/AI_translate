@@ -1,27 +1,14 @@
-"""整合測試：說話者名稱（#359）
-
-測試範圍：
-  PUT  /api/v1/transcripts/{task_uuid}/speakers/{speaker}/name（替一個說話者編號設定或清掉名稱）
-  GET  /api/v1/transcripts/{task_uuid} 的 speaker_names
-  POST /api/v1/transcripts/{task_uuid}/operations/{operation_id}/undo 的 speaker_names（復原取名字）
-  GET  /api/v1/history/{task_uuid}/download/{fmt}：校正後版本寫名稱，原始轉錄寫編號
-
-取名字算一次校正（GLOSSARY「校正」）：每次有變都留一筆校正紀錄，對象是說話者編號，可以復原。結果從讀取端點與
-下載驗（#25 的測試決策）；校正紀錄的筆數與操作編號直接查資料表，說話者名稱的紀錄沒有讀的端點（片段的歷程只列
-片段的紀錄）。四種輸出格式的黃金檔在 test_history_api.py 的 FOUR_NAMED。
-"""
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-import app.api.transcripts  # noqa: F401  app_log 只接得到 fixture 啟動前已經建立的 logger
+import app.api.transcripts  # noqa: F401
 from app.database.models import CorrectionRecord, TranscriptionLog, TranscriptSegment
 
 
 def _task(db: Session, speakers=("S0", "S1"), **log) -> TranscriptionLog:
-    """一個能校正的任務：片段 0000、0001…，說話者依序是 speakers，文字是「第 N 段」。"""
     fields = {"task_uuid": uuid.uuid4(), "status": "COMPLETED", "original_filename": "meeting.m4a",
               "model_used": "moss-align", "provider": "Local", "source_language": "zh-TW", **log}
     task = TranscriptionLog(**fields)
@@ -54,7 +41,6 @@ def _undo(client: TestClient, task_uuid, operation_id) -> dict:
 
 
 def _records(db: Session, task_uuid) -> list:
-    """(改了什麼, 對象, 改前, 改後, 操作編號)，依編號排序。"""
     db.expire_all()
     rows = (db.query(CorrectionRecord).filter(CorrectionRecord.task_uuid == task_uuid)
             .order_by(CorrectionRecord.id).all())
@@ -132,7 +118,6 @@ class TestSpeakerName:
         assert _download(client, task.task_uuid) == "[王小明] 第 0 段\n[S1] 第 1 段"
 
     def test_segments_are_not_corrected_by_a_name(self, client, db_session):
-        # 名稱的對象是說話者編號，不是片段：片段沒有校正過，它的歷程也不列名稱的紀錄
         task = _task(db_session)
         before = client.get(f"/api/v1/transcripts/{task.task_uuid}").json()["segments"]
 
@@ -151,7 +136,6 @@ class TestSpeakerName:
         assert _name(client, other.task_uuid, "S0", "王小明").status_code == 200
 
     def test_the_name_goes_with_the_speaker_id_when_segments_move_to_it(self, client, db_session):
-        # 模型把同一個人分成 S0 和 S2：把 S2 全部換成 S0，這些片段也寫 S0 的名稱
         task = _task(db_session, ("S0", "S1", "S2"))
         _name(client, task.task_uuid, "S0", "王小明")
 
@@ -161,7 +145,6 @@ class TestSpeakerName:
         assert _download(client, task.task_uuid) == "[王小明] 第 0 段\n[S1] 第 1 段\n[王小明] 第 2 段"
 
     def test_a_speaker_whose_segments_are_all_deleted_can_still_be_named(self, client, db_session):
-        # 刪掉的片段還原之後就是那一位（和改說話者的範圍相同）
         task = _task(db_session)
         client.patch(f"/api/v1/transcripts/{task.task_uuid}/segments/0001", json={"text": ""})
 
@@ -179,18 +162,15 @@ class TestSpeakerName:
         task = _task(db_session)
 
         _name(client, task.task_uuid, "S0", "王小明")
-        _name(client, task.task_uuid, "S1", "王小明")  # 被擋下的也一樣
+        _name(client, task.task_uuid, "S1", "王小明")
 
         assert not [entry for entry in app_log if "小明" in entry]
 
 
 class TestDuplicateNames:
-    """同一個任務裡，兩個說話者編號不能取同一個名稱（#359 第 3 點）：擋下時說明是哪一位已經用了，什麼都不寫。"""
-
     @pytest.mark.parametrize("taken, sent", [("王小明", "王小明"), ("王小明", " 王小明 "), ("Amy", "amy"),
                                              ("Amy", "ＡＭＹ"), ("ｻｸﾗ", "サクラ")])
     def test_a_name_another_speaker_has_is_refused_and_says_who(self, client, db_session, taken, sent):
-        # 看起來一樣的名稱也算同一個：英文不分大小寫，全形與半形相同
         task = _task(db_session)
         _name(client, task.task_uuid, "S0", taken)
         records = _records(db_session, task.task_uuid)
@@ -212,8 +192,6 @@ class TestDuplicateNames:
         assert _names(client, task.task_uuid) == {"S0": "王大明", "S1": "王小明"}
 
     def test_a_name_left_on_a_speaker_without_segments_moves_to_the_new_one(self, client, db_session):
-        # S0 取了名字之後，S0 的片段全部換成 S1（同一個人）：S0 沒有片段、畫面上看不到了，再替 S1 取同一個名字時不擋，
-        # 名稱從 S0 移到 S1，兩筆在同一次操作裡，一次復原就都回去
         task = _task(db_session)
         _name(client, task.task_uuid, "S0", "王小明")
         client.post(f"/api/v1/transcripts/{task.task_uuid}/speakers/reassign",
@@ -243,8 +221,6 @@ class TestDuplicateNames:
 
 
 class TestRefusedSpeakerNames:
-    """不合規則的名稱回一句說明，什麼都不寫（#359 第 6 點）。"""
-
     def _refused(self, response, status: int, db: Session, task_uuid) -> str:
         assert response.status_code == status, response.text
         assert _records(db, task_uuid) == []
@@ -277,7 +253,6 @@ class TestRefusedSpeakerNames:
 
     @pytest.mark.parametrize("name", ["S1", "s12", "Ｓ１", "S0"])
     def test_a_name_written_like_a_speaker_id(self, client, db_session, name):
-        # 寫成 S 加數字的名稱會和沒取名字的說話者分不出來
         task = _task(db_session)
 
         detail = self._refused(_name(client, task.task_uuid, "S1", name), 400, db_session, task.task_uuid)

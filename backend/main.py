@@ -43,11 +43,6 @@ logger = setup_logger(__name__)
 
 
 def end_unfinished_tasks() -> None:
-    """上一次執行時沒有結束的單檔任務記成失敗。出錯時只記 log，照樣啟動。
-
-    免安裝模式的任務跑在本行程內，重新啟動之後一定已經停了：排隊中與處理中的都收，錄音搬進保留區。Docker 模式的
-    佇列在 Redis、轉錄在 worker，API 重新啟動時都還在：排隊中的不動，處理中的超過時限才當成 worker 中途被終止了。
-    """
     settings = get_settings()
     try:
         if settings.is_standalone:
@@ -63,7 +58,6 @@ def end_unfinished_tasks() -> None:
 
 
 def end_interrupted_minutes() -> None:
-    """上一次執行時沒有整理完的會議紀錄記成失敗，使用者可以再整理一次。出錯時只記 log，照樣啟動。"""
     try:
         ended = organizer.end_interrupted()
         if ended:
@@ -73,8 +67,6 @@ def end_interrupted_minutes() -> None:
 
 
 def purge_stale_uploads() -> None:
-    """清掉暫存區裡逾時的上傳檔，還沒結束的單檔任務在用的除外；批次的只看時數。出錯時只記 log，照樣啟動；讀不到
-    哪些還在用時就不清。"""
     try:
         with SessionLocal() as db:
             unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)
@@ -87,7 +79,6 @@ def purge_stale_uploads() -> None:
 async def lifespan(app: FastAPI):
     settings = get_settings()
     if settings.is_standalone:
-        # 免安裝模式把 log 也寫進 data\logs（#231 Q5）：排查問題只能靠使用者附上的日誌檔（ADR-0005）
         logs = settings.data_path / "logs"
         try:
             start_log_file(logs)
@@ -98,12 +89,10 @@ async def lifespan(app: FastAPI):
 
     init_db()
 
-    # 在清理音檔與上傳檔之前：沒有結束的任務要先救回錄音，才不會被當成過期的、沒有人要的清掉
     end_unfinished_tasks()
     if settings.is_standalone:
         end_interrupted_minutes()
 
-    # 舊版送出的批次補上每個檔案的列：之後和這一版的批次一樣復原、取回結果、在任務頁列出檔名
     try:
         with SessionLocal() as db:
             added = older_batches.add_file_rows(db)
@@ -112,19 +101,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"替舊版送出的批次補列失敗: {without_db_details(e)}")
 
-    # 清掉超過保留天數的保留音檔（它不是永久保存）
     try:
         audio_store.purge_expired()
     except Exception as e:
         logger.warning(f"清理過期音檔失敗: {e}")
     purge_stale_uploads()
 
-    # 依執行模式選一次轉接器，再啟動 WebSocket 狀態監聽器
     run_mode.get()
     websocket_manager.start()
 
-    # 免安裝模式的批次跑在本行程內：重啟之後，上傳中的批次必定已經停了，記成失敗。Docker 模式由
-    # worker 啟動時收（app.celery.celery），API 單獨重啟時 worker 可能還在上傳
     if settings.is_standalone:
         try:
             ended = batch_core.end_stopped_uploads()
@@ -133,7 +118,6 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"啟動清掃上傳中的批次失敗: {without_db_details(e)}")
 
-    # 預熱 VAD，避免首個任務才載模型
     try:
         from app.transcription.vad.service import initialize_vad_service
         vad_service = initialize_vad_service()
@@ -162,12 +146,8 @@ app = FastAPI(title="Mimiji API",
 
 @app.exception_handler(SQLAlchemyError)
 async def database_error(request: Request, error: SQLAlchemyError) -> JSONResponse:
-    """端點沒有自己接住的資料庫例外：log 只記例外類型與原因，回固定訊息的 500。
-
-    例外的文字有 SQL 原文，Postgres 附上的 DETAIL 還可能是寫不進去的整列（任務紀錄與批次的那一列有
-    原始檔名與轉錄結果）。traceback 留著出錯的位置，但不帶訊息與成因。
-    對 SQLAlchemyError 這種特定類別註冊，Starlette 處理完就不再往上拋，uvicorn 不會連同 traceback
-    記進 log；對 Exception 註冊的 handler 處理完照樣往上拋。WebSocket 端點自己接住所有例外。
+    """對 SQLAlchemyError 這種特定類別註冊，Starlette 處理完就不再往上拋，uvicorn 不會連同 traceback 記進 log；
+    對 Exception 註冊的 handler 處理完照樣往上拋。
     """
     logger.error(f"{request.method} {request.url.path} 資料庫出錯:\n"
                  f"{traceback_without_db_details(error)}")
@@ -209,27 +189,20 @@ app.include_router(meetings.router, prefix="/api/v1/meetings", tags=["Meetings"]
 app.include_router(local_data.router, prefix="/api/v1/local-data", tags=["Local Data"])
 app.include_router(diagnostics.router, prefix="/api/v1/diagnostics", tags=["Health"])
 
-# Host 白名單、CORS 與 WebSocket 的 Origin 檢查，依執行模式分開設定（app/core/api_access.py）
 restrict_access(app, get_settings())
 
 
 class _SPAStaticFiles(StaticFiles):
-    """服務前端 SPA：未知路徑退回 index.html，讓 react-router 處理。
+    """不寫 Cache-Control 時，瀏覽器照檔案時間自己推算可以留多久，那段時間不問伺服器。
 
-    /api/ 與 /assets/ 底下沒有的維持 404：前者是 API 錯誤，後者是別的版本的 JS 或 CSS，都不是前端路由。
-
-    換了版本，瀏覽器就要拿到那一版的畫面（#379）。不寫 Cache-Control 時，瀏覽器照檔案時間自己推算可以留
-    多久，那段時間不問伺服器。/assets/ 是 Vite 建置的檔，檔名帶內容的雜湊，內容變了檔名就變，可以一直留著；
-    其他檔案（index.html、圖示）檔名不變，每次開這個網址都要問。
-
-    按上一頁與還原上次的分頁時，瀏覽器不管 no-cache、直接用手上的那一份，由前端提示使用者重新整理
-    （frontend/src/hooks/useVersionChanged.js）。no-store 會讓它們也來問，但是瀏覽器就不一定留著離開的那一頁：
-    離開 app 再按上一頁，選好的檔案、轉到一半的畫面會不見。
+    按上一頁與還原上次的分頁時，瀏覽器不管 no-cache、直接用手上的那一份。
+    no-store 會讓它們也來問，但是瀏覽器就不一定留著離開的那一頁：離開 app 再按上一頁，選好的檔案、
+    轉到一半的畫面會不見。
     """
 
     @staticmethod
     def _under(path: str, *folders: str) -> bool:
-        # Windows 上 StaticFiles 的 path 以反斜線正規化，統一後再判斷
+        # Windows 上 StaticFiles 的 path 以反斜線正規化
         return path.replace("\\", "/").startswith(folders)
 
     async def get_response(self, path: str, scope: Scope) -> Response:
@@ -252,7 +225,7 @@ class _SPAStaticFiles(StaticFiles):
             return response
         # 有沒有變看內容，不看檔案時間與大小：降版時新資料夾的檔案比較舊，而兩版的 index.html 常常一樣大。
         # 也不把時間交給瀏覽器：v0.1.0 的伺服器看到瀏覽器的時間比較新就回「沒有變」，降回去會一直是新版的畫面
-        content = Path(full_path).read_bytes()  # 都很小：最大的圖示 2.6 KB
+        content = Path(full_path).read_bytes()
         response = Response(content, status_code, media_type=guess_type(full_path)[0] or "text/plain", headers={
             "Cache-Control": "no-cache", "ETag": f'"{hashlib.sha256(content).hexdigest()}"'})
         if self.is_not_modified(response.headers, Headers(scope=scope)):
@@ -266,8 +239,6 @@ class _SPAStaticFiles(StaticFiles):
         return super().is_not_modified(response_headers, request_headers)
 
 
-# 免安裝模式：FastAPI 同源直接服務 frontend/dist（前端 API/WS 都是
-# 相對路徑，無需任何前端修改）；Docker 模式維持 Vite dev server，不掛載
 _static_path = get_settings().static_path
 if _static_path is not None:
     if _static_path.is_dir():

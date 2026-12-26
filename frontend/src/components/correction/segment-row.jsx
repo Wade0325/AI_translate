@@ -65,15 +65,10 @@ const UNSURE_CHIP_STYLE = {
     cursor: "help",
 }
 
-/**
- * 「說話者不確定」的說明與接下來怎麼做。不寫說話者機率的數字：模型常常過度自信，25 場公開會議實測，機率 99%～99.9%
- * 的片段每 8～11 個就有 1 個確定標錯（見 SPEAKER_UNSURE_BELOW），寫出「99%」反而讓人以為不必聽。
- */
+/** 不寫說話者機率的數字：模型常常過度自信，寫出「99%」反而讓人以為不必聽。 */
 const UNSURE_ROW_TITLE = "模型拿不定這句是誰說的。聽一下，說話者對就按 V，不對就點說話者改"
 
 /**
- * 確認狀態的按鈕（#349）：已確認與待查各一個，標上的那個上色。
- *
  * @type {{ state: import("@/utils/reviewStates").ReviewState, label: string, shortcut: string, color: string,
  *   Icon: typeof Check }[]}
  */
@@ -83,8 +78,7 @@ const REVIEW_BUTTONS = [
 ]
 
 /**
- * 使用者點了（或拖曳選取了）文字之後，選取的範圍在 container 文字裡的位置，開始改時游標放在那裡。沒有選取時是
- * null（游標放在最後）；拖曳選取了這段文字以外的地方（例如要複製好幾段）時是 false，不開始改。
+ * 沒有選取時是 null（游標放在最後）；拖曳選取了這段文字以外的地方（例如要複製好幾段）時是 false，不開始改。
  *
  * @param {HTMLElement} container
  * @returns {import("@/utils/segmentCorrections").TextSelection | null | false}
@@ -105,12 +99,10 @@ function selectionIn(container) {
 }
 
 /**
- * 一段文字裡符合尋找的字標出來（#356）；沒有符合的字時照原樣。
- *
  * @param {string} text
- * @param {import("@/utils/segmentSearch").TextRange[] | undefined} ranges 整個片段文字裡符合的字
- * @param {string} className 符合的字的 class
- * @param {number} [offset] text 在片段文字裡的開始位置
+ * @param {import("@/utils/segmentSearch").TextRange[] | undefined} ranges
+ * @param {string} className
+ * @param {number} [offset]
  */
 function marked(text, ranges, className, offset = 0) {
     if (!ranges) return text
@@ -120,25 +112,6 @@ function marked(text, ranges, className, offset = 0) {
 }
 
 /**
- * 片段列表的一列：開始時間、說話者與文字（#347），改文字、刪掉與還原（#348），以及改說話者（#354）。
- *
- * - 播放到這段時反白；有逐字時間時標出正在唸的字。點時間從片段的開頭播。
- * - 點文字就開始改，游標放在點的地方；點的是一個字時，同時從那個字開始播（#347），邊聽邊改。
- * - 存檔中、已存與失敗寫在這一列；失敗時寫原因，留著打的字，可以重試或放棄。
- * - 校正過的片段有「校正過」，展開是這個片段的歷程（#355）：每一筆校正紀錄與原始轉錄，可以回到任何一版。
- *   改回和原始轉錄相同、或刪掉的片段照樣有校正紀錄，按「歷程」展開。
- * - 使用者刪掉的片段留在原位，淡化並加上刪除線，可以還原。
- * - 點說話者是選單：改這個片段的說話者，或把這位說話者的片段全部換成另一位。整份當成同一位說話者時不顯示說話者：
- *   只改過說話者的片段不標「校正過」（標「歷程」），歷程裡也不列說話者的校正。
- * - 確認狀態（#349）：已確認與待查各一個按鈕，按一下標上，再按一次清掉；和校正互不影響。用滑鼠按時不拿走焦點：
- *   焦點留在按鈕上時，接著按空白鍵會再按一次這個按鈕，不是播放。
- * - 說話者不確定、還沒看過的片段標「說話者不確定」（見 reviewStates.js）：標了確認狀態或改過之後就不標。整份當成
- *   同一位說話者時不標。
- * - 目前這個片段（快捷鍵作用的片段，#349）加一圈框。點這一列的任何地方，這一列就是目前這個片段。
- * - 尋找時標出符合的字（#356），現在跳到的那個片段標得更明顯。
- *
- * 播放時頁面每一格畫面都重畫，這裡用 memo：只有反白、正在唸的字、存檔狀態或內容變了的那幾列才重畫。
- *
  * @param {{
  *   segment: import("@/utils/segmentCorrections").Segment & { start: number,
  *              words?: { text?: string | null, start: number, end?: number | null }[] | null,
@@ -165,19 +138,16 @@ function SegmentRowView({
     const key = segment.seg_key
     const deleted = isUserDeleted(segment)
     const text = deleted ? segment.deleted_text : shownText(segment, save)
-    // 存檔中與失敗時寫的是送出的內容，和逐字時間對不上：整段照原樣寫，不標字
     const pieces = useMemo(
         () => (deleted || text !== segment.text ? null : wordPieces(segment.text, segment.words)),
         [deleted, text, segment],
     )
-    // 找的是校正後版本的文字：存檔中與失敗時寫的是送出的內容，對不上，不標
     const matchesShown = !deleted && text === segment.text ? matchRanges : undefined
     const matchClass = currentMatch ? "correction-match correction-match-current" : "correction-match"
     const clock = formatClock(segment.start)
     const saving = save?.status === "saving"
     const corrected = showsAsCorrected(segment, singleSpeaker)
     const speakerUnsure = !singleSpeaker && !deleted && needsSpeakerCheck(segment)
-    // 這一列正在改時，按這一列的按鈕不讓文字框失去焦點
     const onButtonMouseDown = editing ? keepEditorFocus : undefined
 
     const onTextClick = (event) => {

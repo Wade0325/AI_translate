@@ -1,12 +1,3 @@
-"""免安裝版的手動啟動（start.bat → bin\\start.py）與 README.txt（#267），內容在 tools/portable/。
-
-start.bat 是防毒軟體攔下 Mimiji.exe 時的手動啟動，只用隨包的 Python 執行 start.py；佈建、啟動
-與訊息都在 start.py。它要和啟動器（tools/launcher.cs）做一樣的事：設一樣的環境變數，用一樣的指令
-佈建與啟動。兩邊各寫一份（Python 與 C#），這裡檢查沒有分岔，並測 start.py 的每一條路徑。
-
-start.bat 只能是 ASCII：cmd 遇到多位元組字元會算錯下一行的位置，把後面的字當成指令執行（#267 在
-Windows 10 上實測到）。發布包裡的換行、BOM 與 ASCII 由 CI 檢查 zip（tools/portable_zip.py）。
-"""
 import io
 import os
 import re
@@ -25,7 +16,6 @@ from tools.portable import prefetch_wheels, start
 ROOT = Path(__file__).resolve().parents[2]
 PORTABLE = ROOT / "tools" / "portable"
 
-# 啟動器設給伺服器的環境變數。路徑以發布包的根目錄為基準
 SERVER_ENV = {
     "APP_MODE": "standalone",
     "AIT_DATA_DIR": "data",
@@ -34,7 +24,7 @@ SERVER_ENV = {
     "HF_HOME": r"data\models\hf_cache",
     "PYTHONIOENCODING": "utf-8",
 }
-PKG = Path("/pkg")  # start.py 的函式拿到的發布包根目錄（測試用的假路徑）
+PKG = Path("/pkg")
 
 
 def _launcher() -> str:
@@ -42,7 +32,6 @@ def _launcher() -> str:
 
 
 def _cs_value(expr: str, names: dict[str, str]) -> str:
-    """launcher.cs 裡的字串常數、變數或 Path.Combine(...)，算成以發布包根目錄為基準的路徑。"""
     expr = expr.strip()
     literal = re.fullmatch(r'"([^"]*)"', expr)
     if literal:
@@ -67,7 +56,6 @@ def _launcher_env() -> dict[str, str]:
 
 
 def _relative(value: str) -> str:
-    """start.py 給的值：PKG 底下的路徑改寫成以發布包根目錄為基準、用 \\ 的寫法，其他照原樣。"""
     path = Path(value)
     if path.is_relative_to(PKG):
         return str(PureWindowsPath(*path.relative_to(PKG).parts))
@@ -76,8 +64,6 @@ def _relative(value: str) -> str:
 
 def _package(tmp_path: Path, *, provisioned: bool = False, skip: tuple[str, ...] = (),
              version: bytes | None = None) -> Path:
-    """在 tmp_path 做一個解壓後的發布包：start.py 啟動前檢查的檔案都在（skip 裡的除外）。
-    version 是 backend/VERSION 的內容。"""
     for rel in ("runtime/python.exe", "bin/uv.exe", "bin/prefetch_wheels.py", "backend/main.py",
                 "backend/requirements-standalone.txt"):
         if rel not in skip:
@@ -91,8 +77,6 @@ def _package(tmp_path: Path, *, provisioned: bool = False, skip: tuple[str, ...]
 
 
 class _Calls:
-    """假的 run／serve：記下收到什麼，回傳指定的結束代碼。"""
-
     def __init__(self, code: int = 0):
         self.code = code
         self.calls: list[tuple] = []
@@ -103,12 +87,6 @@ class _Calls:
 
 
 class _Run:
-    """假的 run：先下載 PyTorch、uv 安裝與 uv 清快取各回傳指定的結束代碼，並記下收到的指令。
-
-    uv 安裝時和真的 uv 一樣在 runtime\\uv-cache 留下快取（結束代碼是什麼都一樣）；清快取成功時刪掉它。
-    清快取時順便記下完成標記在不在（marker_when_cleaned）。
-    """
-
     def __init__(self, *, prefetch: int = 0, uv: int = 0, clean: int = 0):
         self.codes = {"prefetch": prefetch, "uv": uv, "clean": clean}
         self.calls: list[tuple] = []
@@ -132,8 +110,6 @@ class _Run:
 
 @pytest.fixture(autouse=True)
 def _system32_with_vc_runtime(monkeypatch, tmp_path_factory):
-    """System32 預設是裝好 VC++ 可轉散發套件的資料夾（讀不到版本，不算太舊；不提示）：不看執行測試
-    那台電腦的 System32。"""
     folder = tmp_path_factory.mktemp("System32")
     for dll in start.VC_RUNTIME_DLLS:
         (folder / dll).write_bytes(b"")
@@ -142,15 +118,12 @@ def _system32_with_vc_runtime(monkeypatch, tmp_path_factory):
 
 class TestMatchesLauncher:
     def test_launcher_sets_these_variables(self):
-        # 啟動器多設或改了一個變數時這裡紅燈：start.py 與 SERVER_ENV 一起改
         assert _launcher_env() == SERVER_ENV
 
     def test_start_py_sets_the_same_variables(self):
         assert {name: _relative(value) for name, value in start.server_env(PKG).items()} == SERVER_ENV
 
     def test_hf_home_is_where_config_puts_it_without_the_variable(self, monkeypatch):
-        # 沒設 HF_HOME 時，免安裝模式的預設也在資料目錄的同一個位置（config.py 的 _default_hf_home）。
-        # 別的測試 import 過 transcription/local/weights.py 時，它已經替這個行程設了 HF_HOME
         monkeypatch.delenv("HF_HOME", raising=False)
         data = Path("X:/pkg/data")
         default = Path(Settings(_env_file=None, app_mode="standalone", data_dir=str(data)).hf_home)
@@ -160,7 +133,6 @@ class TestMatchesLauncher:
 
     def test_same_server_command(self):
         launcher = _launcher()
-        # 從第一個參數取到埠號之前：連 -m 前面的 python 旗標（-s，#301）一起比
         args = re.search(r'"((?:-\S+ )*-m uvicorn [^"]*)\{0\}"', launcher)
         assert args, "tools/launcher.cs 裡找不到啟動 uvicorn 的參數"
         assert "psi.WorkingDirectory = backend;" in launcher
@@ -170,7 +142,6 @@ class TestMatchesLauncher:
         assert command[1:] == [*args.group(1).split(), "8123"]
 
     def test_same_provisioning(self):
-        # 佈建的指令與完成標記相同：用哪一個啟動，另一個都認得已經佈建好
         launcher = _launcher()
         assert (r'"pip install --python \"{0}\" --target \"{1}\" --cache-dir \"{2}\" --link-mode hardlink"'
                 in launcher)
@@ -189,7 +160,6 @@ class TestMatchesLauncher:
         assert _relative(str(start.provisioned_marker(PKG))) == r"runtime\.provisioned"
 
     def test_same_uv_cache(self):
-        # uv 的下載快取放在程式資料夾裡，佈建完用 uv 自己清掉；首次佈建成功後與已佈建時都清（#303）
         launcher = _launcher()
         assert 'string cache = Path.Combine(root, "runtime", "uv-cache");' in launcher
         assert r'"cache clean --quiet --cache-dir \"{0}\""' in launcher
@@ -200,7 +170,6 @@ class TestMatchesLauncher:
             r"bin\uv.exe", "cache", "clean", "--quiet", "--cache-dir", r"runtime\uv-cache"]
 
     def test_same_prefetch(self):
-        # 先下載 PyTorch 的指令、下載的資料夾與結束代碼都和啟動器相同（#303）
         launcher = _launcher()
         assert r'"-I -X utf8 \"{0}\" \"{1}\""' in launcher
         assert 'Path.Combine(root, "bin", "prefetch_wheels.py")' in launcher
@@ -214,7 +183,6 @@ class TestMatchesLauncher:
                                              prefetch_wheels.EXIT_FALLBACK)
 
     def test_same_static_libraries_are_removed(self):
-        # 首次佈建成功後與已佈建時都刪 torch\lib 的 .lib（#305），副檔名不分大小寫
         launcher = _launcher()
         assert 'Path.Combine(root, "runtime", "Lib", "site-packages", "torch", "lib")' in launcher
         assert '".lib", StringComparison.OrdinalIgnoreCase' in launcher
@@ -226,7 +194,7 @@ class TestMatchesLauncher:
 class TestMain:
     def test_first_run_provisions_then_starts_the_server(self, tmp_path, capsys):
         root = _package(tmp_path)
-        start.downloads_dir(root).mkdir(parents=True)  # 預先下載的 PyTorch
+        start.downloads_dir(root).mkdir(parents=True)
         (start.downloads_dir(root) / "torch.whl").write_bytes(b"x")
         run, serve = _Run(), _Calls()
 
@@ -236,8 +204,8 @@ class TestMain:
                              ((start.provision_command(root),), {"cwd": root}),
                              ((start.clean_uv_cache_command(root),), {"cwd": root})]
         assert start.provisioned_marker(root).exists()
-        assert not start.downloads_dir(root).exists()  # 裝好後刪掉
-        assert not start.uv_cache_dir(root).exists()  # uv 的下載快取也清掉（#303）
+        assert not start.downloads_dir(root).exists()
+        assert not start.uv_cache_dir(root).exists()
         assert serve.calls == [((root, 8000), {})]
         out = capsys.readouterr().out
         assert "首次啟動：正在下載執行環境" in out
@@ -254,7 +222,6 @@ class TestMain:
         assert len(serve.calls) == 1
 
     def test_leftover_downloads_are_removed_on_the_next_start(self, tmp_path):
-        # 上次佈建成功、但下載的檔案沒刪掉（例如防毒軟體正在掃描）
         root = _package(tmp_path, provisioned=True)
         start.downloads_dir(root).mkdir(parents=True)
         (start.downloads_dir(root) / "torch.whl").write_bytes(b"x")
@@ -272,7 +239,7 @@ class TestMain:
         assert start.main([], root, run=run, serve=serve) == 1
 
         assert not start.provisioned_marker(root).exists()
-        assert (start.downloads_dir(root) / "torch.whl").exists()  # 下載好的 PyTorch 留著
+        assert (start.downloads_dir(root) / "torch.whl").exists()
         assert serve.calls == []
         out = capsys.readouterr().out
         assert "執行環境佈建失敗（結束代碼 2" in out
@@ -293,17 +260,16 @@ class TestMain:
 
         assert start.main([], root, run=run, serve=serve) == 1
 
-        assert run.calls == [((start.prefetch_command(root),), {"cwd": root})]  # 不執行 uv
+        assert run.calls == [((start.prefetch_command(root),), {"cwd": root})]
         assert serve.calls == []
         assert not start.provisioned_marker(root).exists()
-        assert (start.downloads_dir(root) / "torch.whl.part").exists()  # 下次接著下載
+        assert (start.downloads_dir(root) / "torch.whl.part").exists()
         out = capsys.readouterr().out
         assert says in out
         assert "按任意鍵關閉" in out
 
     @pytest.mark.parametrize("code", [prefetch_wheels.EXIT_FALLBACK, 1])
     def test_torch_that_cannot_be_prefetched_is_left_to_uv(self, tmp_path, capsys, code):
-        # 5：來源下載不到；1：prefetch_wheels.py 自己出錯。都照原本的方式由 uv 下載
         root = _package(tmp_path)
         run, serve = _Run(prefetch=code), _Calls()
 
@@ -314,15 +280,14 @@ class TestMain:
                                                       start.clean_uv_cache_command(root)]
         assert start.provisioned_marker(root).exists()
         out = capsys.readouterr().out
-        assert ("改由 uv 下載" in out) == (code == 1)  # 5 的原因 prefetch_wheels.py 自己印了
+        assert ("改由 uv 下載" in out) == (code == 1)
 
     @pytest.mark.parametrize("code, shown", [
         (1, "1"),
-        (3221225477, "0xC0000005"),  # Windows 回報程式當掉的結束代碼
+        (3221225477, "0xC0000005"),
         (-1, "0xFFFFFFFF"),
     ])
     def test_any_nonzero_server_exit_is_reported(self, tmp_path, capsys, code, shown):
-        # 雙擊執行時視窗要停下來：負數或很大的結束代碼也一樣（cmd 的 if errorlevel 1 會漏掉負數）
         root = _package(tmp_path, provisioned=True)
 
         assert start.main([], root, run=_Calls(), serve=_Calls(code=code)) == 1
@@ -342,7 +307,6 @@ class TestMain:
         assert "http://127.0.0.1:8267" in capsys.readouterr().out
 
     def test_address_to_open_carries_the_version(self, tmp_path, capsys):
-        # 和啟動器相同（#379）：換了版本就是瀏覽器沒開過的網址，不會拿到之前存的舊畫面
         root = _package(tmp_path, provisioned=True, version=b"v0.2.1.400\r\n")
 
         assert start.main(["8267"], root, run=_Calls(), serve=_Calls()) == 0
@@ -394,12 +358,10 @@ class TestMain:
 
 
 MISSING_VC = "這台電腦沒有 Microsoft Visual C++ 可轉散發套件"
-# 提示的第二行：本機轉錄用顯卡或 CPU 都要它（#412），只用 Gemini 的可以不裝
 VC_NEEDED = "本機轉錄要用它，用顯卡或 CPU 都一樣；只用 Gemini 的話可以不裝。"
 
 
 def _system32(tmp_path: Path, *dlls: str, nvidia: bool = True) -> Path:
-    """假的 System32：dlls 裡的檔案，預設也有 NVIDIA 驅動（nvcuda.dll）。"""
     folder = tmp_path / "System32"
     folder.mkdir(exist_ok=True)
     for name in (("nvcuda.dll",) if nvidia else ()) + dlls:
@@ -408,10 +370,6 @@ def _system32(tmp_path: Path, *dlls: str, nvidia: bool = True) -> Path:
 
 
 class TestVcRuntime:
-    """沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）時，佈建之前先提示，不擋啟動，和啟動器相同（#304）；
-    有沒有 NVIDIA 驅動都一樣（#412）。清單、版本、網址與原因和啟動器、weights.py 相同，在
-    test_vc_runtime.py 比對。"""
-
     def test_missing_runtime(self, tmp_path):
         assert start.vc_runtime_problem(_system32(tmp_path), lambda path: None) == MISSING_VC
 
@@ -441,7 +399,6 @@ class TestVcRuntime:
         (start.VC_RUNTIME_DLLS, (14, 29), "這台電腦的 Microsoft Visual C++ 可轉散發套件太舊（目前 14.29，需要 14.38 以上）"),
     ], ids=["missing", "old"])
     def test_without_nvidia_driver_it_is_said_too(self, tmp_path, dlls, version, problem):
-        # 沒有 NVIDIA 顯卡的電腦用 CPU 轉錄，一樣要從 System32 載入這些 DLL（#412；以前沒有驅動時不說）
         system = _system32(tmp_path, *dlls, nvidia=False)
 
         assert start.vc_runtime_problem(system, lambda path: version) == problem
@@ -453,7 +410,6 @@ class TestVcRuntime:
         assert start.check_vc_runtime() == MISSING_VC
 
     def test_an_error_while_checking_does_not_stop_the_start(self, tmp_path, monkeypatch):
-        # 只是提示：讀不到 System32 或版本時不提示，照樣佈建與啟動（和啟動器相同）
         def denied(path: Path, version=None):
             raise PermissionError("拒絕存取")
         monkeypatch.setattr(sys, "platform", "win32")
@@ -476,13 +432,12 @@ class TestVcRuntime:
 
         out = capsys.readouterr().out
         warning = f" {MISSING_VC}。\n {VC_NEEDED}\n"
-        # 佈建前說一次；佈建完還沒裝，再說一次（uv 的輸出把前一次推上去了）
         assert out.count(warning) == 2
         assert (out.index(warning) < out.index("首次啟動：正在下載執行環境")
                 < out.rindex(warning) < out.index("正在啟動 Mimiji 伺服器"))
         assert f"請下載安裝（需要系統管理員權限）：{start.VC_REDIST_URL}" in out
         assert "再執行一次 start.bat" in out
-        assert len(serve.calls) == 1  # 不擋啟動：Gemini 照樣能用
+        assert len(serve.calls) == 1
 
     def test_installed_while_provisioning(self, tmp_path, capsys):
         root = _package(tmp_path)
@@ -527,7 +482,6 @@ class TestVcRuntime:
         assert "可轉散發套件" not in capsys.readouterr().out
 
     def test_running_instance_is_not_checked(self, tmp_path):
-        # 和啟動器相同：已經有實例在執行時只顯示網址，提示交給那一個
         root = _package(tmp_path)
         checked = []
 
@@ -537,7 +491,6 @@ class TestVcRuntime:
         assert checked == []
 
 
-# 首次佈建裝好的樣子：torch\lib 有 .lib 與 DLL，numpy 也有一個 .lib（#239 實測的檔名）
 TORCH_LIB_FILES = ("dnnl.lib", "KINETO.LIB", "torch_cpu.lib", "torch_cpu.dll", "c10.dll")
 KEPT = {"torch_cpu.dll", "c10.dll"}
 
@@ -554,13 +507,7 @@ def _install_torch(root: Path) -> tuple[Path, Path]:
 
 
 class TestUvCache:
-    """uv 的下載快取放在 runtime\\uv-cache、佈建完清掉，和啟動器相同（#303）。
-
-    放在 uv 預設的 %LOCALAPPDATA%\\uv\\cache 時，程式資料夾在 D: 這類另一顆磁碟會在 C: 留下約 8 GB。
-    """
-
     def test_first_run_clears_it_after_the_marker_is_written(self, tmp_path, capsys):
-        # 先寫完成標記再清：清到一半關掉視窗時，下次啟動接著清就好，不會重新佈建
         root = _package(tmp_path)
         run = _Run()
 
@@ -573,7 +520,6 @@ class TestUvCache:
         assert "沒有清乾淨" not in out
 
     def test_failed_provisioning_keeps_it(self, tmp_path):
-        # 重新執行時，已經下載完的套件不必再下載
         root = _package(tmp_path)
         run = _Run(uv=2)
 
@@ -583,7 +529,6 @@ class TestUvCache:
         assert (start.uv_cache_dir(root) / "archive-v0" / "torch.py").exists()
 
     def test_provisioned_package_clears_what_is_left(self, tmp_path):
-        # 上次清到一半時關掉視窗，或檔案被防毒軟體鎖住
         root = _package(tmp_path, provisioned=True)
         start.uv_cache_dir(root).mkdir(parents=True)
         run, serve = _Run(), _Calls()
@@ -622,8 +567,6 @@ class TestUvCache:
 
 
 class TestStaticLibraries:
-    """和啟動器一樣刪掉 torch\\lib 的 .lib（#305）：執行時用不到，約 2.8 GB。"""
-
     def test_first_run_removes_them_after_provisioning(self, tmp_path):
         root = _package(tmp_path)
         torch_lib, other = _install_torch(root)
@@ -631,7 +574,7 @@ class TestStaticLibraries:
         assert start.main([], root, run=_Calls(), serve=_Calls()) == 0
 
         assert {path.name for path in torch_lib.iterdir()} == KEPT
-        assert other.exists()  # 只刪 torch 的
+        assert other.exists()
         assert start.provisioned_marker(root).exists()
 
     def test_provisioned_package_removes_what_is_left(self, tmp_path):
@@ -682,8 +625,6 @@ class TestStaticLibraries:
 
 
 class _Instance:
-    """假的單一實例（start.acquire_instance）：running=True 表示同一個資料夾已經有實例在執行。"""
-
     def __init__(self, running: bool = False):
         self.held = running
         self.released = 0
@@ -701,12 +642,7 @@ class _Instance:
 
 
 class TestSingleInstance:
-    """同一個資料夾的 Mimiji.exe 與 start.bat 合起來只跑一個伺服器：伺服器啟動時會先把「處理中」
-    的任務記成失敗才綁埠，第二個實例綁不到埠也已經記了（#267 實測）。和啟動器真的互相擋住，
-    在 tests/integration/test_launcher.py 的 Windows 腿測。"""
-
     def test_running_instance_is_shown_instead_of_starting_another(self, tmp_path, capsys):
-        # 還沒佈建也一樣：佈建交給已在執行的那一個
         root = _package(tmp_path, version=b"v0.2.1.400\r\n")
         start.write_url_file(root, "http://127.0.0.1:8001")
         run, serve, probed = _Calls(), _Calls(), []
@@ -719,14 +655,14 @@ class TestSingleInstance:
         assert probed == ["http://127.0.0.1:8001"]
         out = capsys.readouterr().out
         assert "Mimiji 已經在執行，不會再啟動第二個" in out
-        assert "請用瀏覽器開啟 http://127.0.0.1:8001/?v=v0.2.1.400\n" in out  # 帶著版本號（#379）
+        assert "請用瀏覽器開啟 http://127.0.0.1:8001/?v=v0.2.1.400\n" in out
         assert "按任意鍵關閉" in out
-        assert start.url_file(root).exists()  # 是那個實例的，不刪
+        assert start.url_file(root).exists()
 
     @pytest.mark.parametrize("url_text, responds", [
-        (None, True),                             # 還在首次佈建：還沒寫網址
-        ("http://127.0.0.1:8001", False),         # 已經寫了網址，伺服器還沒就緒
-        ("http://example.com:8001", True),        # 不是啟動器寫的格式，不顯示
+        (None, True),
+        ("http://127.0.0.1:8001", False),
+        ("http://example.com:8001", True),
         ("http://127.0.0.1:70000", True),
     ])
     def test_instance_still_starting_points_to_its_window(self, tmp_path, capsys, url_text, responds):
@@ -754,7 +690,6 @@ class TestSingleInstance:
 
         assert start.main(["8267"], root, run=_Calls(), serve=serve, acquire=instance) == 0
 
-        # 佈建與伺服器都在持有單一實例時進行；網址和啟動器寫的格式相同，結束後讓出並刪掉
         assert seen == [(True, "http://127.0.0.1:8267")]
         assert instance.released == 1
         assert not start.url_file(root).exists()
@@ -762,7 +697,6 @@ class TestSingleInstance:
     @pytest.mark.parametrize("run_code, serve_code", [(2, 0), (0, 1)])
     def test_failure_releases_the_instance_before_waiting_for_a_key(self, tmp_path, monkeypatch,
                                                                     run_code, serve_code):
-        # 視窗還停在「按任意鍵關閉」時再雙擊，要能直接重新啟動（和啟動器相同）
         root = _package(tmp_path)
         instance, held_at_pause = _Instance(), []
         monkeypatch.setattr(start, "pause", lambda: held_at_pause.append(instance.held))
@@ -788,8 +722,6 @@ class TestSingleInstance:
         assert not start.url_file(root).exists()
 
     def test_instance_name_follows_the_launcher(self, tmp_path):
-        # 啟動器：Local\ + AppName + -launcher- + 資料夾完整路徑去掉結尾的 \ 或 /、轉大寫後
-        # UTF-8 的 SHA-256 前 8 個位元組（16 個十六進位字）
         launcher = _launcher()
         assert 'const string AppName = "Mimiji";' in launcher
         assert '"Local\\\\" + AppName + "-launcher-" + PathHash(root)' in launcher
@@ -800,7 +732,7 @@ class TestSingleInstance:
         folder = tmp_path / "Mimiji"
         name = start.instance_name(folder)
         assert re.fullmatch(r"Local\\Mimiji-launcher-[0-9a-f]{16}", name)
-        assert start.instance_name(tmp_path / "mimiji") == name  # 不分大小寫
+        assert start.instance_name(tmp_path / "mimiji") == name
         assert start.instance_name(tmp_path / "Mimiji-old") != name
         assert start.url_file(folder) == folder / "data" / "launcher-url.txt"
 
@@ -812,15 +744,12 @@ class TestSingleInstance:
 
 
 class _Console:
-    """假的 stdin：是 console。"""
-
     def isatty(self) -> bool:
         return True
 
 
 class TestPause:
     def _msvcrt(self, monkeypatch, pending: list[bytes]) -> list[bytes]:
-        """換成假的 Windows console：pending 是緩衝區裡已經按過的鍵；回傳讀到的鍵。"""
         read: list[bytes] = []
 
         def getch() -> bytes:
@@ -829,14 +758,13 @@ class TestPause:
             return key
 
         fake = types.ModuleType("msvcrt")
-        fake.kbhit = lambda: bool(pending)  # type: ignore[attr-defined]
-        fake.getch = getch  # type: ignore[attr-defined]
+        fake.kbhit = lambda: bool(pending)
+        fake.getch = getch
         monkeypatch.setitem(sys.modules, "msvcrt", fake)
         monkeypatch.setattr(sys, "platform", "win32")
         return read
 
     def test_keys_pressed_while_the_server_ran_do_not_close_the_window(self, monkeypatch):
-        # 伺服器跑的時候按過的鍵還在緩衝區：先丟掉，等的是看到訊息之後的那一下（和啟動器相同）
         read = self._msvcrt(monkeypatch, [b"a", b"\r"])
         monkeypatch.setattr(sys, "stdin", _Console())
 
@@ -855,8 +783,6 @@ class TestPause:
 
 
 class _FakeProcess:
-    """假的 subprocess.Popen：wait() 依序丟出或回傳 results 裡的東西。"""
-
     instances: list["_FakeProcess"] = []
     pid = 4242
 
@@ -895,7 +821,6 @@ class TestRunServer:
         (proc,) = _FakeProcess.instances
         assert proc.cmd == start.server_command(PKG, 8267)
         assert proc.cwd == PKG / "backend"
-        # 啟動器設的變數蓋過使用者環境裡的同名變數，其他的照樣繼承
         assert {k: proc.env[k] for k in start.server_env(PKG)} == start.server_env(PKG)
         assert proc.env["PATH"] == "/usr/bin"
 
@@ -905,7 +830,6 @@ class TestRunServer:
         assert start.run_server(PKG, 8267) == 3221225477
 
     def test_server_is_bound_to_start_py_while_it_runs(self):
-        # start.py 被單獨結束時伺服器跟著結束（Windows 上真的結束，在 tests/integration 測）
         _FakeProcess.results = [KeyboardInterrupt(), 0]
 
         start.run_server(PKG, 8267)
@@ -921,7 +845,6 @@ class TestRunServer:
         assert self.jobs == ["bind 4242", "close"]
 
     def test_ctrl_c_waits_for_the_server_and_is_not_a_failure(self):
-        # Ctrl+C 也送到了伺服器：等它自己收尾，不當成失敗（不停下來等按鍵）
         _FakeProcess.results = [KeyboardInterrupt(), 3221225786]
 
         assert start.run_server(PKG, 8267) == 0
@@ -943,15 +866,13 @@ class TestFiles:
         bat = (PORTABLE / "start.bat").read_text(encoding="ascii")
 
         assert bat.splitlines()[0] == "@echo off"
-        # -I：不讀使用者的 site-packages 與 PYTHON* 環境變數；-X utf8：導向檔案時也輸出 UTF-8
         assert r'"%~dp0runtime\python.exe" -I -X utf8 "%~dp0bin\start.py" %*' in bat
-        assert "pause" in bat  # 找不到 Python 時也停下來
+        assert "pause" in bat
 
     def test_build_puts_start_py_in_bin(self):
         script = (ROOT / "build_release.ps1").read_text(encoding="utf-8-sig")
         assert 'Copy-Item (Join-Path $portableDir "start.py") (Join-Path $binDir "start.py")' in script
         assert {"start.bat", "bin/start.py"} <= set(portable_zip.required_files(script))
-        # start.py 以 bin\start.py 的上一層當發布包的根目錄（不解析 subst 與網路磁碟機，同啟動器）
         assert start.ROOT == Path(os.path.abspath(start.__file__)).parent.parent
 
 
@@ -960,11 +881,9 @@ class TestReadme:
         return (PORTABLE / "README.txt").read_text(encoding="utf-8")
 
     def test_only_placeholder_is_version(self):
-        # build_release.ps1 只換 {VERSION}；其他的大括號字樣會原樣出現在使用者看到的檔案裡
         assert re.findall(r"\{[A-Z_]+\}", self._readme()) == ["{VERSION}"]
 
     def test_says_how_to_get_the_visual_cpp_runtime(self):
-        # 本機轉錄要另外裝的可轉散發套件（#304）：和 start.py、啟動器提示的是同一個網址
         requirements = self._readme()[self._readme().index("硬體需求"):]
         assert "Microsoft Visual C++ 可轉散發套件" in requirements
         assert start.VC_REDIST_URL in requirements

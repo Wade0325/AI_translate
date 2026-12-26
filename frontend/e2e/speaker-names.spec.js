@@ -1,20 +1,10 @@
 import { test, expect } from './support/test.js'
 import { MEETING, correctionsBackend, openCorrection, rowAt } from './support/correction.js'
 
-/**
- * 校正頁的說話者名稱（#359）：從片段的說話者選單替說話者取名字、改名字、清掉名字，這位說話者的每一列一起換成新名稱，
- * 「復原」收回；同一個任務裡重複的名稱被擋。假後端照 ADR 0011 記下每次校正（support/correction.js 的
- * correctionsBackend），說話者名稱的紀錄對象是說話者編號。下載寫名稱由後端的整合測試驗（test_speaker_names_api.py）。
- */
-
-/** 送出的請求：[方法, 路徑（去掉 /transcripts/task-1）, body]，讀取的 GET 與保留音檔不算。 */
 const writes = (backend) => backend.requests.filter((r) => r.method !== 'GET')
     .map((r) => [r.method, r.path.replace('/transcripts/task-1', ''), r.body])
-/** 片段列表裡每一列的說話者，給 toHaveText([...]) 比對每一列寫的說話者。 */
 const speakers = (page) => page.locator('[data-index] .correction-speaker')
-/** 打開的說話者選單（關到一半的不算）。 */
 const openMenu = (page) => page.locator('.ant-dropdown:not(.ant-dropdown-hidden)')
-/** 點第 index 列的說話者，在選單裡選 name 那一項。 */
 const chooseFromMenu = async (page, index, name) => {
     await rowAt(page, index).locator('.correction-speaker').click()
     await openMenu(page).getByRole('menuitem', { name, exact: true }).click()
@@ -22,7 +12,6 @@ const chooseFromMenu = async (page, index, name) => {
 }
 const dialog = (page) => page.getByRole('dialog')
 const nameInput = (page) => dialog(page).getByRole('textbox', { name: '說話者名稱' })
-/** 名稱紀錄：[說話者編號, 改前, 改後, 操作編號]。 */
 const nameRecords = (fake) => fake.records.filter((r) => r.field === 'speaker_name')
     .map((r) => [r.seg_key, r.before, r.after, r.operation_id])
 
@@ -43,7 +32,6 @@ test('替一位說話者取名字：這位說話者的每一列一起換成名�
     expect(writes(backend)).toEqual([['PUT', '/speakers/S0/name', { name: '王小明' }]])
     expect(nameRecords(fake)).toEqual([['S0', '', '王小明', 'op-1']])
 
-    // 選單也寫名稱：換成王小明的選項後面帶著它的說話者編號
     await rowAt(page, 1).locator('.correction-speaker').click()
     await expect(openMenu(page).getByRole('menuitem', { name: '王小明（S0）', exact: true }).first()).toBeVisible()
     await page.keyboard.press('Escape')
@@ -87,7 +75,6 @@ test('另一位說話者已經用了這個名稱：寫出是哪一位，對話�
     fake.bulk([['S0', 'speaker_name', '王小明']])
     const backend = await openCorrection(page, mockBackend, { routes: fake.routes })
 
-    // 選單的「全部換成」寫名稱，中文名稱和「的」之間不空格
     await rowAt(page, 0).locator('.correction-speaker').click()
     await expect(openMenu(page)).toContainText('王小明的 2 個片段全部換成')
     await page.keyboard.press('Escape')

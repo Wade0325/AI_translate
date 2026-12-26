@@ -3,7 +3,6 @@ import { readinessView } from './localReadiness.js';
 
 const NOTHING = { blockedReason: null, nextStep: null, warning: null };
 
-// 後端 GET /setting/local-models/readiness 回的形狀：裝置選單有一張顯卡與 CPU（#406）
 const GPU = { id: 'GPU-1', kind: 'gpu', label: '顯卡｜Test GPU（8 GB）', available: true, unavailable_reason: null,
   vram_notice: null };
 const CPU = { id: 'cpu', kind: 'cpu', label: 'CPU｜Test CPU', available: true, unavailable_reason: null,

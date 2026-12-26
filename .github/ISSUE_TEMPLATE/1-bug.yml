@@ -1,8 +1,3 @@
-# Bug 回報（#24 的「Issue 範本與回報入口」）。檔名前的數字決定範本選單的順序。
-#
-# 這個 repo 的 Issue 是公開的，回饋又只走 Issues（ADR-0005）：每份範本開頭都提醒不要附轉錄結果、
-# 私人錄音與 API 金鑰（#27），結尾要勾選確認。tests/unit/test_issue_templates.py 檢查這兩點。
-# 範本只在合併進 main 之後生效，屬於單向門（docs/agents/merging.md）。
 name: Bug 回報
 description: 當機、錯誤訊息、按了沒反應、下載的檔案打不開
 labels: [bug, needs-triage]

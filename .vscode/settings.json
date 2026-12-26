@@ -1,5 +1,4 @@
 {
-  // Python 虛擬環境設定：新開的終端機由 Python 擴充功能自動啟用 backend/.venv
   "python.defaultInterpreterPath": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
   "python.terminal.activateEnvironment": true,
   "python.analysis.extraPaths": ["${workspaceFolder}/backend"]

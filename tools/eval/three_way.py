@@ -1,31 +1,3 @@
-"""``python -m tools.eval three-way``：三方對照，起草標準答案（ADR 0009、#15 Q5）。
-
-拿底稿（資料集附的逐字稿、原著、台本）和兩個本機模型的轉錄結果逐句比對：
-
-* ``compare``：三方一致的地方直接採用底稿；不一致的地方列成清單，寫成 JSON 與一個本機的
-  試聽頁（HTML）。試聽頁播放每一處的前後幾秒，列出三種寫法讓使用者選，選完下載決定（JSON）。
-* ``apply``：把使用者的決定套回底稿，寫成標準答案。還沒決定的地方在底稿原文後面加草稿標記
-  ``(?)``，所以只要還有一處沒決定，評測就不會拿它判定（``reference_set``）。
-
-比對用計分的正規化（:func:`.mer.tokenize`），所以標點、繁簡、全半形、語助詞與括號標註的
-非語言聲不同，不會被列出來；只列會影響錯字率的差異。底稿的 ``[聽不清]`` 對什麼都算一致。
-
-不一致的地方分三類（同一處三份的 token 合起來比）：
-
-* ``models_agree``：兩個模型一致、底稿不同。底稿可能錯（朗讀者讀錯或跳行、紀錄整理過），
-  也可能兩個模型錯在同一處；最需要聽。
-* ``all_differ``：三方都不同。
-* ``source_with_one``：底稿和其中一個模型一致，另一個模型不同。
-
-時間點：轉錄結果的 LRC 只有每行的開始時間，行內的位置照字數在這一行和下一行的開始時間之間
-內插（每字最多算 0.4 秒），只拿來定位播放。只看在那一處有字的模型；兩個模型都沒有字（一起
-漏掉）時，改用底稿那一句的時間戳同樣內插，底稿沒有時間戳才用模型前一個字的時間（模型漏掉一長段
-時會不準）。時間點不算進清單的指紋，之後只改了時間的算法時，已經下的決定照樣能用。
-
-只輸出數字到終端機；底稿與轉錄結果的文字只寫進 ``--out`` 的 JSON 與試聽頁，不寫進標準答案的
-資料夾（``data/eval``）。標準答案由使用者確認後，自己從 ``--out`` 複製過去。
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -58,19 +30,14 @@ Choice = Literal["source", "first", "second", "custom", "unclear"]
 CHOICES: tuple[Choice, ...] = ("source", "first", "second", "custom", "unclear")
 
 SECONDS_PER_CHAR_CAP = 0.4
-"""行內內插時每字最多算幾秒：下一行隔很久才開始時（中間是靜音），不讓時間點被拉到靜音裡。"""
 
 PAGE_TEMPLATE = Path(__file__).with_name("three_way_page.html")
 
 _T2S = opencc.OpenCC("t2s")
-"""和 ``mer`` 用同一份繁簡設定（``t2s``，理由見 mer.py 開頭）。"""
 
 
-# --------------------------------------------------------------- 正規化
 @dataclass(frozen=True)
 class Token:
-    """正規化後的一個 token，連同它在原文哪一行、哪幾個字。"""
-
     text: str
     line: int
     start: int
@@ -79,8 +46,6 @@ class Token:
 
 @dataclass
 class _Char:
-    """正規化途中的一個字，記著它來自原文的哪幾個字。"""
-
     ch: str
     start: int
     end: int
@@ -88,7 +53,6 @@ class _Char:
 
 def _regex_drop(chars: list[_Char], pattern: re.Pattern[str],
                 replacement: str | None = None) -> list[_Char]:
-    """在正規化途中的字串上做 ``pattern.sub``，同時保留每個字的出處。"""
     text = "".join(c.ch for c in chars)
     out: list[_Char] = []
     pos = 0
@@ -102,7 +66,6 @@ def _regex_drop(chars: list[_Char], pattern: re.Pattern[str],
 
 
 def _map_each(chars: list[_Char], convert) -> list[_Char]:
-    """逐字轉換；一個字變成好幾個字時，每個都記同一個出處。"""
     out: list[_Char] = []
     for c in chars:
         out.extend(_Char(ch, c.start, c.end) for ch in convert(c.ch))
@@ -110,12 +73,6 @@ def _map_each(chars: list[_Char], convert) -> list[_Char]:
 
 
 def tokenize_with_offsets(text: str, line: int) -> list[Token]:
-    """和 :func:`.mer.tokenize` 相同的 token，另外記下每個 token 在原文的起訖位置。
-
-    步驟照 ``mer.tokenize`` 的順序，只是逐字做、保留出處。繁簡轉換整行一起做（字典有詞組），
-    長度不變時逐字對回去，變了才逐字轉。合成字（例如分開的濁點）在逐字的 NFKC 不會合起來，
-    這種行的 token 可能和計分時不同：:func:`check_tokenization` 用來找出這種行。
-    """
     chars = [_Char(ch, i, i + 1) for i, c in enumerate(text)
              for ch in unicodedata.normalize("NFKC", c)]
     chars = _regex_drop(chars, re.compile(re.escape(unicodedata.normalize("NFKC", UNCLEAR))),
@@ -141,7 +98,6 @@ def tokenize_with_offsets(text: str, line: int) -> list[Token]:
 
 
 def _collapse_spelled_letters(tokens: Sequence[Token]) -> list[Token]:
-    """同 ``mer._collapse_spelled_letters``：逐字母唸出的縮寫（S Q L）併成一個 token。"""
     out: list[Token] = []
     run: list[Token] = []
 
@@ -163,15 +119,11 @@ def _collapse_spelled_letters(tokens: Sequence[Token]) -> list[Token]:
 
 
 def check_tokenization(text: str) -> bool:
-    """這一行逐字正規化的 token 和計分用的相同。"""
     return [t.text for t in tokenize_with_offsets(text, 0)] == mer.tokenize(text)
 
 
-# ------------------------------------------------------------------ 讀檔
 @dataclass
 class SourceLine:
-    """底稿的一句：``raw_index`` 是檔案的第幾行（0 起算），``prefix`` 是文字前面的時間戳與代號。"""
-
     raw_index: int
     prefix: str
     text: str
@@ -181,8 +133,6 @@ class SourceLine:
 
 @dataclass
 class SourceText:
-    """底稿，格式同標準答案（``reference_set`` 開頭的說明）。"""
-
     path: Path
     name: str
     start: float
@@ -205,7 +155,6 @@ def _ts_seconds(ts: str | None) -> float | None:
 
 
 def read_source(path: Path) -> SourceText:
-    """讀底稿。格式錯誤時照 ``reference_set.read_reference`` 的訊息拒絕。"""
     excerpt = reference_set.read_reference(path, allow_draft=True)
     raw = path.read_text(encoding="utf-8").splitlines()
     lines: list[SourceLine] = []
@@ -214,7 +163,7 @@ def read_source(path: Path) -> SourceText:
         if not s or s.startswith("#"):
             continue
         m = UTT_RE.match(s)
-        if m is None:  # read_reference 已經擋下格式錯誤的行
+        if m is None:
             continue
         text = m.group("text").strip()
         if not text:
@@ -230,15 +179,12 @@ def read_source(path: Path) -> SourceText:
 
 @dataclass
 class Transcript:
-    """一份轉錄結果在底稿時間範圍內的行。"""
-
     path: Path
     label: str
     lines: list[lrc.Line]
 
 
 def _label(path: Path) -> str:
-    """模型名稱：讀 transcribe 寫在旁邊的 manifest，沒有時用資料夾名稱。"""
     manifest = path.with_name(f"{path.stem}.manifest.json")
     if manifest.is_file():
         try:
@@ -257,14 +203,8 @@ def read_transcript(path: Path, start: float, end: float) -> Transcript:
     return Transcript(path=path, label=_label(path), lines=lines)
 
 
-# ------------------------------------------------------------------ 對齊
 @dataclass
 class _Alignment:
-    """一份轉錄結果對底稿的對齊。位置 2g 是第 g 個 token 前面的空隙，2i+1 是第 i 個 token。
-
-    ``ranges[p]`` 是位置 p 對到轉錄結果的哪幾個 token（左閉右開）；``bad[p]`` 是那裡不一致。
-    """
-
     ranges: list[tuple[int, int]]
     bad: list[bool]
 
@@ -283,7 +223,7 @@ def _align(source: Sequence[str], hyp: Sequence[str]) -> _Alignment:
         for k in range(width):
             if op.tag == "delete":
                 token_range[i1 + k] = (j1, j1)
-            else:  # equal 或 replace；replace 兩邊不等長時照比例分
+            else:
                 token_range[i1 + k] = (j1 + k * (j2 - j1) // width,
                                        j1 + (k + 1) * (j2 - j1) // width)
             token_bad[i1 + k] = op.tag != "equal"
@@ -300,19 +240,14 @@ def _align(source: Sequence[str], hyp: Sequence[str]) -> _Alignment:
             ranges.append(token_range[g])
             bad.append(token_bad[g])
             cursor = token_range[g][1]
-    # 底稿的 [聽不清] 對什麼都算一致，緊鄰的空隙也是
     for i, t in enumerate(source):
         if t == mer.UNK:
             bad[2 * i] = bad[2 * i + 1] = bad[2 * i + 2] = False
     return _Alignment(ranges, bad)
 
 
-# ------------------------------------------------------------------ 不一致的地方
 @dataclass
 class Variant:
-    """一份文字在不一致處的寫法。``context`` 是它所在的整行，``start``／``end`` 是寫法在
-    ``context`` 裡的位置（空的寫法兩者相同，標出插入點）。"""
-
     text: str
     tokens: list[str]
     context: str
@@ -325,8 +260,6 @@ class Variant:
 
 @dataclass
 class Spot:
-    """一處不一致。``line`` 是底稿的第幾句（0 起算），``source`` 的位置就在那一句的文字裡。"""
-
     id: int
     line: int
     category: Category
@@ -342,7 +275,6 @@ class Spot:
                 "seconds": _round(self.seconds), "end_seconds": _round(self.end_seconds),
                 "source": self.source.to_dict(), "first": self.first.to_dict(),
                 "second": self.second.to_dict(),
-                # 正規化後相同的寫法，試聽頁併成一個選項
                 "same": {"first_second": a == b, "source_first": s == a, "source_second": s == b}}
 
 
@@ -351,7 +283,6 @@ def _round(x: float | None) -> float | None:
 
 
 def categorize(source: Sequence[str], first: Sequence[str], second: Sequence[str]) -> Category | None:
-    """一處不一致屬於哪一類；三份完全相同（對齊的位置不同而已）時回傳 None。"""
     s, a, b = list(source), list(first), list(second)
     if s == a == b:
         return None
@@ -363,7 +294,6 @@ def categorize(source: Sequence[str], first: Sequence[str], second: Sequence[str
 
 
 def _joined_text(pieces: Sequence[str]) -> str:
-    """跨行的寫法接起來；兩邊都是英數字時中間補空白。"""
     out = ""
     for p in pieces:
         if out and p and out[-1].isascii() and out[-1].isalnum() and p[0].isascii() and p[0].isalnum():
@@ -374,8 +304,6 @@ def _joined_text(pieces: Sequence[str]) -> str:
 
 @dataclass
 class _Side:
-    """一份轉錄結果：每行的文字與時間、正規化後的 token。"""
-
     transcript: Transcript
     tokens: list[Token] = field(default_factory=list)
 
@@ -413,7 +341,6 @@ class _Side:
                        offsets[first_line] + toks[0].start, offsets[last_line] + toks[-1].end)
 
     def _anchor(self, j: int) -> tuple[int, int] | None:
-        """空的寫法標在哪：上一個 token 的結尾，前面沒有 token 時是下一個 token 的開頭。"""
         if 0 < j <= len(self.tokens):
             return self.tokens[j - 1].line, self.tokens[j - 1].end
         if self.tokens:
@@ -421,7 +348,6 @@ class _Side:
         return None
 
     def seconds_at(self, line: int, char: int) -> float:
-        """行內的時間：照字數在這一行和下一行的開始時間之間內插。"""
         lines = self.transcript.lines
         here = lines[line]
         length = max(1, len(here.text))
@@ -442,8 +368,6 @@ class _Side:
 
 
 def _source_time_span(source: SourceText, line: int, start: int, end: int) -> tuple[float, float] | None:
-    """底稿這一句裡第 start～end 個字的時間：照字數在這一句和下一個有時間戳的句子之間內插
-    （每字最多算 0.4 秒，最後一句以底稿的結束時間為界）。這一句沒有時間戳時是 None。"""
     here = source.lines[line]
     if here.seconds is None:
         return None
@@ -461,8 +385,6 @@ def _source_time_span(source: SourceText, line: int, start: int, end: int) -> tu
 
 @dataclass
 class Comparison:
-    """``compare`` 的結果。"""
-
     source: SourceText
     first: Transcript
     second: Transcript
@@ -480,11 +402,6 @@ class Comparison:
 
 def _gap_line(g: int, src_tokens: Sequence[Token], sides: Sequence[_Side],
               alignments: Sequence[_Alignment]) -> int:
-    """第 g 個 token 前面的空隙算底稿的哪一句。
-
-    句子中間的空隙就是那一句。兩句之間的空隙有模型多出來的字時，看那些字在轉錄結果裡和誰同一行：
-    和下一句對到的字同一行，就算下一句的開頭；否則算上一句的結尾。
-    """
     if not src_tokens:
         return 0
     if g == 0:
@@ -501,7 +418,6 @@ def _gap_line(g: int, src_tokens: Sequence[Token], sides: Sequence[_Side],
 
 
 def compare(source: SourceText, first: Transcript, second: Transcript) -> Comparison:
-    """三方逐句對照，找出不一致的地方。"""
     src_tokens: list[Token] = []
     for k, line in enumerate(source.lines):
         src_tokens.extend(tokenize_with_offsets(line.text, k))
@@ -520,8 +436,6 @@ def compare(source: SourceText, first: Transcript, second: Transcript) -> Compar
     def line_of(p: int) -> int:
         return src_tokens[p // 2].line if p % 2 else gap_line[p // 2]
 
-    # 不一致的位置連成一處：中間只隔著一個沒有插入的空隙（「下週」兩個字都錯）也算連著，
-    # 隔著一個一致的 token 就分開；跨到底稿的下一句也分開
     bad = [p for p in range(2 * n + 1) if any(a.bad[p] for a in alignments)]
     runs: list[tuple[int, int]] = []
     for p in bad:
@@ -541,7 +455,7 @@ def compare(source: SourceText, first: Transcript, second: Transcript) -> Compar
         text = source.lines[line].text
         if src_span:
             s0, s1 = src_span[0].start, src_span[-1].end
-        else:  # 底稿沒有的字：插在前一個 token 後面，這一句的開頭則插在第一個 token 前面
+        else:
             g = p0 // 2
             if n == 0:
                 s0 = s1 = 0
@@ -551,8 +465,8 @@ def compare(source: SourceText, first: Transcript, second: Transcript) -> Compar
                 s0 = s1 = src_tokens[g].start
         src_variant = Variant(text[s0:s1], [t.text for t in src_span], text, s0, s1)
         variants: list[Variant] = []
-        heard: list[tuple[float, float]] = []    # 模型在這一處有字：那些字的時間
-        anchors: list[tuple[float, float]] = []  # 模型在這一處沒有字：前一個字的時間
+        heard: list[tuple[float, float]] = []
+        anchors: list[tuple[float, float]] = []
         for side, a in zip(sides, alignments, strict=True):
             j1, j2 = a.ranges[p0][0], a.ranges[p1][1]
             variants.append(side.variant(j1, j2))
@@ -562,10 +476,9 @@ def compare(source: SourceText, first: Transcript, second: Transcript) -> Compar
         category = categorize(src_variant.tokens, variants[0].tokens, variants[1].tokens)
         if category is None:
             continue
-        # 兩個模型都沒有字時，前一個字可能在很久以前（模型漏掉一長段）：底稿有時間戳就用底稿的
         from_source = None if heard else _source_time_span(source, line, s0, s1)
         times = heard or ([from_source] if from_source is not None else anchors)
-        if times:  # LRC 的行不一定照時間排（重疊說話、同一個開始時間），起訖取全部端點的最小與最大
+        if times:
             seconds, end_seconds = min(min(t) for t in times), max(max(t) for t in times)
         else:
             seconds = end_seconds = source.lines[line].seconds
@@ -576,7 +489,6 @@ def compare(source: SourceText, first: Transcript, second: Transcript) -> Compar
                       unmatched_lines=unmatched)
 
 
-# ------------------------------------------------------------------ 輸出
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -586,19 +498,14 @@ def _sha256(path: Path) -> str:
 
 
 def audio_src(audio: Path, page_dir: Path) -> str:
-    """試聽頁的 ``<audio src>``：相對於試聽頁的路徑；不同磁碟機時用 file: 網址。"""
     try:
         rel = os.path.relpath(audio.resolve(), page_dir.resolve())
-    except ValueError:  # Windows 上不同磁碟機
+    except ValueError:
         return audio.resolve().as_uri()
     return quote(Path(rel).as_posix())
 
 
 def _digest(spots: list[dict[str, Any]], source_sha: str, system_shas: list[str]) -> str:
-    """這份清單的指紋：試聽頁下載的決定帶著它，apply 拿來確認決定是對這份清單做的。
-
-    決定以每一處的編號記錄，重跑 compare（例如換了轉錄結果）編號就會對到別處。時間點只拿來
-    定位播放，不算進指紋：只改了時間的算法時，同一個編號還是同一處，已經下的決定照樣能用。"""
     placed = [{k: v for k, v in spot.items() if k not in ("seconds", "end_seconds")} for spot in spots]
     blob = json.dumps({"spots": placed, "source": source_sha, "systems": system_shas},
                       ensure_ascii=False, sort_keys=True)
@@ -630,7 +537,6 @@ def to_payload(result: Comparison, audio: Path | None, out_dir: Path) -> dict[st
 
 
 def render_page(payload: dict[str, Any]) -> str:
-    """把資料嵌進試聽頁。``</`` 換成 ``<\\/``，文字裡有 ``</script>`` 也不會提早結束。"""
     data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     template = PAGE_TEMPLATE.read_text(encoding="utf-8")
     title = (payload["name"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
@@ -638,7 +544,6 @@ def render_page(payload: dict[str, Any]) -> str:
 
 
 def format_counts(result: Comparison) -> str:
-    """終端機只印數字，不印任何文字（底稿與轉錄結果可能是只能留在本機的素材）。"""
     c = result.counts()
     labels = [t.label for t in (result.first, result.second)]
     out = [
@@ -682,17 +587,13 @@ def cmd_compare(args) -> int:
     return 0
 
 
-# ------------------------------------------------------------------ 套用決定
 @dataclass
 class Applied:
-    """``apply`` 的結果：標準答案的全文與各種決定的數量。"""
-
     text: str
     counts: dict[str, int]
 
 
 def _decision_text(spot: dict[str, Any], decision: dict[str, Any] | None) -> str | None:
-    """這一處要換成的文字；沒有決定時回傳 None。"""
     if not decision:
         return None
     choice = decision.get("choice")
@@ -706,13 +607,12 @@ def _decision_text(spot: dict[str, Any], decision: dict[str, Any] | None) -> str
         text = decision.get("text")
         if not isinstance(text, str):
             raise UsageError(f"第 {spot['id']} 處選了自己輸入，卻沒有文字。")
-        return " ".join(text.split())  # 換行會拆壞「代號: 文字」的一行
+        return " ".join(text.split())
     raise UsageError(f"第 {spot['id']} 處的決定看不懂：{choice!r}（可以是 {'、'.join(CHOICES)}）")
 
 
 def apply_decisions(source: SourceText, payload: dict[str, Any], decisions: dict[str, Any],
                     confirmed_by: str | None = None, on: date | None = None) -> Applied:
-    """把決定套回底稿。沒有決定的地方保留底稿的寫法，後面加草稿標記 ``(?)``。"""
     by_id: dict[str, Any] = decisions.get("decisions") or {}
     counts = {c: 0 for c in CHOICES}
     counts["undecided"] = 0
@@ -783,7 +683,6 @@ def cmd_apply(args) -> int:
     if target.exists():
         raise UsageError(f"{target} 已經存在：不覆寫，換一個 --out 或先移走它。")
     out_dir.mkdir(parents=True, exist_ok=True)
-    # 只用 LF，Windows 上也不換成 CRLF（同 transcribe 寫的 LRC）
     target.write_text(applied.text, encoding="utf-8", newline="")
 
     c = applied.counts

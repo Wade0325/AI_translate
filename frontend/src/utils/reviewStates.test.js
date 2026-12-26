@@ -19,7 +19,6 @@ import {
   visibleIndexes,
 } from './reviewStates';
 
-/** 片段裡和確認狀態、進度有關的欄位；沒寫的是沒有確認狀態、沒有校正過。 */
 const seg = (key, fields = {}) => ({ seg_key: key, review_state: null, corrected: false, deleted: false, ...fields });
 
 describe('reviewToggle：V 與 F（#349）', () => {
@@ -195,7 +194,6 @@ describe('bulkUndoMessage：其餘全部標成已確認的復原', () => {
 });
 
 describe('換片段：↑、↓ 在列表看得到的片段之間移動', () => {
-  // 第 1、3 個片段被篩選掉了
   const visible = [0, 2, 4, 5];
 
   it('下一個、上一個看得到的片段', () => {

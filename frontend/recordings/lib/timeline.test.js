@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CARD_SECONDS, buildTimeline } from './timeline.js'
 
-/** 一邊的一步：start、end 是在這一邊影片裡的秒數。 */
 const passed = (index, title, start, end) => ({ index, title, only: null, status: 'passed', start, end, error: null })
 const skipped = (index, title, only) => ({ index, title, only, status: 'skipped', start: null, end: null, error: null })
 const notRun = (index, title) => ({ index, title, only: null, status: 'notRun', start: null, end: null, error: null })
@@ -19,7 +18,6 @@ describe('buildTimeline：兩邊的步驟照順序對齊，每一段的長度取
             ['開始轉錄', 2.5, 3],
         ])
         expect(timeline.duration).toBeCloseTo(5.5)
-        // 每一邊剪出的仍是它自己影片裡的那一段
         expect(timeline.segments[1].before).toEqual({ kind: 'video', from: 2.2, to: 5.2 })
         expect(timeline.segments[1].after).toEqual({ kind: 'video', from: 2.8, to: 4.8 })
     })
@@ -32,7 +30,6 @@ describe('buildTimeline：兩邊的步驟照順序對齊，每一段的長度取
 
         expect(timeline.segments[1].before).toEqual({ kind: 'card', reason: 'skipped', text: '改前沒有這一步' })
         expect(timeline.segments[1].duration).toBe(2.5)
-        // 下一步兩邊都接著自己的影片，改前從它跳過那一步之後的地方接著播
         expect(timeline.segments[2]).toMatchObject({ start: 4.5, before: { from: 2, to: 4 }, after: { from: 4.5, to: 6.5 } })
     })
 

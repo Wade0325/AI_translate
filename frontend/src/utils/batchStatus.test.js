@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { batchCardChange, batchWatch } from './batchStatus.js';
 import { CONNECTION, connectionLost } from './connectionLoss.js';
 
-// 一批兩個檔案，送出之後連線斷了、正在重新連線：檔案卡還在處理中，記著連線中斷
 const card = (uid) =>
   connectionLost(
     { uid, name: `${uid}.wav`, status: 'processing', statusText: '上傳到 Gemini 中 1/2', sessionId: 'session-1' },

@@ -1,8 +1,3 @@
-"""tools/recording_app.py：錄影比對（frontend/recordings/）用的 app 啟動程式。
-
-啟動 app 本身（import 後端、跑 uvicorn）由錄影比對實際跑一次驗證；這裡測的是它保護使用者資料的部分
-（只用空的資料夾、拿掉 DATABASE_URL）與命令列、轉錄結果的讀法。
-"""
 import json
 
 import pytest
@@ -16,7 +11,6 @@ class TestDataDir:
         recording_app.check_data_dir(tmp_path)
 
     def test_refuses_a_folder_that_already_has_data(self, tmp_path):
-        # 指錯成使用者的資料夾（例如免安裝版的 data/）時不啟動，不然會在真的資料庫上建任務
         (tmp_path / "app.db").write_bytes(b"")
 
         with pytest.raises(SystemExit, match="不存在或空的資料夾"):
@@ -36,7 +30,6 @@ class TestEnvironment:
 
         recording_app.configure_environment(environ, tmp_path / "data", tmp_path / "dist")
 
-        # DATABASE_URL 會蓋掉免安裝模式的 SQLite，留著就會寫進開發者的 Postgres
         assert environ == {
             "APP_MODE": "standalone",
             "AIT_DATA_DIR": str(tmp_path / "data"),
@@ -78,8 +71,6 @@ class TestTranscript:
         assert transcript.seconds == 0
 
     def test_default_lines_end_within_the_test_audio(self):
-        # 錄影比對沒給轉錄結果時送 30 秒的測試音檔（frontend/recordings/lib/audio.js 的
-        # audioSecondsFor）：預設的片段要在音檔結束前就講完
         assert max(end for _, end, _, _ in recording_app.DEFAULT_LINES) <= 20
 
     def test_reads_lines_speaker_probs_and_seconds(self, tmp_path):

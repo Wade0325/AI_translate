@@ -1,9 +1,6 @@
 import { Modal, Input } from 'antd';
 import { PAGES } from '../../constants/pages';
 
-/**
- * 編輯供應商提示詞範本的 Modal；providerLabel 是畫面上的供應商名稱。
- */
 export default function PromptModal({ open, providerLabel, value, onChange, onOk, onCancel }) {
     return (
         <Modal

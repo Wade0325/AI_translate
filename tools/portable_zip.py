@@ -1,34 +1,3 @@
-"""免安裝版的 zip 檢查（#256）：CI 的 portable job 在 Windows 上建置之後呼叫，不上傳、不發布。
-
-用法（在哪個目錄執行都可以，一律以 repo 根目錄為基準）：
-
-    python tools/portable_zip.py plant          # 建置前：放進用過的開發環境會有的執行期資料
-    python tools/portable_zip.py check <zip>    # 建置後：檢查 zip
-
-- ``plant``：CI 的 checkout 是乾淨的，沒有執行期資料可以漏；先在 backend/ 與 data/ 放一份
-  （PLANTED），build_release.ps1 取後端檔案的那一步才真的被考到。只新增檔案，已經存在的
-  不覆寫，所以不會蓋掉本機的 .env 或資料庫；但檔案會留在工作目錄裡，本機不必執行。
-- ``check``：
-  1. zip 的最上層剛好一個資料夾：解壓後是一個資料夾，不會把檔案散在解壓的位置。
-  2. 名稱是產品名稱 Mimiji（#26、#277）：zip 的檔名是 ``Mimiji-<版本>-win64.zip``、最上層的資料夾是
-     ``Mimiji``，檔名裡的版本和建置時寫的 backend/VERSION 相同。exe 的檔名在第 3 點的清單裡。
-  3. build_release.ps1 第 7 步的清單（``$required``）每一個都在，而且不是空檔。清單直接讀
-     build_release.ps1，那裡是唯一來源；改清單時這裡不必跟著改。
-  4. backend/ 底下只有後端白名單（build_release.ps1 的 ``$BackendPaths``，#266）裡的路徑，
-     加上建置時寫的 VERSION。
-  5. 沒有執行期資料：使用者的音檔、資料庫、環境變數檔（可能有 API 金鑰）、日誌檔，以及開發環境
-     的殘留（runtime_data()）。檢查的是 zip 本身，和 build_release.ps1 怎麼挑檔案無關：取檔的
-     方式出錯或被改掉時，一樣抓得到。
-  6. 批次檔（start.bat，#267）cmd 讀得對：只有 ASCII（cmd 遇到多位元組字元會算錯下一行的位置，
-     把後面的字當成指令執行）、開頭沒有 BOM，換行一律是 CRLF（batch_file_problems()）。
-  7. 只在 Windows：Mimiji.exe 的版本資訊與圖示（#277），也就是「內容 → 詳細資料」看到的：產品名稱與檔案
-     描述是 Mimiji、產品版本是 backend/VERSION 的版本號、檔案版本是 4 個數字，而且至少有一個圖示
-     （exe_problems()）。用 Windows 自己讀版本資訊的 API，和檔案總管看到的相同；其他平台跳過這一項。
-  檢查完列出 zip 裡的每一個檔案與大小：改到打包的 PR 可以拿 main 與 PR 的 CI 日誌比對發布包的內容。
-
-只用標準函式庫：CI 的 runner 不必安裝依賴。
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -44,22 +13,13 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = ROOT / "build_release.ps1"
 
-# 產品名稱（#26）：zip 是 Mimiji-<版本>-win64.zip，解壓後是 Mimiji 資料夾，啟動器是 Mimiji.exe。
-# 刻意不從 build_release.ps1 讀：這裡是對照的一方。和 build_release.ps1 的 $ProductName、啟動器的
-# AppName 相同（tests/unit/test_portable_zip.py 檢查）
 PRODUCT = "Mimiji"
 ZIP_NAME = re.compile(rf"{PRODUCT}-(?P<version>.+)-win64\.zip")
 
-# 執行期資料夾：上傳暫存、去靜音的除錯產物、保留的音檔。名稱和 backend/app/core/config.py 的
-# 預設值一致（tests/unit/test_portable_zip.py 檢查）；persistent_uploads 是舊版的名稱
 RUNTIME_DIRS = ("temp_uploads", "vad_artifacts", "audio_store", "persistent_uploads")
-# 開發環境的殘留：虛擬環境、Python 與 pytest 的快取、下載快取（可能有模型權重）
 DEV_DIRS = (".venv", "__pycache__", ".pytest_cache", ".cache")
 SQLITE_SUFFIXES = (".db", ".db-journal", ".db-wal", ".db-shm", ".sqlite", ".sqlite3")
 
-# plant 放的檔案（以 repo 根目錄為基準）：用過的開發環境裡會有的執行期資料。從原始碼執行 Docker
-# 模式時，執行期資料夾以 backend/ 為 cwd 寫在它底下；免安裝模式寫在 data/。每一個都要被
-# runtime_data() 判成不該打包（tests/unit/test_portable_zip.py 檢查），建置時沒排除掉就紅燈
 PLANTED = (
     "backend/temp_uploads/planted.wav",
     "backend/vad_artifacts/planted.wav",
@@ -78,15 +38,12 @@ PLANTED = (
 )
 PLANTED_CONTENT = b"planted by tools/portable_zip.py: must not end up in the portable zip\n"
 
-# 一次最多列出幾個不該打包的檔案：整個 .venv 漏進去時有上萬個
 MAX_LISTED = 30
 
-# backend/ 底下白名單以外唯一可以有的檔案：建置時寫入的版本號（build_release.ps1 第 4 步）
 BACKEND_GENERATED = ("backend/VERSION",)
 
 
 def runtime_data(path: str) -> str | None:
-    """發布包裡的一個路徑（最上層資料夾以下，用 /）不該打包時，回傳原因；可以打包時回傳 None。"""
     parts = PurePosixPath(path).parts
     if not parts:
         return None
@@ -110,7 +67,6 @@ def runtime_data(path: str) -> str | None:
 
 
 def _string_list(script: str, variable: str, what: str) -> list[str]:
-    """build_release.ps1 裡 ``$<variable> = @(...)`` 的雙引號字串，路徑改用 /。"""
     match = re.search(rf"^\${variable} = @\((.*?)\)", script, re.M | re.S)
     if not match:
         raise ValueError(f"build_release.ps1 裡找不到{what}（${variable} = @(...)）")
@@ -121,42 +77,34 @@ def _string_list(script: str, variable: str, what: str) -> list[str]:
 
 
 def required_files(script: str) -> list[str]:
-    """build_release.ps1 第 7 步的必要檔案清單（``$required = @(...)``），路徑改用 /。"""
     return _string_list(script, "required", "第 7 步的必要檔案清單")
 
 
 def backend_paths(script: str) -> list[str]:
-    """build_release.ps1 的後端白名單（``$BackendPaths = @(...)``）：檔案或資料夾，路徑用 /。"""
     return _string_list(script, "BackendPaths", "後端白名單")
 
 
 def _in_backend_whitelist(rel: str, allowed: Sequence[str]) -> bool:
-    """rel（最上層資料夾以下）是 backend/ 以外的路徑，或是白名單允許的路徑。"""
     if rel != "backend" and not rel.startswith("backend/"):
         return True
     if rel in BACKEND_GENERATED:
         return True
-    # 白名單裡的檔案或資料夾本身、資料夾底下的東西，以及通往它們的上層資料夾（backend/）
     return any(rel == path or rel.startswith(f"{path}/") or path.startswith(f"{rel}/")
                for path in allowed)
 
 
 @dataclass(frozen=True)
 class ExeInfo:
-    """exe 的版本資訊與圖示：檔案總管的「內容 → 詳細資料」顯示的那些。"""
-
-    strings: dict[str, str]  # 版本資訊的字串：ProductName、ProductVersion、FileVersion、FileDescription…
-    file_version: str  # 數字的檔案版本（VS_FIXEDFILEINFO），寫成 a.b.c.d
+    strings: dict[str, str]
+    file_version: str
     icons: int
 
 
-# 版本資訊裡要讀的字串
 EXE_STRINGS = ("ProductName", "ProductVersion", "FileVersion", "FileDescription", "LegalCopyright",
                "OriginalFilename")
 
 
 def read_exe_info(path: Path) -> ExeInfo | None:
-    """用 Windows 的 API 讀 exe 的版本資訊與圖示的個數；沒有版本資訊時是 None。只能在 Windows 執行。"""
     import ctypes
     from ctypes import wintypes
 
@@ -181,7 +129,7 @@ def read_exe_info(path: Path) -> ExeInfo | None:
         return None
 
     def query(block: str) -> tuple[int, int] | None:
-        """版本資訊裡一個區塊的（位址，長度）；字串的長度以字元計，含結尾的 NUL。"""
+        """字串的長度以字元計，含結尾的 NUL"""
         pointer, length = ctypes.c_void_p(), wintypes.UINT()
         if not version.VerQueryValueW(data, block, ctypes.byref(pointer), ctypes.byref(length)):
             return None
@@ -205,7 +153,6 @@ def read_exe_info(path: Path) -> ExeInfo | None:
 
 
 def exe_problems(info: ExeInfo | None, name: str, version: str | None) -> list[str]:
-    """exe 的版本資訊與圖示的問題（name 是 zip 裡的路徑，version 是 backend/VERSION）；沒有問題時是空的。"""
     if info is None:
         return [f"{name} 沒有版本資訊"]
     problems = []
@@ -219,7 +166,6 @@ def exe_problems(info: ExeInfo | None, name: str, version: str | None) -> list[s
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+", file_version) or file_version != info.file_version:
         problems.append(f"{name} 的檔案版本是「{file_version}」（數字的是 {info.file_version}），"
                         "應該是 4 個數字，兩者相同")
-    # 發版的版本號 vA.B.C.N（ADR 0012）：檔案版本就是這四個數字（build_release.ps1 的 ConvertTo-FileVersion）
     release = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)", version or "")
     if release is not None:
         expected = ".".join(str(int(part)) for part in release.groups())
@@ -230,12 +176,10 @@ def exe_problems(info: ExeInfo | None, name: str, version: str | None) -> list[s
     return problems
 
 
-# main 用來讀 exe 的函式：只有 Windows 讀得到，其他平台不檢查 exe
 EXE_READER: Callable[[Path], ExeInfo | None] | None = read_exe_info if sys.platform == "win32" else None
 
 
 def batch_file_problems(data: bytes) -> list[str]:
-    """批次檔的內容 cmd 會讀錯的地方；沒有問題時是空的。"""
     problems = []
     if data.startswith(b"\xef\xbb\xbf"):
         problems.append("開頭有 BOM，cmd 會把它當成第一行指令的一部分")
@@ -247,17 +191,15 @@ def batch_file_problems(data: bytes) -> list[str]:
 
 
 def _batch_files(zip_path: Path) -> dict[str, bytes]:
-    """zip 裡的批次檔：路徑（用 /）對應到內容。"""
     with zipfile.ZipFile(zip_path) as archive:
         return {info.filename.replace("\\", "/"): archive.read(info) for info in archive.infolist()
                 if info.filename.lower().endswith(".bat")}
 
 
 def contents(zip_path: Path) -> dict[str, tuple[bool, int]]:
-    """zip 裡每一個項目：路徑（用 /，去掉結尾的 /）對應到（是不是資料夾，大小）。"""
     with zipfile.ZipFile(zip_path) as archive:
         infos = archive.infolist()
-    # Windows PowerShell 5.1 的 Compress-Archive 用 \ 當分隔符號（zip 規格是 /），兩種都認
+    # Windows PowerShell 5.1 的 Compress-Archive 用 \ 當分隔符號（zip 規格是 /）
     entries = {}
     for info in infos:
         name = info.filename.replace("\\", "/")
@@ -266,7 +208,6 @@ def contents(zip_path: Path) -> dict[str, tuple[bool, int]]:
 
 
 def _read(zip_path: Path, name: str) -> bytes | None:
-    """zip 裡一個檔案（路徑用 /）的內容；沒有這個檔案時是 None。"""
     with zipfile.ZipFile(zip_path) as archive:
         for info in archive.infolist():
             if info.filename.replace("\\", "/") == name:
@@ -275,7 +216,6 @@ def _read(zip_path: Path, name: str) -> bytes | None:
 
 
 def _name_problems(zip_path: Path, top: str, version: str | None) -> list[str]:
-    """zip 的檔名與最上層資料夾不是產品名稱，或檔名的版本和 backend/VERSION 不同。"""
     problems = []
     match = ZIP_NAME.fullmatch(zip_path.name)
     if match is None:
@@ -289,7 +229,6 @@ def _name_problems(zip_path: Path, top: str, version: str | None) -> list[str]:
 
 def _exe_problems(zip_path: Path, top: str, version: str | None,
                   read_exe: Callable[[Path], ExeInfo | None]) -> list[str]:
-    """把 zip 裡的 exe 解到暫存資料夾，交給 read_exe 讀版本資訊與圖示。exe 不在或是空的時，第 3 點已經報了。"""
     name = f"{top}/{PRODUCT}.exe"
     data = _read(zip_path, name)
     if not data:
@@ -302,11 +241,6 @@ def _exe_problems(zip_path: Path, top: str, version: str | None,
 
 def check(zip_path: Path, required: Sequence[str], backend: Sequence[str],
           read_exe: Callable[[Path], ExeInfo | None] | None = None) -> list[str]:
-    """檢查免安裝版的 zip；回傳每一個問題的說明，沒有問題時是空的。
-
-    required 是必要的檔案，backend 是後端白名單；兩者都是最上層資料夾以下的路徑，用 /。
-    read_exe 讀 exe 的版本資訊與圖示（Windows 上是 read_exe_info）；None 時不檢查 exe。
-    """
     entries = contents(zip_path)
     if not entries:
         return ["zip 是空的"]
@@ -348,7 +282,6 @@ def check(zip_path: Path, required: Sequence[str], backend: Sequence[str],
 
 
 def plant(root: Path) -> list[Path]:
-    """在 root 底下放 PLANTED 的檔案；已經存在的不覆寫。回傳這次新增的檔案。"""
     created = []
     for rel in PLANTED:
         path = root / rel
@@ -402,6 +335,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # 輸出到管線時用的是系統碼頁；印不出的字元改用跳脫，不讓腳本自己因為編碼而失敗
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

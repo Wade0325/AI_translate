@@ -13,7 +13,6 @@ const CPU_WITHOUT_MEMORY = {
   ...CPU, available: false, unavailable_reason: '記憶體不夠：需要約 16 GB，Windows 看得到的只有 7.8 GB',
 };
 
-// 後端 GET /setting/local-models/readiness 回的形狀（只留裝置選單用到的欄位）
 const readiness = (devices, defaultDevice) => ({ checked: true, devices, default_device: defaultDevice });
 const DESKTOP = readiness([GPU, CPU], GPU.id);
 
@@ -32,7 +31,6 @@ describe('裝置選單選哪一個（#406、#402 Q17）', () => {
   });
 
   it('記住的裝置不在這台電腦上了（例如換了顯卡），改回偵測的結果', () => {
-    // 驅動修好之後，沒改過的人自動回到顯卡；改過、選的卻已經不在的也是
     expect(resolveDevice(readiness([CPU], 'cpu'), 'GPU-c4a26d6e')).toBe('cpu');
   });
 
@@ -41,7 +39,6 @@ describe('裝置選單選哪一個（#406、#402 Q17）', () => {
   });
 
   it('就緒檢查還沒回來（或問不到）時送使用者記住的裝置，沒改選過就不帶（#407）', () => {
-    // 還沒問到就按 Start：在有顯卡的電腦上選過 CPU 的人，不會被放到顯卡上。記住的用不了時，後端讓任務失敗並寫原因
     expect(resolveDevice(null, 'cpu')).toBe('cpu');
     expect(resolveDevice(null, null)).toBeNull();
     expect(deviceOptions(null)).toEqual([]);

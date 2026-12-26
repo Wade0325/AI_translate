@@ -1,10 +1,3 @@
-"""範本 .env.example 要涵蓋 Settings 讀的每個設定（#45）。
-
-使用者照範本寫 .env，範本沒列的設定等於沒有說明，例如保留音檔要留幾天。後端讀的環境
-變數都經過 Settings：config.py 在 Settings 之外只讀 APP_MODE 與 AIT_DATA_DIR，兩者也是
-Settings 的欄位；transcription/local 的 os.environ.setdefault 是替 Hugging Face 套件設預設值，
-不是讀設定。所以拿 Settings 的欄位和範本比對，新增設定卻忘了寫進範本時就會紅燈。
-"""
 import re
 from pathlib import Path
 
@@ -14,10 +7,8 @@ from app.core.config import Settings
 
 ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 
-# 範本裡的一行：必填的 `KEY=值`，或註解掉的選填項目 `# KEY=預設值`
 TEMPLATE_LINE = re.compile(r"^#?\s*([A-Z_0-9]+)=")
 
-# 由 docker-compose 注入，不必寫進範本（範本檔頭已說明）
 RUNTIME_KEYS = {"DATABASE_URL", "REDIS_HOST"}
 
 # 還沒寫進範本的舊缺口，只減不增：補進範本後從這裡拿掉。新設定直接寫進範本，不要加到這裡。
@@ -33,8 +24,6 @@ KNOWN_GAPS = {
 
 
 def _setting_keys() -> set[str]:
-    """Settings 每個欄位讀的環境變數名稱。有別名的欄位用別名；別名有好幾個時（免安裝模式
-    的路徑），用 launcher 注入的 AIT_* 那個。"""
     keys = set()
     for name, field in Settings.model_fields.items():
         alias = field.validation_alias
@@ -50,7 +39,6 @@ def _template_keys() -> set[str]:
 
 
 def _gaps() -> set[str]:
-    """Settings 讀、範本卻沒有一行的鍵。"""
     return _setting_keys() - _template_keys()
 
 

@@ -35,11 +35,6 @@ function SegmentPreview({ segments, truncated }) {
     )
 }
 
-/**
- * 正式轉錄會怎麼處理這個音檔。would_use_speech_only 是語音佔比低於門檻，也就是去靜音的模型會用
- * speech_only.wav；不去靜音的模型（#95）一律用原檔，低於門檻時切在靜音的正中間，否則和去靜音的
- * 模型一樣由 Silero 找切點。
- */
 function transcriptionNote(ext, removesSilence) {
     if (removesSilence) {
         return ext.would_use_speech_only
@@ -54,7 +49,6 @@ function transcriptionNote(ext, removesSilence) {
     }
 }
 
-/** removesSilence：所選的模型轉錄前會不會去靜音（模型能力），決定對話框怎麼說明正式轉錄。 */
 export default function VadTestModal({ open, result, removesSilence = true, onClose }) {
     if (!result) return null
 

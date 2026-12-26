@@ -20,7 +20,6 @@ import {
   withProvider,
 } from './providerList.js';
 
-// 後端 GET /providers 回的形狀，只留測試用得到的欄位
 const PROVIDERS = [
   {
     provider: 'google',

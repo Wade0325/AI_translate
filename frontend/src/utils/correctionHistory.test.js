@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { bulkUndoMessage, formatRecordTime, historyEntries, valueLabel } from './correctionHistory';
 
-/** GET /transcripts/{task_uuid} 的一個片段；沒寫的欄位是沒有校正過的樣子。 */
 const segment = (fields = {}) => ({
   seg_key: '0.0001', start: 4, text: '今天先看進度', original_text: '今天先看進度', speaker: 'S0',
   original_speaker: 'S0', corrected: false, deleted: false, deleted_text: null, has_correction_records: false,
@@ -9,7 +8,6 @@ const segment = (fields = {}) => ({
 });
 
 let nextId = 0;
-/** 一筆校正紀錄（後端的 CorrectionRecordResponse）；沒寫的是一個片段、一筆的操作。 */
 const record = (field, before, after, fields = {}) => {
   nextId += 1;
   return {
@@ -74,7 +72,6 @@ describe('historyEntries：片段的歷程（#355）', () => {
     ];
     const entries = historyEntries(history(records), segment({ has_correction_records: true }));
 
-    // 「現在」只標在最新的那一筆，原始轉錄只是和現在相同
     expect(entries.map((e) => e.current)).toEqual([true, false, false, false]);
     expect(entries.map((e) => e.request)).toEqual([null, { text: '第二版' }, { text: '第一版' }, null]);
   });
@@ -107,7 +104,6 @@ describe('historyEntries：片段的歷程（#355）', () => {
     const [revert, replaceAll] = historyEntries(history(records), segment({ has_correction_records: true }));
 
     expect(replaceAll).toMatchObject({ bulk: true, segmentCount: 5, operationId: 'replace-all' });
-    // 一個片段的文字與說話者一起改（例如回到原始轉錄）是兩筆、一個片段，不是整批操作
     expect(revert).toMatchObject({ bulk: false, segmentCount: 1 });
   });
 
@@ -157,7 +153,6 @@ describe('valueLabel：歷程裡的改前與改後', () => {
   });
 });
 
-// 日期與時間的結果依時區而定：vite.config.js 把測試固定在台北時間
 describe('formatRecordTime：什麼時候改的', () => {
   it('後端寫的本地時間（沒有時區）顯示成月/日與 12 小時制的時:分:秒', () => {
     expect(formatRecordTime('2026-11-15T21:03:05')).toMatch(/^11\/15\s下午09:03:05$/);

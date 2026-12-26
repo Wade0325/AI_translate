@@ -1,9 +1,3 @@
-/**
- * 錄影比對：改前、改後兩個版本照同一份操作腳本各錄一次，照步驟對齊成一頁比對頁。
- *
- * 用法與輸出見同一個資料夾的 README.md；命令列說明在 lib/options.js 的 USAGE。
- */
-
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -27,7 +21,7 @@ const SIDES = /** @type {const} */ (['before', 'after'])
 
 const log = (line) => console.log(`[錄影比對] ${line}`)
 
-/** @param {string[]} argv @returns {Promise<number>} 結束碼 */
+/** @param {string[]} argv @returns {Promise<number>} */
 async function main(argv) {
     const startedAt = Date.now()
     const options = parseOptions(argv, { cwd: process.cwd(), flowsDir: path.join(HERE, 'flows') })
@@ -39,7 +33,6 @@ async function main(argv) {
     const python = findPython(REPO_ROOT, options.python)
     const versions = resolveVersions({ repoRoot: REPO_ROOT, base: options.base, head: options.head })
     const outDir = prepareOutDir(options.out)
-    // 建置與 app 的輸出：失敗時錯誤訊息會指到這裡，所以放在輸出的資料夾、不放在收尾會刪掉的暫存資料夾
     const logsDir = path.join(outDir, 'logs')
     fs.mkdirSync(logsDir)
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ait-recordings-'))
@@ -103,7 +96,6 @@ async function main(argv) {
         const [before, after] = await Promise.all(SIDES.map((side) => recordSide({
             browser,
             side,
-            // expect 預設只等 5 秒，比動作短：統一成 ACTION_TIMEOUT，慢一點的電腦也不會誤判失敗
             run: (context) => flow.run({ ...context, expect: expect.configure({ timeout: ACTION_TIMEOUT }) }),
             appUrl: apps[side].url,
             outDir,
@@ -159,11 +151,7 @@ async function main(argv) {
     }
 }
 
-/**
- * 讀進操作腳本：export const title、export default async function，與可以省略的 export const transcript。
- *
- * @param {string} file
- */
+/** @param {string} file */
 async function loadFlow(file) {
     if (!fs.existsSync(file)) throw new UsageError(`找不到操作腳本：${file}`)
     const module = await import(pathToFileURL(file).href)
@@ -177,12 +165,11 @@ async function loadFlow(file) {
         title: module.title,
         run: module.default,
         transcript: module.transcript ?? null,
-        // 比對頁可能給別人看：repo 外的腳本只寫檔名，不寫出本機的路徑
         shownFile: inRepo ? path.relative(REPO_ROOT, file).split(path.sep).join('/') : path.basename(file),
     }
 }
 
-/** 輸出的資料夾：不存在或空的才用，不蓋掉別的東西。 @param {string | null} out */
+/** @param {string | null} out */
 function prepareOutDir(out) {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
     const dir = out ?? path.join(os.tmpdir(), 'ait-recordings', stamp)
@@ -191,10 +178,6 @@ function prepareOutDir(out) {
     return dir
 }
 
-/**
- * 一邊的操作腳本在步驟之外出錯而中途結束時，照另一邊補上沒跑到的步驟（記成沒有執行），兩邊才對得起來。
- * 沒出錯卻步驟數不同，是操作腳本兩邊走了不同的路，交給 buildTimeline 報錯。
- */
 function padAfterError(recorded) {
     for (const [side, other] of [['before', 'after'], ['after', 'before']]) {
         const mine = recorded[side]
@@ -209,7 +192,6 @@ function padAfterError(recorded) {
     }
 }
 
-/** 一步的比對：兩邊都做完時比截圖，判定這一步。 */
 async function compareStep(page, segment, recorded, outDir) {
     const i = segment.index
     const before = recorded.before.steps[i]
@@ -239,9 +221,6 @@ async function compareStep(page, segment, recorded, outDir) {
     }
 }
 
-/**
- * ffmpeg 的後製：兩邊各轉一份 MP4、合成左右並排的影片。沒有 ffmpeg 或後製失敗時照樣產生比對頁（播 WebM）。
- */
 async function writeMedia({ page, timeline, steps, versions, outDir }) {
     const video = { before: { webm: 'before.webm', mp4: null }, after: { webm: 'after.webm', mp4: null } }
     const ffmpeg = checkFfmpeg()
@@ -254,7 +233,6 @@ async function writeMedia({ page, timeline, steps, versions, outDir }) {
             await runFfmpeg(transcodeArgs(path.join(outDir, `${side}.webm`), path.join(outDir, `${side}.mp4`)))
             video[side].mp4 = `${side}.mp4`
         }))
-        // 合成用的圖放在暫存的 frames/，合成完就刪掉
         const frames = path.join(outDir, 'frames')
         fs.mkdirSync(frames, { recursive: true })
         const image = async (name, png) => {

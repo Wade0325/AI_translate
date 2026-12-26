@@ -49,33 +49,22 @@ export const useTranscription = () => {
 
 export const TranscriptionProvider = ({ children }) => {
   const [fileList, setFileList] = useState([]);
-  // 全域的語言：第一次開頁是 Auto Detect，之後照上次的選擇（#261）。使用者切換時才記下，
-  // 沒動過就不寫進儲存空間（utils/lastSelection.js）
   const [sourceLang, setChosenSourceLang] = useState(loadLastLanguage);
   const setSourceLang = useCallback((next) => {
     setChosenSourceLang(next);
     saveLastLanguage(next);
   }, []);
   const [isProcessing, setIsProcessing] = useState(false);
-  // 使用者選的處理模式：'standard' | 'flex' | 'batch'。實際用的是下面的 processingMode。
-  // 預設標準：結果直接回到這一頁，批次要到 Tasks 頁取回（#18）
   const [chosenProcessingMode, setChosenProcessingMode] = useState('standard');
-  // 說話者人數（#351）：Auto 或 1 到 8（utils/speakerCount.js）。第一次開頁是 Auto，之後照上次的選擇。
-  // 使用者選了才記下，沒動過就不寫進儲存空間（utils/lastSelection.js）
   const [speakerCount, setChosenSpeakerCount] = useState(loadLastSpeakerCount);
   const setSpeakerCount = useCallback((next) => {
     setChosenSpeakerCount(next);
     saveLastSpeakerCount(next);
   }, []);
-  // 轉錄頁的全域提示詞：補充說明，送給沒有每檔設定提示詞的檔案（不必先按 Apply to All），
-  // 後端接在提示詞範本後面
   const [globalPrompt, setGlobalPrompt] = useState('');
 
   const { getProviderConfig } = useModelManager();
 
-  // 先選供應商、再選它的模型；兩者都照供應商清單的值送出，後端會驗證模型屬於這個供應商。
-  // 選擇的規則（預設、換供應商）見 utils/providerList.js 的 resolveSelection。
-  // 開頁時沿用上次的選擇，換了就記下來（utils/lastSelection.js）
   const {
     providerList,
     failed: providerListFailed,
@@ -94,12 +83,8 @@ export const TranscriptionProvider = ({ children }) => {
     setSelection((current) => withModel(current, nextModel));
   }, []);
 
-  // 選本機時先問這台電腦能不能轉錄（#11），以及有哪些裝置（#406）。什麼時候問由轉錄頁決定（每次進到轉錄頁、換模型時），
-  // 答案留在這裡，換頁不清掉（hooks/useLocalReadiness.js）
   const local = checksTranscribingMachine(providerList, provider);
   const [localReadiness, checkLocalReadiness] = useLocalReadiness(local ? model : null);
-  // 本機的裝置：使用者改選才記住（沒改過是 null），每次照裝置清單解出實際用的，記住的跑不了時改回偵測的結果
-  // （#402 Q17，utils/localDevices.js）。Docker 模式沒有裝置選單，送出時不帶裝置
   const [chosenDevice, setChosenDevice] = useState(loadLastDevice);
   const chooseDevice = useCallback((next) => {
     setChosenDevice(next);
@@ -107,17 +92,13 @@ export const TranscriptionProvider = ({ children }) => {
   }, []);
   const device = local ? resolveDevice(localReadiness, chosenDevice) : null;
 
-  // 所選模型支援哪些輸入與處理方式；模型能力還沒載入時不限制，由後端把關
   const capabilities = findModelCapabilities(providerList, provider, model);
   const supports = useMemo(() => modelSupports(capabilities), [capabilities]);
-  // 按 token 計費的模型才估算費用，本機不估（#18）
   const estimatesCost = billedPerToken(capabilities);
 
-  // 換到不支援所選處理模式的模型時退回標準，之後換回來也維持標準（#162）
   const processingMode = allowedProcessingMode(chosenProcessingMode, supports);
   if (processingMode !== chosenProcessingMode) setChosenProcessingMode(processingMode);
   const useBatchMode = processingMode === 'batch';
-  // 不會送出的輸入與原因：模型不吃的，以及批次不帶的使用者文稿（#66）
   const reasons = useMemo(() => disabledReasonsFor(supports, processingMode), [supports, processingMode]);
 
   const [isPreviewModalVisible, setIsPreviewModalVisible] = useState(false);
@@ -131,13 +112,11 @@ export const TranscriptionProvider = ({ children }) => {
     setFileList,
     socketManager,
     onBatchSubmitted: () => {
-      // 批次送出後解除 UI 處理鎖
       setIsProcessing(false);
       hasStartedProcessing.current = false;
     },
   });
 
-  // 批次狀態輪詢：偵測 batch_pending 檔案是否已完成
   const hasBatchPending = fileList.some((f) => f.status === 'batch_pending');
   useEffect(() => {
     if (!hasBatchPending) return;
@@ -169,7 +148,6 @@ export const TranscriptionProvider = ({ children }) => {
     return () => clearInterval(id);
   }, [hasBatchPending]);
 
-  // 所有 processing 檔案結束後自動解除 isProcessing 並總結結果
   const hasStartedProcessing = useRef(false);
   useEffect(() => {
     const stillProcessing = fileList.some((f) => f.status === 'processing');
@@ -224,7 +202,6 @@ export const TranscriptionProvider = ({ children }) => {
     message.success('已清除所有任務');
   }, [socketManager]);
 
-  // 取消單檔轉錄：等回應時檔案卡是取消中，之後的提示與檔案卡怎麼改見 utils/cancelOutcome.js
   const cancelTranscription = useCallback(async (uid) => {
     const target = fileList.find((f) => f.uid === uid);
     if (!target || target.status !== 'processing') return;
@@ -268,7 +245,6 @@ export const TranscriptionProvider = ({ children }) => {
 
     setIsProcessing(true);
 
-    // 提示詞範本不經前端：後端派送時從設定讀，接上每個檔案的補充說明（utils/transcribeRequest.js）
     const runner = useBatchMode ? startBatch : startRegular;
     const result = await runner({ provider, model, defaults, supports, device });
 

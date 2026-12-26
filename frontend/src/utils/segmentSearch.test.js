@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-// 伺服器的整合測試（tests/integration/test_transcripts_api.py 的 TestReplaceAll）用同一份案例
 import sharedCases from '../../../tests/fixtures/replace_all/cases.json?raw';
 import {
   findKeyAction,
@@ -13,11 +12,9 @@ import {
   stepMatch,
 } from './segmentSearch';
 
-/** 一個片段；text 是空的就是刪掉的片段（和 GET /transcripts 回的一樣）。 */
 const seg = (segKey, text) => ({ seg_key: segKey, text, deleted: !text.trim() });
 const segmentsOf = (...texts) => texts.map((text, i) => seg(String(i).padStart(4, '0'), text));
 
-/** 鍵盤事件裡用得到的欄位；沒寫的是沒按、不在選字。 */
 const key = (k, fields = {}) => ({
   key: k, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, keyCode: 0, ...fields,
 });
@@ -37,7 +34,6 @@ describe('全部取代的數目和伺服器一致（和整合測試共用的案�
     const plan = replacementPlan(segments, c.find, c.replacement);
 
     expect([plan.changedSegments, plan.occurrences]).toEqual([c.expected.changed_segments, c.expected.occurrences]);
-    // 改到的片段換成算出來的文字之後，就是伺服器存的校正後版本
     const byKey = new Map(plan.changes.map((change) => [change.segKey, change.text]));
     expect(segments.map((s) => (byKey.has(s.seg_key) ? byKey.get(s.seg_key) : s.text))).toEqual(c.expected.texts);
   });
@@ -136,7 +132,6 @@ describe('splitByMatches：標出符合的字', () => {
   });
 
   it('切逐字時間的一個字時，只取落在這個字裡的那一段', () => {
-    // 片段文字「Hello world」裡符合「lo wo」（3–8），切的是第二個字「world」（從 6 開始）
     expect(splitByMatches('world', [{ start: 3, end: 8 }], 6)).toEqual([
       { text: 'wo', match: true },
       { text: 'rld', match: false },

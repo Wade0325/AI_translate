@@ -1,26 +1,4 @@
-﻿<#
-.SYNOPSIS
-    AI_translate Docker 一鍵管理腳本（本機 Windows 單一環境）。
-
-.DESCRIPTION
-    包裝 docker compose 常用動作：
-      * 自動偵測 docker compose v2 / 舊版 docker-compose v1
-      * 啟動前檢查 Docker Desktop 是否已啟動、.env 是否存在
-      * up 預設帶 --build -d，完成後顯示 ps 摘要
-
-.EXAMPLE
-    .\dc.ps1                 # build + up -d（第一次 / 改程式後）
-    .\dc.ps1 start           # 只啟動，不 build（最快）
-    .\dc.ps1 stop            # 停止但保留容器，下次 start 秒起
-    .\dc.ps1 down            # 停止並移除容器
-    .\dc.ps1 restart celery-worker
-    .\dc.ps1 logs backend-service
-    .\dc.ps1 rebuild         # --no-cache 重新 build 並重啟
-    .\dc.ps1 ps
-    .\dc.ps1 help
-#>
-
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Position = 0)]
     [ValidateSet('up', 'start', 'stop', 'down', 'restart', 'logs', 'rebuild', 'ps', 'status', 'help', '')]

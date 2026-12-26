@@ -1,16 +1,8 @@
-"""WebSocket 握手的 Origin 檢查。
+"""瀏覽器的 WebSocket 不受同源政策限制，也沒有 CORS 預檢：任何網站的頁面都能連。
 
-瀏覽器的 WebSocket 不受同源政策限制，也沒有 CORS 預檢：任何網站的頁面都能連
-ws://localhost:8000/api/v1/...，提交轉錄請求、收看任務進度與結果。所以握手時檢查
-Origin 標頭：
-
-- 與伺服器自身同源（scheme、host、port 都相同；免安裝模式由本服務提供前端）→ 放行
-- 在 CORS 允許清單（``CORS_ALLOWED_ORIGINS``）內 → 放行。Docker 模式開發時，
-  Vite proxy 會把 Host 改成後端位址、Origin 原封不動，靠這條放行
-- 其他來源 → 以 1008（policy violation）拒絕
+- 在 CORS 允許清單（``CORS_ALLOWED_ORIGINS``）內 → 放行。Docker 模式開發時，Vite proxy 會把 Host 改成後端位址、
+  Origin 原封不動，靠這條放行
 - 沒有 Origin 標頭：非瀏覽器客戶端（瀏覽器一定會帶），放行
-
-以 ASGI middleware 實作，所有 WebSocket 端點（含日後新增的）都會經過。
 """
 
 from __future__ import annotations
@@ -27,7 +19,6 @@ from app.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
-# WebSocket 的 scheme 對應到頁面的 scheme（ws 握手來自 http 頁面，wss 來自 https）
 _WS_TO_HTTP = {"ws": "http", "wss": "https", "http": "http", "https": "https"}
 
 
@@ -65,7 +56,6 @@ def is_origin_allowed(
     scheme: str,
     allowed_origins: Iterable[str],
 ) -> bool:
-    """依上面的規則判斷握手的 Origin 是否可接受。"""
     if origin is None:
         return True
     if _normalize(origin) in {_normalize(o) for o in allowed_origins}:
@@ -77,8 +67,6 @@ def is_origin_allowed(
 
 
 class WebSocketOriginMiddleware:
-    """拒絕 Origin 不符的 WebSocket 握手；HTTP 請求原樣放行（交給 CORSMiddleware）。"""
-
     def __init__(self, app: ASGIApp, allowed_origins: Iterable[str] = ()):
         self.app = app
         self.allowed_origins = [_normalize(o) for o in allowed_origins]

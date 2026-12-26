@@ -1,9 +1,3 @@
-"""ffmpeg 靜態連入的函式庫與 Rust 套件的授權清單（#274）：tools/third_party_licenses.py。
-
-產生要連網（python -m tools.third_party_licenses），這裡測兩件事：
-- 已 commit 的清單是照 build_release.ps1 現在的釘版產生的：升級 ffmpeg 或 uv 而沒有重新產生時紅燈；
-- 產生器裡不連網的部分：git 樹裡認授權檔、子模組、DEPS、tar.gz。
-"""
 import io
 import re
 import subprocess
@@ -56,7 +50,6 @@ class TestCommittedLists:
     def test_libraries_cover_the_toolchain_runtime(self):
         text = third_party_licenses.FFMPEG_LIBRARIES.read_text(encoding="utf-8")
 
-        # winpthreads（MIT）與 GCC 的執行期函式庫例外條款是一定會連入的
         assert "mingw-w64-libraries/winpthreads/COPYING" in text
         assert "GCC RUNTIME LIBRARY EXCEPTION" in text
 
@@ -68,7 +61,6 @@ def _git(*args: str, cwd: Path) -> str:
 
 @pytest.fixture
 def upstream(tmp_path, monkeypatch) -> tuple[Path, str]:
-    """本機的 repo：根目錄與 third_party 的授權檔、測試資料夾裡的授權檔、一個子模組。"""
     monkeypatch.setattr(third_party_licenses, "CACHE", tmp_path / "cache")
     repo = tmp_path / "group" / "lib.git"
     repo.mkdir(parents=True)

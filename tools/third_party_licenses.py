@@ -1,26 +1,3 @@
-"""產生 ffmpeg.exe 靜態連入的函式庫、以及 Rust 套件的授權清單（#274）。
-
-用法（在 repo 根目錄，要連網；第一次約要半小時，之後用 build/cache/third-party 的快取）：
-
-    python -m tools.third_party_licenses
-
-產生三個檔案（發布包的 licenses\\ 資料夾）：
-
-    tools/portable/licenses/ffmpeg/libraries.txt    BtbN 建進 ffmpeg.exe 的 C／C++ 函式庫，加上 mingw-w64
-                                                    與 GCC 的執行期函式庫
-    tools/portable/licenses/ffmpeg/rust-crates.txt  其中 rav1e、librsvg 是 Rust 寫的：它們 Cargo.lock 的套件
-    tools/portable/licenses/uv/crates.txt           uv.exe：uv 的 Cargo.lock 的套件
-
-版本都從 build_release.ps1 的釘版來（$BtbnCommit、$UvVersion 等）。改了釘版就要重新產生；
-tests/unit/test_third_party_licenses.py 比對檔案開頭記的釘版，沒有重新產生時紅燈。
-
-每個函式庫的原始碼以 git 依 commit 抓取（只抓檔案樹，要讀的授權檔才下載）；svn 依 revision；
-Rust 套件從 crates.io 下載後驗 Cargo.lock 的 checksum。授權檔收原始碼樹裡所有像授權檔的檔案（認法見
-tools/license_texts.py），但略過測試、範例、效能測試等不會編進函式庫的資料夾。
-
-只讀、不執行上游的任何程式碼（BtbN 的腳本也是解析而已，見 tools/btbn_stages.py）。
-"""
-
 from __future__ import annotations
 
 import ast
@@ -51,14 +28,12 @@ CACHE = ROOT / "build" / "cache" / "third-party"
 UV_REPO = "https://github.com/astral-sh/uv.git"
 RUST_REPO = "https://github.com/rust-lang/rust.git"
 GCC_REPO = "https://github.com/gcc-mirror/gcc.git"
-# 套件沒附授權檔時用的 SPDX 標準全文
 SPDX_REPO = "https://github.com/spdx/license-list-data.git"
 SPDX_REF = "v3.29.0"
 SPDX_COMMIT = "31ba1a50e5397e00a304dbadc76531740e89ee48"
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
-# repo 裡沒有授權檔、授權寫在原始碼開頭註解的：{repo 網址（去掉 .git、小寫）: 收哪些路徑開頭的檔案}
 LICENSE_IN_HEADERS: dict[str, tuple[str, ...]] = {
     # 每個標頭檔開頭寫「This copyright notice applies to this header file only」，MIT
     "https://github.com/ffmpeg/nv-codec-headers": ("include/ffnvcodec/",),
@@ -74,14 +49,11 @@ def _git(*args: str, cwd: Path | None = None, timeout: int = 900) -> str:
 
 
 def _workdir(url: str) -> Path:
-    """快取裡放這個 repo 的資料夾：名稱短而固定（Windows 的路徑長度上限是 260 個字元）。"""
     name = re.sub(r"[^\w.-]+", "_", PurePosixPath(url.rstrip("/")).name.removesuffix(".git"))[:32]
     return CACHE / "git" / f"{name}-{hashlib.sha256(url.encode()).hexdigest()[:12]}"
 
 
 class GitTree:
-    """一個 commit 的檔案樹。只抓樹（--filter=blob:none），讀檔時才下載那個檔案。"""
-
     def __init__(self, url: str, ref: str, mirrors: Sequence[str] = ()):
         errors = []
         for candidate in (url, *mirrors):
@@ -97,7 +69,7 @@ class GitTree:
             raise ValueError(f"抓不到 {url} 的 {ref}：" + "；".join(errors))
         if COMMIT.fullmatch(ref) and self.commit != ref:
             raise ValueError(f"從 {url} 抓到的是 {self.commit}，不是釘的 {ref}")
-        self.entries: dict[str, tuple[str, str]] = {}  # 路徑 → (mode, 物件 ID)
+        self.entries: dict[str, tuple[str, str]] = {}
         for line in _git("ls-tree", "-r", "--full-tree", self.commit, cwd=self.dir).splitlines():
             meta, path = line.split("\t", 1)
             mode, _, sha = meta.split()
@@ -143,7 +115,6 @@ class GitTree:
         return found
 
     def submodules(self, only: Sequence[str] = ()) -> list[tuple[str, str, str]]:
-        """（路徑, 網址, commit）：.gitmodules 列的、這個 commit 釘住的子模組；only 有值時只取那些路徑。"""
         if ".gitmodules" not in self.entries:
             return []
         config = configparser.ConfigParser(interpolation=None)
@@ -177,7 +148,7 @@ def _http(url: str) -> bytes:
 
 
 def svn_license_files(repo: str, rev: str) -> list[LicenseFile]:
-    """svn 的某個 revision：以 mod_dav_svn 的 !svn/bc/<rev> 網址瀏覽目錄。"""
+    """以 mod_dav_svn 的 !svn/bc/<rev> 網址瀏覽目錄"""
     parsed = urllib.parse.urlsplit(repo)
     root, _, sub = parsed.path.partition("/svn/")
     base = f"{parsed.scheme}://{parsed.netloc}{root}/svn/!svn/bc/{rev}/{sub}/"
@@ -221,7 +192,6 @@ def download_verified(urls: Sequence[str], sha256: str, name: str) -> bytes:
 
 
 def tarball_license_files(data: bytes) -> list[LicenseFile]:
-    """tar.gz 裡的授權檔；路徑去掉最上層的資料夾。"""
     found = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
         for member in tar.getmembers():
@@ -235,7 +205,6 @@ def tarball_license_files(data: bytes) -> list[LicenseFile]:
 
 
 def meson_wrap(tree: GitTree, name: str) -> Component:
-    """meson 的 [wrap-file]：下載 source_url（或 source_fallback_url）並驗 source_hash。"""
     config = configparser.ConfigParser(interpolation=None)
     config.read_string(tree.read(f"subprojects/{name}.wrap").decode("utf-8"))
     if not config.has_section("wrap-file"):
@@ -248,7 +217,6 @@ def meson_wrap(tree: GitTree, name: str) -> Component:
 
 
 def gclient_deps(text: str) -> dict[str, tuple[str, str]]:
-    """shaderc 的 DEPS（gclient 格式）：{路徑: (網址, commit)}。只解析，不執行。"""
     tree = ast.parse(text)
     variables: dict[str, str] = {}
     deps: dict[str, tuple[str, str]] = {}
@@ -284,7 +252,6 @@ def _version(tree: GitTree, ref: str) -> str:
 
 
 def leading_comment(source: str) -> str | None:
-    """C 原始碼開頭的 /* … */ 註解（去掉每行開頭的 *）；開頭不是註解時回傳 None。"""
     match = re.match(r"\s*/\*(.*?)\*/", source, re.S)
     if match is None:
         return None
@@ -309,7 +276,6 @@ def _git_component(name: str, tree: GitTree, ref: str, removed: Iterable[str] = 
 
 
 def stage_components(stage: btbn_stages.Stage, seen: set[tuple[str, str]]) -> list[Component]:
-    """一個 BtbN stage 的元件：它的 repo、子模組、meson subproject、DEPS 列的 repo。"""
     out: list[Component] = []
 
     def add_git(name: str, url: str, ref: str, mirrors: Sequence[str] = (), removed: Iterable[str] = (),
@@ -354,7 +320,6 @@ def stage_components(stage: btbn_stages.Stage, seen: set[tuple[str, str]]) -> li
 
 
 def ffmpeg_components(pins: ffmpeg_sources.Pins, notices: str) -> tuple[list[Component], list[GitTree]]:
-    """BtbN 建進 ffmpeg.exe 的函式庫，以及用 cargo 建置的 stage 的 repo（給 Rust 套件用）。"""
     btbn = GitTree(ffmpeg_sources.BTBN_REPO, pins.btbn_commit)
     files = {p: btbn.read(p).decode("utf-8") for p in btbn.entries if p.startswith("scripts.d/")}
     scripts = btbn_stages.Scripts(files)
@@ -371,7 +336,6 @@ def ffmpeg_components(pins: ffmpeg_sources.Pins, notices: str) -> tuple[list[Com
 
 
 def _check_configure(scripts: btbn_stages.Scripts, notices: str) -> None:
-    """THIRD_PARTY_NOTICES.txt 記的 configure 參數裡，每個 --enable-xxx 都要有建了的 stage 負責。"""
     configure = ffmpeg_sources.notices_configure(notices)
     if configure is None:
         raise ValueError("THIRD_PARTY_NOTICES.txt 裡找不到 configure 參數")
@@ -387,7 +351,7 @@ def _check_configure(scripts: btbn_stages.Scripts, notices: str) -> None:
 
 
 def gcc_runtime(btbn: GitTree) -> Component:
-    """GCC 的執行期函式庫（libgcc、libstdc++、libgomp）：BtbN 的工具鏈以 -static-libgcc -static-libstdc++ 連入。"""
+    """BtbN 的工具鏈以 -static-libgcc -static-libstdc++ 連入"""
     config = btbn.read("images/base-win64/ct-ng-config").decode("utf-8")
     match = re.search(r'^CT_GCC_VERSION="([\d.]+)"$', config, re.M)
     if match is None:

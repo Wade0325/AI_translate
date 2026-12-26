@@ -1,27 +1,3 @@
-"""免安裝版附的前端第三方授權（#274）：frontend\\dist 打包的 npm 套件，連同授權全文。
-
-用法（在哪個目錄執行都可以，一律以 repo 根目錄為基準）：
-
-    npm ci --prefix frontend          # 授權全文從 frontend/node_modules 讀
-    python tools/npm_licenses.py      # 重新產生 tools/portable/licenses/frontend/npm-packages.txt
-
-清單從 frontend/package-lock.json 產生：
-- 不是開發用的套件（lockfile 沒標 ``"dev": true``），也就是 dependencies 與它們的依賴。建置時沒用到的
-  部分會被剔除，所以清單只會比 frontend/dist 裡的多、不會少（前提是介面的程式只 import dependencies 裡的
-  套件，tests/unit/test_npm_licenses.py 檢查）。
-- 建置工具注入 dist 的程式碼（INJECTED）：vite 是開發用的套件，但 production build 會把它的
-  modulepreload polyfill 與 @rollup/plugin-commonjs 的輔助函式放進 dist。
-
-tests/unit/test_npm_licenses.py 拿 package-lock.json 比對已 commit 的清單（stale_listing()，不需要
-node_modules）：新增、移除或升級前端依賴而沒有重新產生時紅燈。
-
-授權全文依序找：套件根目錄的 LICENSE、COPYING 等檔案；LICENSE_FROM 指定的同一個 repo 的套件；README 裡
-帶著著作權聲明的 License 一節；套件附的其他授權檔（例如內含的第三方程式碼）。都找不到就停下來，
-要人決定，不寫一份空的。
-
-只用標準函式庫。
-"""
-
 from __future__ import annotations
 
 import json
@@ -42,7 +18,6 @@ class Injected:
     """開發用的套件，但 production build 會把它的一部分程式碼放進 dist。"""
 
     reason: str
-    # 授權檔裡要收的段落：以這些字串開頭的標題（# 或 ##）底下的內容
     sections: tuple[str, ...]
     license_file: str
 
@@ -55,9 +30,8 @@ INJECTED = {
     ),
 }
 
-# 套件沒有附授權檔，但和同一個 repo 的另一個套件共用授權時，從那個套件取（產生時檢查兩者的 repo 相同）
 LICENSE_FROM = {
-    # ant-design/ant-design-icons 這個 monorepo 的兩個套件；icons-svg 的 npm 套件沒有附 LICENSE
+    # icons-svg 的 npm 套件沒有附 LICENSE
     "@ant-design/icons-svg": "@ant-design/icons",
 }
 
@@ -76,7 +50,6 @@ class Package:
     name: str
     version: str
     license: str
-    # package-lock.json 裡的路徑（node_modules/...），相對於 frontend/
     path: str
     injected: Injected | None = None
 
@@ -86,12 +59,11 @@ class Package:
 
 
 def _name(path: str, entry: dict) -> str:
-    # 別名安裝的套件，lockfile 的 name 是真正的套件名稱；其他的從路徑最後一段 node_modules/ 之後取
+    # 別名安裝的套件，lockfile 的 name 是真正的套件名稱
     return entry.get("name") or path.rsplit("node_modules/", 1)[-1]
 
 
 def packages(lock: dict) -> list[Package]:
-    """要列進清單的套件，依名稱與版本排序；同一個名稱與版本只列一次。"""
     entries = lock.get("packages")
     if not isinstance(entries, dict):
         raise ValueError("package-lock.json 沒有 packages（要 lockfileVersion 2 以上）")
@@ -119,19 +91,16 @@ def listing(pkgs: Sequence[Package]) -> list[str]:
 
 
 def committed_listing(text: str) -> list[str]:
-    """已產生的檔案裡的套件清單（每個套件一行）。"""
     lines = text.splitlines()
     try:
-        start = lines.index(LISTING_START) + 2  # 標題下面是一行 ---
+        start = lines.index(LISTING_START) + 2
     except ValueError as e:
         raise ValueError(f"{OUTPUT.name} 的格式不對：找不到「{LISTING_START}」") from e
-    # 清單一個套件一行，到第一個空行為止
     end = next((i for i in range(start, len(lines)) if not lines[i].strip()), len(lines))
     return lines[start:end]
 
 
 def stale_listing(lock: dict, committed: str) -> list[str]:
-    """已產生的清單和 package-lock.json 對不上的地方；對得上時是空的。"""
     expected = listing(packages(lock))
     actual = committed_listing(committed)
     problems = [f"清單少了：{line}" for line in expected if line not in actual]
@@ -151,7 +120,6 @@ def _read_text(path: Path) -> str:
 
 
 def _repo(pkg_json: dict) -> str | None:
-    """package.json 的 repository（或 homepage）指向的 GitHub repo，寫成 owner/name。"""
     repository = pkg_json.get("repository")
     urls = [repository.get("url", "") if isinstance(repository, dict) else repository or "",
             pkg_json.get("homepage") or ""]
@@ -163,7 +131,6 @@ def _repo(pkg_json: dict) -> str | None:
 
 
 def _readme_license_section(package_dir: Path) -> str | None:
-    """README 裡 License 一節的內容，只收帶著著作權聲明的（只寫「MIT」一個字的不算授權全文）。"""
     for readme in sorted(p for p in package_dir.iterdir() if p.is_file() and README_FILE.match(p.name)):
         lines = _read_text(readme).splitlines()
         for i, line in enumerate(lines):
@@ -200,7 +167,6 @@ def _join(package_dir: Path, files: Sequence[Path]) -> str:
 
 
 def _sections(text: str, starts: Sequence[str]) -> str:
-    """text 裡以 starts 開頭的每一個標題，連同它底下到下一個同級或更高的標題（或 --- 分隔線）為止。"""
     lines = text.splitlines()
     picked = []
     for start in starts:
@@ -219,7 +185,6 @@ def _sections(text: str, starts: Sequence[str]) -> str:
 
 
 def license_text(node_modules_root: Path, pkg: Package) -> tuple[str, str]:
-    """一個套件的授權全文：回傳（取自哪裡，全文）。找不到時丟 ValueError。"""
     package_dir = node_modules_root / pkg.path
     if not (package_dir / "package.json").is_file():
         raise ValueError(f"{package_dir} 不存在：先執行 npm ci --prefix frontend")
@@ -312,7 +277,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # 輸出到管線時用的是系統碼頁；印不出的字元改用跳脫，不讓腳本自己因為編碼而失敗
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.stderr.reconfigure(errors="backslashreplace")
     sys.exit(main(sys.argv[1:]))

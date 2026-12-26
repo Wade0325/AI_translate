@@ -1,7 +1,3 @@
-"""把轉好的檔案整理成會議紀錄（#443）：透過 API 跑完整條，供應商與語言模型都是假的。
-
-會議、人名與內容都是編的。不測提示詞的字，也不測語言模型寫得好不好。
-"""
 import threading
 import uuid
 from datetime import datetime
@@ -61,11 +57,9 @@ def test_a_transcribed_file_becomes_minutes_with_the_words_they_rest_on(api, fak
 
 
 NOTHING = extraction()
-"""什麼都沒有抽到。"""
 
 
 def correct(api, task: str, index: int, **change) -> None:
-    """在校正頁改第 ``index`` 個片段。"""
     seg_key = stored_segments(api, task)[index]["seg_key"]
     assert api.patch(f"/api/v1/transcripts/{task}/segments/{seg_key}", json=change).status_code == 200
 
@@ -76,18 +70,14 @@ def name(api, task: str, speaker: str, new_name: str) -> None:
 
 
 def prompted(fake_language_model) -> str:
-    """語言模型收到的全部內容。"""
     return "\n".join(message.content for messages in fake_language_model.asked for message in messages)
 
 
 def rows_of(db_session) -> dict[str, int]:
-    """每一張會議的表還有幾列（整個測試資料庫；其他測試的會議也算）。"""
     db_session.expire_all()
     return {table: db_session.execute(text(f"SELECT count(*) FROM {table}")).scalar()
             for table in Base.metadata.tables if table.startswith(("meeting", "minutes"))}
 
-
-# ── 出處 ──────────────────────────────────────────────────────────────────
 
 def test_segments_the_language_model_made_up_are_never_cited(api, fake, fake_language_model):
     task = transcribe(api, fake, LINES)
@@ -108,7 +98,6 @@ def test_the_corrected_version_is_read_and_deleted_segments_are_left_out(api, fa
     correct(api, task, 0, text="那預算就七十萬。", speaker="S1")
     correct(api, task, 1, text="")
     name(api, task, "S1", "陳怡君")
-    # 第二句刪掉了：編號 2 是原本的第三句
     fake_language_model.script = [extraction(decisions=[item("預算定為 70 萬。", 1, 2)]), summary()]
 
     minutes = organized(api, add_meeting(api, task))["minutes"]
@@ -140,14 +129,11 @@ def test_a_line_supporting_two_points_is_quoted_once(api, fake, fake_language_mo
     assert quotes(shown) == [("S0", LINES[2][3]), ("S1", LINES[3][3])]
 
 
-# ── 參加的人 ──────────────────────────────────────────────────────────────
-
 def test_the_minutes_follow_a_new_name_without_asking_again(api, fake, fake_language_model):
     task = transcribe(api, fake, LINES)
     name(api, task, "S0", "王小明")
     fake_language_model.script = [
         extraction(
-            # 代號加了方括號、沒加、直接寫名字、不存在的代號
             decisions=[item("[P1]和P2同意預算。", 1, 2), item("王小明決定不加預算。", 1), item("[P9]不同意。", 1)],
             action_items=[item("請供應商報價", 3, assignee="P2"), item("看合約", 4, assignee="王小明"),
                           item("訂會議室", 4, assignee="林志偉"), item("寫報告", 5), item("問法務", 5, assignee="P9")]),
@@ -211,7 +197,6 @@ def test_every_text_on_the_page_follows_a_new_name(api, fake, fake_language_mode
 ])
 def test_however_the_people_to_do_it_are_written_they_are_shown_by_name(
         api, fake, fake_language_model, written, shown):
-    # 會議裡有人說過 P1：文字裡沒加方括號的 P1 分不出是不是人，負責人那一欄的一定是
     task = transcribe(api, fake, [(0.5, 2.0, 0, "P1 的问题先修。"), (2.2, 3.0, 1, "好。")])
     name(api, task, "S0", "王小明")
     fake_language_model.script = [extraction(action_items=[item("修問題", 1, assignee=written)]), summary()]
@@ -235,11 +220,8 @@ def test_a_one_character_name_is_still_the_person_in_the_meeting(api, fake, fake
     name(api, task, "S0", "王小明")
 
     [action] = meeting(api, meeting_id)["minutes"]["action_items"]
-    # 一個字的名字在文字裡容易是別的詞，不動
     assert (action["assignee"], action["text"]) == ("王小明", "問國王飯店")
 
-
-# ── 用什麼語言寫 ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("words, language", [
     ("来週の会議で予算を決めましょう。", "日文"),
@@ -247,7 +229,6 @@ def test_a_one_character_name_is_still_the_person_in_the_meeting(api, fake, fake
     ("Let's decide the budget next week.", "逐字稿的語言"),
 ], ids=["japanese", "chinese", "english"])
 def test_the_minutes_are_written_in_the_language_that_was_spoken(api, fake, fake_language_model, words, language):
-    # 選的語言是中文，看的是逐字稿實際的文字
     task = transcribe(api, fake, [(0.5, 2.0, 0, words)], source_lang="zh")
     fake_language_model.script = [extraction(decisions=[item("OK", 1)]), summary()]
 
@@ -256,11 +237,8 @@ def test_the_minutes_are_written_in_the_language_that_was_spoken(api, fake, fake
     assert [f"用{language}寫" in messages[0].content for messages in fake_language_model.asked] == [True, True]
 
 
-# ── 很長的會議 ────────────────────────────────────────────────────────────
-
 def test_a_long_meeting_is_read_in_overlapping_parts_and_the_same_thing_is_listed_once(
         api, fake, fake_language_model):
-    # 每句 900 字，一塊 12,000 字放得下 13 句，前後重疊 1 句
     lines = [(n * 0.5, n * 0.5 + 0.4, n % 2, f"第{n + 1}句" + "嗯" * 896) for n in range(20)]
     task = transcribe(api, fake, lines)
     fake_language_model.script = [
@@ -277,17 +255,14 @@ def test_a_long_meeting_is_read_in_overlapping_parts_and_the_same_thing_is_liste
     first, second, _ = [messages[-1].content for messages in fake_language_model.asked]
     assert [f"第{n}句" in first for n in (1, 13, 14)] == [True, True, False]
     assert [f"第{n}句" in second for n in (12, 13, 20)] == [False, True, True]
-    # 「80 萬」和「八十萬」是同一件事；肯定和否定不是
     assert [(entry["text"], len(entry["citations"])) for entry in minutes["decisions"]] == [
         ("預算定為 80 萬。", 3), ("不換供應商。", 1), ("換供應商。", 1)]
     assert [(entry["assignee"], entry["text"], entry["due"]) for entry in minutes["action_items"]] == [
         ("S0", "問報價", None), ("S1", "訂會議室", "明天"),
-        # 同一塊裡另外列的一件，不會因為出處相同就併掉
         ("S1", "寄資料給客戶", None)]
 
 
 LONG = [(n * 0.5, n * 0.5 + 0.4, n % 2, f"第{n + 1}句" + "嗯" * 896) for n in range(20)]
-"""切成兩塊：第 1 到 13 句、第 13 到 20 句。"""
 
 
 def test_two_things_said_in_the_same_sentence_stay_two(api, fake, fake_language_model):
@@ -315,7 +290,6 @@ def test_what_was_said_last_is_kept_when_they_changed_their_minds(api, fake, fak
     minutes = organized(api, add_meeting(api, task))["minutes"]
 
     assert [(entry["text"], len(entry["citations"])) for entry in minutes["decisions"]] == [("採用 B 方案。", 2)]
-    # 後來沒有再說的，留著先前說的
     assert [(entry["assignee"], entry["text"], entry["due"]) for entry in minutes["action_items"]] == [
         ("S0", "交報告", "下週三"), (None, "整理測試機的清單", "後天")]
 
@@ -332,10 +306,7 @@ def test_only_segments_the_language_model_was_shown_are_cited(api, fake, fake_la
         ("預算八十萬。", ["第3句"]), ("換供應商。", ["第14句"])]
 
 
-# ── 存下來的 ──────────────────────────────────────────────────────────────
-
 def test_how_it_was_organized_is_kept(api, fake, fake_language_model, db_session):
-    # 畫面不顯示，只能從資料庫看
     task = transcribe(api, fake, LINES)
     written = [extraction(decisions=[item("預算定為 80 萬。", 1)]), summary(("預算定為 80 萬。", [1]))]
     fake_language_model.script = list(written)
@@ -352,16 +323,12 @@ def test_how_it_was_organized_is_kept(api, fake, fake_language_model, db_session
     assert [output.raw for output in outputs] == written
 
 
-# ── 沒有整理好 ────────────────────────────────────────────────────────────
-
 SECRET = "王小明說預算改成八十萬"
-"""認得出來的一段會議內容。"""
 
 
 @pytest.mark.parametrize("script, code", [
     ([BREAKS], ErrorCode.LANGUAGE_MODEL_FAILED),
     ([SECRET, f'{{"decisions": "{SECRET}"}}'], ErrorCode.LANGUAGE_MODEL_BAD_ANSWER),
-    # 少寫一種的不算數，不當成「沒有」
     (['{"decisions": []}'] * 2, ErrorCode.LANGUAGE_MODEL_BAD_ANSWER),
     ([extraction(decisions=[item(SECRET, 1)]), BREAKS], ErrorCode.LANGUAGE_MODEL_FAILED),
 ], ids=["breaks", "bad-format", "missing-section", "summary-breaks"])
@@ -439,8 +406,6 @@ def test_a_meeting_where_nothing_was_said_needs_no_language_model(api, fake, fak
     assert fake_language_model.asked == []
 
 
-# ── 和轉錄排同一條隊伍 ────────────────────────────────────────────────────
-
 def test_a_file_waits_until_the_meeting_is_organized(api, fake, fake_language_model):
     first = transcribe(api, fake, LINES, "uid-line-1")
     fake_language_model.script = [NOTHING]
@@ -448,7 +413,6 @@ def test_a_file_waits_until_the_meeting_is_organized(api, fake, fake_language_mo
     meeting_id = add_meeting(api, first)
     assert fake_language_model.waiting.wait(TIMEOUT)
     assert meeting(api, meeting_id)["status"] == "organizing"
-    # 正在整理時再按一次，不會多整理一次
     api.post(f"/api/v1/meetings/{meeting_id}/organize")
     release = threading.Timer(0.3, fake_language_model.hold.set)
     release.start()
@@ -480,7 +444,6 @@ def test_a_meeting_cut_off_last_time_is_a_failure_after_restarting(api, fake, fa
     fake_language_model.script = [NOTHING]
     meeting_id = add_meeting(api, task)
     organized(api, meeting_id)
-    # 行程直接被結束時，狀態停在整理中
     db_session.execute(text("UPDATE meeting_minutes SET status = 'organizing' WHERE meeting_id = :id"),
                        {"id": uuid.UUID(meeting_id).hex})
     db_session.commit()
@@ -491,8 +454,6 @@ def test_a_meeting_cut_off_last_time_is_a_failure_after_restarting(api, fake, fa
     done = meeting(api, meeting_id)
     assert (done["status"], done["error_code"]) == ("failed", ErrorCode.INTERRUPTED)
 
-
-# ── 加成會議 ──────────────────────────────────────────────────────────────
 
 def test_the_title_and_the_date_come_from_the_file(api, fake, fake_language_model, db_session):
     task = transcribe(api, fake, LINES, name="A 案週會 v1.2.m4a")
@@ -545,8 +506,6 @@ def test_an_unknown_file_or_meeting_is_404(api, fake_language_model):
     assert api.post(f"/api/v1/meetings/{unknown}/organize").status_code == 404
 
 
-# ── 刪掉檔案 ──────────────────────────────────────────────────────────────
-
 def test_deleting_the_file_deletes_everything_about_the_meeting(
         api, fake, fake_language_model, db_session, monkeypatch):
     before = rows_of(db_session)
@@ -555,7 +514,6 @@ def test_deleting_the_file_deletes_everything_about_the_meeting(
     meeting_id = add_meeting(api, task)
     organized(api, meeting_id)
     assert all(count > before[table] for table, count in rows_of(db_session).items())
-    # 會議的功能後來關掉了也一樣
     monkeypatch.setattr(get_settings(), "language_model_url", "")
 
     assert api.delete(f"/api/v1/history/{task}").status_code == 200
@@ -576,7 +534,6 @@ def test_deleting_the_file_while_it_is_organized_stops_and_leaves_nothing(
 
     assert api.delete(f"/api/v1/history/{task}").status_code == 200
 
-    # 正在問語言模型的那一次停了，隊伍空出來
     wait_until(lambda: not in_process_run_mode.is_alive(str(minutes_id)))
     assert rows_of(db_session) == before
 
@@ -614,7 +571,6 @@ def test_deleting_the_file_just_after_an_answer_leaves_nothing(
 
     assert response.status_code in (200, 404)
     assert done.wait(TIMEOUT)
-    # 隊伍裡的下一件做完時，被刪掉的那一次一定停了
     transcribe(api, fake, LINES, "uid-after")
     assert rows_of(db_session) == before
 

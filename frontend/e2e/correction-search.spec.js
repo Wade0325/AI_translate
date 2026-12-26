@@ -1,11 +1,6 @@
 import { test, expect } from './support/test.js'
 import { correctionsBackend, openCorrection, rowAt, segment } from './support/correction.js'
 
-/**
- * 校正頁的尋找與全部取代（#356）。假後端照 ADR 0011 記下每次校正（support/correction.js 的 correctionsBackend），
- * 全部取代算一次操作，可以整批復原。
- */
-
 const SEGMENTS = [
     segment(0, 0.5, 3.5, 'S0', '王曉明先說明進度。'),
     segment(1, 4.0, 7.5, 'S1', '謝謝王曉明，王曉明的報告很清楚。'),
@@ -13,11 +8,9 @@ const SEGMENTS = [
     segment(3, 10.0, 14.0, 'S1', 'Mimiji 和 MIMIJI 都可以。'),
 ]
 
-/** 尋找列與裡面的東西。 */
 const findBar = (page) => page.getByRole('search', { name: '尋找與取代' })
 const findBox = (page) => findBar(page).getByRole('textbox', { name: '尋找', exact: true })
 const counter = (page) => findBar(page).locator('[aria-live]')
-/** 那一列標出來的符合的字（本機的片段一個字一段，「王曉明」標成三段，接起來比對）。 */
 const marks = (page, index) => rowAt(page, index).locator('mark')
 const markedText = async (page, index) => (await marks(page, index).allTextContents()).join('')
 
@@ -34,7 +27,6 @@ test('按 Ctrl+F 開頁面自己的尋找：寫出符合的片段數，Enter 與
     expect(await markedText(page, 0)).toBe('王曉明')
     expect(await markedText(page, 1)).toBe('王曉明王曉明')
     await expect(marks(page, 2)).toHaveCount(0)
-    // 現在跳到的那個片段標得更明顯
     await expect(rowAt(page, 0).locator('[data-current-match]')).toHaveCount(1)
 
     await findBox(page).press('Enter')
@@ -47,7 +39,6 @@ test('按 Ctrl+F 開頁面自己的尋找：寫出符合的片段數，Enter 與
     await findBar(page).getByRole('button', { name: '上一個符合的片段' }).click()
     await expect(counter(page)).toHaveText('1／2 個片段')
 
-    // 英文不分大小寫；本機的片段標字時照樣標得出來
     await findBox(page).fill('mimiji')
     await expect(counter(page)).toHaveText('1／1 個片段')
     expect(await markedText(page, 3)).toBe('MimijiMIMIJI')
@@ -55,7 +46,6 @@ test('按 Ctrl+F 開頁面自己的尋找：寫出符合的片段數，Enter 與
     await findBox(page).fill('明天')
     await expect(counter(page)).toHaveText('沒有符合的片段')
 
-    // Esc 收起尋找列，符合的字不再標
     await findBox(page).press('Escape')
     await expect(findBar(page)).toHaveCount(0)
     await expect(page.locator('mark')).toHaveCount(0)
@@ -89,7 +79,6 @@ test('全部取代：先寫明會改到幾個片段、一共幾處，確認之�
     const confirm = page.locator('.ant-popconfirm').filter({ visible: true })
     await expect(confirm).toContainText('把「王曉明」換成「王小明」')
     await expect(confirm).toContainText('會改到 2 個片段，一共 3 處。')
-    // 確認之前什麼都不送
     expect(backend.requests.filter((r) => r.path.endsWith('/replace-all'))).toEqual([])
     await confirm.getByRole('button', { name: '全部取代' }).click()
 
@@ -99,7 +88,6 @@ test('全部取代：先寫明會改到幾個片段、一共幾處，確認之�
     await expect(counter(page)).toHaveText('沒有符合的片段')
     expect(backend.requests.filter((r) => r.path.endsWith('/replace-all')).map((r) => r.body))
         .toEqual([{ find: '王曉明', replacement: '王小明' }])
-    // 一次操作：兩個片段各記一筆，共用一個操作編號
     expect(fake.records.map((r) => [r.seg_key, r.operation_id])).toEqual([['0.0000', 'op-1'], ['0.0001', 'op-1']])
 
     const toast = page.getByRole('status').filter({ hasText: '已取代 2 個片段，一共 3 處' })
@@ -147,7 +135,6 @@ test('刪掉的片段不找；取代之後內容都和現在相同時不能按�
     await expect(counter(page)).toHaveText('1／1 個片段')
     await expect(marks(page, 0)).toHaveCount(0)
 
-    // 「MIMIJI」換成「Mimiji」會改到；「Mimiji」本來就是，換了也一樣
     await findBox(page).fill('mimiji')
     await findBar(page).getByLabel('取代為').fill('Mimiji')
     await expect(findBar(page).getByRole('button', { name: '全部取代' })).toBeEnabled()
@@ -178,7 +165,6 @@ test('選起來的字找不到時，照樣開尋找列，寫沒有符合的片�
     const fake = correctionsBackend(SEGMENTS)
     await openCorrection(page, mockBackend, { segments: SEGMENTS, routes: fake.routes })
 
-    // 選起頁面上方的檔名（不在任何片段裡）再按 Ctrl+F
     await page.getByText('meeting.wav').evaluate((element) => {
         const range = document.createRange()
         range.selectNodeContents(element)

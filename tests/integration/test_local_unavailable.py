@@ -1,15 +1,3 @@
-"""本機不能用時，轉錄頁、設定頁與「複製診斷資訊」寫同一個原因（#262、#311）；顯卡用不了、CPU 能用時，各處都改用
-CPU（#406）。
-
-測試範圍（免安裝模式）：
-  GET /api/v1/setting/local-models/readiness  轉錄頁選本機時的就緒提示與裝置選單
-  GET /api/v1/setting/local-models/status     設定頁的本機卡片
-  POST /api/v1/setting/test                   設定頁的「測試」
-  GET /api/v1/diagnostics                     複製診斷資訊
-  registry.open_provider                      任務開始轉錄時建立本機轉接器（失敗時任務的細節）
-
-torch 換成 tests/support/fake_torch.py 的假 torch，走真的 :func:`weights.detect_gpus`。
-"""
 import platform
 
 import pytest
@@ -29,7 +17,7 @@ from tests.support.fake_torch import (
     torch_import_fails,
 )
 
-_real_vc_runtime_problem = weights._vc_runtime_problem  # windows_standalone 換掉它；查 DLL 的測試換回來
+_real_vc_runtime_problem = weights._vc_runtime_problem
 
 READINESS_URL = "/api/v1/setting/local-models/readiness"
 TEST_URL = "/api/v1/setting/test"
@@ -39,7 +27,6 @@ DIAGNOSTICS_URL = "/api/v1/diagnostics"
 
 @pytest.fixture(autouse=True)
 def windows_standalone(monkeypatch, tmp_path):
-    """免安裝模式的 Windows 電腦，nvidia-smi 回報驅動 472.12，模型權重都已下載。"""
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
     monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
     monkeypatch.setattr(platform, "system", lambda: "Windows")
@@ -53,7 +40,6 @@ def too_little_memory_for_the_cpu(monkeypatch):
 
 
 def task_failure() -> str | None:
-    """任務開始轉錄、建立本機轉接器時失敗的細節（任務紀錄與畫面寫的）；建立得了時是 None。"""
     try:
         registry.open_provider("local", "moss-align")
     except weights.LocalNotReady as error:
@@ -74,7 +60,6 @@ def what_each_page_says(client) -> dict:
         "settings_device": status["default_device"],
         "test": test["message"],
         "task": task_failure(),
-        # PyTorch 用不了顯卡的原因（「顯卡：」）在裝置的每一列（「裝置：」）前面
         "diagnostics": next(line for line in lines if line.startswith(("- 顯卡：", "- 裝置："))),
         "diagnostics_device": next(line for line in lines if line.startswith("- 預設裝置：")),
         "torch_error": next((line for line in lines if line.startswith("- PyTorch 的錯誤：")), None),
@@ -97,7 +82,6 @@ def test_without_a_usable_gpu_every_page_uses_the_cpu(client, monkeypatch, cause
     assert (said["reason"], said["readiness"], said["settings"]) == (None, None, None)
     assert said["transcription_page_device"] == said["settings_device"] == "cpu"
     assert said["test"].startswith("本機已就緒：CPU｜Test CPU，")
-    # 診斷資訊照樣寫出顯卡為什麼用不了，附上原始錯誤
     assert said["diagnostics"] == f"- 顯卡：{problem}"
     assert said["diagnostics_device"] == "- 預設裝置：CPU｜Test CPU"
     assert said["torch_error"]
@@ -143,7 +127,6 @@ def test_when_pytorch_does_not_load_neither_the_gpu_nor_the_cpu_can_run(client, 
 
 @pytest.mark.parametrize("nvidia", [True, False], ids=["nvidia_driver", "no_nvidia_driver"])
 def test_missing_visual_cpp_runtime_reads_the_same_everywhere(client, monkeypatch, tmp_path, nvidia):
-    # 沒有 NVIDIA 驅動時也寫缺什麼：裝好就能用 CPU 轉錄（#406；以前先說沒有顯卡，#304）
     system32 = tmp_path / "System32"
     system32.mkdir()
     if nvidia:
@@ -165,8 +148,6 @@ def test_missing_visual_cpp_runtime_reads_the_same_everywhere(client, monkeypatc
 
 @pytest.mark.parametrize("nvidia", [True, False], ids=["nvidia_driver", "no_nvidia_driver"])
 def test_missing_visual_cpp_runtime_with_too_little_memory_for_the_cpu(client, monkeypatch, tmp_path, nvidia):
-    # 沒有 NVIDIA 驅動的電腦裝好 VC++ 可轉散發套件也只有 CPU 能用，記憶體又不夠用 CPU：裝了也沒用，不叫使用者去裝，
-    # 照記憶體不夠的寫法寫出兩個原因。有 NVIDIA 驅動的電腦裝好就能用顯卡，照舊
     system32 = tmp_path / "System32"
     system32.mkdir()
     if nvidia:
@@ -205,8 +186,6 @@ def test_a_usable_gpu_is_ready_everywhere(client, monkeypatch):
 
 
 def test_a_package_that_fails_to_load_is_not_ready_anywhere(client, monkeypatch):
-    # PR #306 在 Wade 的電腦上的情況：顯卡能用，import moss_transcribe_diarize 卻因為使用者自己裝的
-    # torchvision 失敗。以前轉錄頁說能轉錄、任務失敗時又說「缺少套件」（#311）
     fake_torch(monkeypatch, card=RTX_4080)
     packages._results[packages.MOSS] = packages.PackageUnavailable(
         "package_load_failed", "moss-transcribe-diarize",

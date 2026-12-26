@@ -1,13 +1,3 @@
-# 轉正式版（ADR 0012）：發布前的固定流程跑完之後，到 GitHub 的 Actions 頁選「轉正式版」→「Run workflow」
-# （分支選 main），填測試版的版本號（例如 v0.2.1.315）與結果：
-# - 通過：同一個 Release 改成正式版並標成 Latest。標題拿掉「（測試中）」，說明拿掉第一段的提醒，變更清單改成
-#   從上一個正式版算起。附件與 tag 都不動：使用者拿到的 zip 就是測過的那一個，不重建。
-# - 未通過：留在 Releases 頁、仍是 Pre-release，標題改成「（未通過，請勿使用）」，說明第一段換成請勿使用的提醒。
-# 只改 release 的標題、說明與 Pre-release／Latest 的標記，不建置、不執行第三方套件。改之前確認它是還在測試中的
-# 版本（已經轉過或標過的不再動；轉正式版時不能已經有比它新的正式版），改之後確認是同一個 release、附件完全沒變。
-# 判斷寫在 tools/release_assets.py（tests/unit/test_release_assets.py 測），這個檔的結構由
-# tests/unit/test_release_workflow.py 守住。
-
 name: 轉正式版
 
 on:
@@ -28,7 +18,6 @@ on:
 permissions: {}
 
 concurrency:
-  # 和發測試版（release.yml）同一個群組：同一時間只改一個 release
   group: release
   cancel-in-progress: false
 
@@ -37,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # 改 release 的標題、說明與標記；產生變更清單
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -63,12 +52,11 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # 說明的「已知限制」取自這個版本的 tag 上的 README
+          fetch-depth: 0
           persist-credentials: false
 
       - name: 確認是還在測試中的版本
         id: before
-        # 只用 runner 內建的 Python 與標準函式庫。先檢查版本號的格式，才拿它組 API 的網址
         env:
           STAGE: ${{ steps.stage.outputs.stage }}
         run: |
@@ -104,10 +92,8 @@ jobs:
           set -euo pipefail
           title=$(cat "$RUNNER_TEMP/title.txt")
           if [ "$STAGE" = "official" ]; then
-            # Pre-release 改成正式版並標成 Latest；四段的版本號不是 SemVer，所以明確帶 make_latest=true
             gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -f name="$title" \
               -F body=@"$RUNNER_TEMP/notes.md" -F prerelease=false -f make_latest=true > "$RUNNER_TEMP/after.json"
-            # Latest 換過來可能要一點時間：最多等 5 次，每次 3 秒，之後交給下一步判斷
             for attempt in 1 2 3 4 5; do
               gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest.json"
               if [ "$(jq -r .tag_name "$RUNNER_TEMP/latest.json")" = "$VERSION" ]; then break; fi

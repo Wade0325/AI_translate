@@ -3,12 +3,6 @@ import { reply } from './support/backend.js'
 import { row, segment, serveAudio, transcript } from './support/correction.js'
 import { PAGES } from '../src/constants/pages.js'
 
-/**
- * 會議頁（#443）：五段會議紀錄、每一點的原話、播放、跳到逐字稿那一句，以及整理中與整理失敗。會議與人名都是編的。
- *
- * 形狀照 backend/app/schemas/schemas.py 的 MeetingResponse；欄位一改名，這裡要跟著改。
- */
-
 const quote = (seq, start, end, speaker, text) => ({
     task_uuid: 'task-1', seg_key: `0.${String(seq).padStart(4, '0')}`, start, end, speaker, text,
 })
@@ -59,7 +53,6 @@ test('五段都在，沒有的寫「沒有」；待辦事項寫出誰、做什�
     await expect(section(page, '還沒決定的事')).toContainText('沒有')
     const actions = section(page, '待辦事項').getByRole('listitem')
     await expect(actions.first()).toContainText('S1請三家供應商重新報價下周三以前')
-    // 同一件事的討論重點放在一起
     await expect(section(page, '討論重點').getByRole('heading', { level: 3 })).toHaveText(['預算', '供應商'])
 })
 
@@ -92,7 +85,6 @@ test('播放一句，播到那一句結束就停；沒有寫結束的播到檔�
     expect(stopped.time).toBeGreaterThanOrEqual(2)
     expect(stopped.time).toBeLessThan(3)
 
-    // 換一句播，前一句就停
     const action = section(page, '待辦事項').getByRole('listitem').first()
     await decision.getByRole('button', { name: '播放 00:01' }).click()
     await action.getByRole('button', { name: '播放 00:06' }).click()

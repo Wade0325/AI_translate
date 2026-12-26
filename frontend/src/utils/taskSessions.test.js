@@ -14,12 +14,10 @@ import {
   sessionHasProcessing,
 } from './taskSessions';
 
-// 後端 GET /batch/tasks 的一筆批次，只留分組用得到的欄位
 function batch(fields) {
   return { batch_id: 'batch-1', status: 'POLLING', created_at: '2026-10-20T10:00:00', ...fields };
 }
 
-// 後端 GET /history/active 的一筆單檔任務，只留分組用得到的欄位
 function single(fields) {
   return {
     task_uuid: 'task-1',
@@ -30,12 +28,10 @@ function single(fields) {
   };
 }
 
-// 每一組裡的任務，批次用 batch id、單檔任務用 uuid 表示
 function groups(sessions) {
   return sessions.map((session) => session.items.map(({ task }) => task.batch_id ?? task.task_uuid));
 }
 
-// 單檔任務查不到 session id 時，會改查這個分頁記下的紀錄（transcribeSessions.js）
 beforeEach(() => {
   vi.stubGlobal('sessionStorage', createMemoryStorage());
 });
@@ -174,7 +170,6 @@ describe('buildTaskSessions：任務頁把同一次開始的任務分成一組',
 });
 
 describe('批次還在處理、停住了、已經完成，或失敗了', () => {
-  // 依序是 isBatchProcessing、isBatchInterrupted、isBatchCompleted、isBatchFailed
   const kinds = (task) =>
     [isBatchProcessing, isBatchInterrupted, isBatchCompleted, isBatchFailed].map((is) => is(task));
 

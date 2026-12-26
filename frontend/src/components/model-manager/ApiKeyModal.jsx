@@ -1,10 +1,5 @@
 import { Modal, Input } from 'antd';
 
-/**
- * 編輯供應商的 API 金鑰 Modal；providerLabel 是畫面上的供應商名稱。
- * 金鑰只有一個欄位（#19），清空後保存就是刪掉金鑰。
- * 邏輯仍在 ModelManagerProvider 中，這裡只負責呈現。
- */
 export default function ApiKeyModal({
     open,
     providerLabel,

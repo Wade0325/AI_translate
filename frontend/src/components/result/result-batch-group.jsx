@@ -25,7 +25,6 @@ export function ResultBatchGroup({ label, files }) {
 
     return (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* Batch header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -60,7 +59,6 @@ export function ResultBatchGroup({ label, files }) {
                 </Dropdown>
             </div>
 
-            {/* File cards */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {files.map((file) => (
                     <ResultFileCard

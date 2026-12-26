@@ -22,7 +22,6 @@ import { TranscriptDownloadMenu } from "../components/transcript-download-menu"
 
 const { Text } = Typography
 
-/** 寫在檔名下面的一行（失敗的原因、可能掉尾）：和檔名的文字對齊。 */
 const UNDER_FILENAME = { display: "block", maxWidth: 250, marginLeft: 22, fontSize: 12 }
 
 export default function HistoryPage() {
@@ -107,19 +106,16 @@ export default function HistoryPage() {
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                         <FileTextOutlined style={{ color: "#2dd4a8" }} />
                         <Text ellipsis style={{ color: "#e8e8e8", maxWidth: 250 }}>{v || "—"}</Text>
-                        {/* 有校正紀錄的任務（改回原樣的也算）：找得到哪些已經校過（#348） */}
                         {record.has_corrections && (
                             <Tag color="gold" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: "18px" }}>有校正</Tag>
                         )}
                     </div>
-                    {/* 失敗的原因寫在檔名下面，滑過去看下一步、錯誤碼與細節 */}
                     {record.status === TASK_STATUS.FAILED && (record.error_code || record.error_message) && (
                         <FailureSummary
                             failure={failureOf(record)}
                             style={UNDER_FILENAME}
                         />
                     )}
-                    {/* 完成了，轉錄結果卻可能少了一段（#257）：滑過去看下一步 */}
                     {record.status === TASK_STATUS.COMPLETED && (
                         <TailLossSummary
                             seconds={record.tail_loss_from_seconds}
@@ -212,8 +208,6 @@ export default function HistoryPage() {
             fixed: "right",
             render: (_, record) => (
                 <Space size={0}>
-                    {/* 能校正的任務才有入口：已完成、有片段、不是轉錄並翻譯的任務，由後端判斷（#347）。和旁邊一樣只放圖示，
-                        這一欄不變寬：視窗窄的時候檔名那一欄已經只剩幾個字 */}
                     {record.correctable && (
                         <Tooltip title="校正">
                             <Link
@@ -225,7 +219,6 @@ export default function HistoryPage() {
                             </Link>
                         </Tooltip>
                     )}
-                    {/* 有校正的任務多一組「原始轉錄」；沒有校正的任務和以前一樣只有四種輸出格式（#346） */}
                     {record.status === TASK_STATUS.COMPLETED && (
                         <TranscriptDownloadMenu
                             taskUuid={record.task_uuid}
@@ -242,7 +235,6 @@ export default function HistoryPage() {
                             </Tooltip>
                         </TranscriptDownloadMenu>
                     )}
-                    {/* 校正紀錄跟著任務一起刪（#25 故事 81），有校正的任務先說清楚（#348） */}
                     <Popconfirm
                         title="確定刪除此紀錄？"
                         description={record.has_corrections ? "這個任務的校正會一起刪掉" : undefined}
@@ -257,7 +249,6 @@ export default function HistoryPage() {
         },
     ]
 
-    // 成功率照後端算：完成 /（完成＋失敗），處理中與已取消的不算（#18）
     const successRate = stats.success_rate.toFixed(1)
 
     return (
@@ -312,7 +303,6 @@ export default function HistoryPage() {
                         onChange={(e) => {
                             const value = e.target.value
                             setSearchKeyword(value)
-                            // 按 allowClear 的 × 或刪到空字串時立即還原列表（輸入中不逐字查詢）
                             if (value === "" && searchKeyword !== "") {
                                 fetchHistory(1, pagination.pageSize, { keyword: "" })
                             }

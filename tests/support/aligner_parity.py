@@ -1,18 +1,3 @@
-"""用真的對齊器斷詞，確認本機存下來的逐字時間，輸出格式模組都用得上。
-
-tests/unit/test_output_format.py 另開一個直譯器執行這支腳本：conftest 把 torch 換成假的，
-同一個行程裡匯入不了 transformers。斷詞用不到 torch，這裡把它擋掉，載入只要一兩秒。
-
-本機的轉接器把片段文字先在斷行標點後補空白（asr._insert_align_breaks），再交給
-Qwen3-ForcedAligner；存下來的逐字時間就是它照 Qwen3ASRProcessor.split_words_for_alignment
-（不指定語言）斷出來的詞。輸出格式模組自己照同樣的規則斷詞，和存下來的詞一個一個相同時才用
-逐字時間斷行，對不上就整段一行、時間是片段的開頭。
-
-隨機產生含各種字元（假名、全形與半形、符號、表情符號、合成字元、擴展區漢字……）的片段，
-逐字時間照真的對齊器斷詞，每一段的第一行都要從第一個詞開始，而不是片段的開頭。
-有不同時印出前幾個，結束碼 1。
-"""
-
 import random
 import sys
 from pathlib import Path
@@ -37,16 +22,14 @@ POOLS = [
     "😀🎵𠀋𪚲゙́",
 ]
 WORD_SECONDS = 0.08
-"""對齊器的時間一格 80 毫秒；片段從 0 秒開始，第一個詞從第一格開始。"""
+"""對齊器的時間一格 80 毫秒"""
 
 
 def stored_words(text: str) -> list[str]:
-    """本機存下來的逐字時間的詞：真的對齊器斷本機餵給它的文字。"""
     return Qwen3ASRProcessor.split_words_for_alignment(None, asr._insert_align_breaks(text), None)
 
 
 def first_line(text: str, words: list[str]) -> str:
-    """片段（0 秒開始，第 i 個詞在第 i + 1 格）產生的 LRC 的第一行。"""
     segment = {"start": 0.0, "end": WORD_SECONDS * (len(words) + 2), "speaker": "S0",
                "text": text,
                "words": [{"text": word, "start": WORD_SECONDS * (i + 1),

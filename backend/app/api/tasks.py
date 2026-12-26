@@ -1,13 +1,3 @@
-"""用一般的請求送出檔案、問現在的狀況、取消（#428，規格 #422 的決定 26～31）。
-
-哪些檔案在排隊、在轉，只有伺服器一份答案：任務紀錄。換頁、重新整理、換一個瀏覽器，問到的都一樣。畫面每秒問一次
-（:func:`current`），成功的那一行不印在主控台（:mod:`app.utils.logger`）。欄位的名稱沿用狀態廣播的，狀態文字也和
-廣播的相同。
-
-和轉錄用的 WebSocket（:mod:`app.api.transcription`、:mod:`app.api.batch`）並存：送出與取消走同一份程式，畫面都搬過來
-之後才拿掉那邊。
-"""
-
 from datetime import datetime
 from functools import partial
 from typing import Optional, Sequence, cast
@@ -108,7 +98,6 @@ async def submit_batch(request: BatchRequest):
 
 
 def _not_submitted(status_code: int, reason: str, **fields) -> JSONResponse:
-    """沒有送出的回應：原因（``detail``），以及和失敗的狀態廣播同名的錯誤碼與細節。"""
     return JSONResponse(status_code=status_code, content={"detail": reason, **fields})
 
 
@@ -159,7 +148,6 @@ def dismiss(task_uuid: str, db: Session = Depends(get_db)):
 
 
 def _found(db: Session, task_uuid: str) -> TranscriptionLog:
-    """這個任務的紀錄；沒有時回 404。"""
     log = log_repo.get(db, task_uuid)
     if log is None:
         raise HTTPException(status_code=404, detail="找不到這個任務")
@@ -174,11 +162,6 @@ def _task(row: Row) -> CurrentTask:
 
 
 def _status(row: Row) -> dict:
-    """這個任務現在的狀態，文字和它的狀態廣播相同。
-
-    在哪一組看任務紀錄，失敗的原因也是；處理中的文字與提示在最近的一則狀態廣播裡，還沒有（剛開始，或 API 重新啟動過）
-    時和接回任務時送的那一則相同。
-    """
     if row.status == TaskStatus.QUEUED:
         return {"status_code": row.status, "status_text": QUEUED_TEXT}
     if row.status == TaskStatus.FAILED:
@@ -189,8 +172,6 @@ def _status(row: Row) -> dict:
 
 
 def _batch(job: BatchJob, files: Sequence[Row]) -> CurrentBatch:
-    """還在進行的一個批次。文字是這一批最近的一則狀態廣播，整批的或其中一個檔案的進度都算；還沒有時和接回批次時送的那一則
-    相同。"""
     batch_id = cast(str, job.batch_id)
     alive = batch_core.watched(job)
     latest = manager.latest.of(batch_id) or batch.reattached_status(job)

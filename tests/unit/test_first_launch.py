@@ -1,9 +1,3 @@
-"""乾淨 Windows 首次啟動（tools/first_launch.py，發布前固定流程第 4 步，ADR 0012）的判斷。
-
-真的啟動要在 Windows 上解壓發布包、下載約 3.5 GB，由「發測試版」與它的試跑在 GitHub 的 runner 上跑
-（.github/workflows/first-launch.yml）；這裡測不碰 Windows 的部分：乾淨的環境變數、從視窗輸出與日誌讀出的事、
-每一項檢查的判斷與摘要，以及它認得的字和啟動器（tools/launcher.cs）印的相同。
-"""
 import hashlib
 from pathlib import Path
 
@@ -41,7 +35,6 @@ class TestCleanEnv:
             r"C:\Windows\system32", r"C:\Windows", r"C:\Windows\System32\Wbem",
             r"C:\Windows\System32\WindowsPowerShell\v1.0", r"C:\Users\runneradmin\AppData\Local\Microsoft\WindowsApps",
         ]
-        # Windows 的名稱不分大小寫：原本的 Path 不能和新的 PATH 並存
         assert [key for key in env if key.upper() == "PATH"] == ["PATH"]
 
     def test_drops_python_uv_pip_conda_and_hugging_face_settings(self):
@@ -61,8 +54,6 @@ class TestCleanEnv:
 
 
 class TestLauncherText:
-    """認得的字要和啟動器印的相同：改了啟動器的訊息時，這裡會先失敗。"""
-
     def test_window_messages(self):
         assert f'Log.Info(" {first_launch.PROVISION_BANNER}' in LAUNCHER
         assert f'Log.Info("{first_launch.PROVISION_DONE}。");' in LAUNCHER
@@ -86,7 +77,6 @@ class TestReadConsole:
         first_launch.read_console(launch, "…\n執行環境佈建完成。\n正在啟動 Mimiji 伺服器 (port 8000) ...", 117.06)
         assert launch.provisioned_at == 117.1
         first_launch.read_console(launch, "執行環境佈建完成。\n伺服器已就緒：http://127.0.0.1:8000\n", 131)
-        # 佈建完成的時間記第一次看到的
         assert launch.provisioned_at == 117.1 and launch.url == "http://127.0.0.1:8000"
 
     def test_second_start_does_not_provision(self):
@@ -95,7 +85,6 @@ class TestReadConsole:
         assert not launch.provisioning and launch.provisioned_at is None and launch.url == "http://127.0.0.1:8000"
 
     def test_address_carries_the_version(self):
-        # 平常在瀏覽器打開的是印出來的整個網址（#379），API 接在不帶版本號的後面問
         launch = Launch("first")
         first_launch.read_console(launch, f"伺服器已就緒：http://127.0.0.1:8001/?v={VERSION}\r\n關閉此視窗即停止 Mimiji。", 5)
         assert launch.url == "http://127.0.0.1:8001"
@@ -147,7 +136,7 @@ class TestLaunchChecks:
 
     @pytest.mark.parametrize("page_url, ok", [
         (f"http://127.0.0.1:8000/?v={VERSION}", True),
-        ("http://127.0.0.1:8000/?v=dev", False),  # 發布包裡的版本號讀不到
+        ("http://127.0.0.1:8000/?v=dev", False),
         ("http://127.0.0.1:8000", False),
     ])
     def test_address_of_the_page(self, page_url, ok):
@@ -166,7 +155,6 @@ class TestLaunchChecks:
         assert checks[0] == Check("第一次啟動：首次佈建", False, "啟動器在第 42 秒結束了（代碼 2），還沒就緒")
 
     def test_first_start_that_does_not_provision(self):
-        # 發布包裡已經有佈建完成的標記之類：乾淨的電腦第一次啟動一定要佈建
         launch = Launch("first", seconds=5.0, url="http://127.0.0.1:8000")
         checks = first_launch.first_launch_checks(launch, 1800)
         assert checks[0] == Check("第一次啟動：首次佈建", False, "視窗沒有印出首次佈建的提示")
@@ -227,15 +215,12 @@ class TestEndpointChecks:
 
     @pytest.mark.parametrize("reason", ["torch_load_failed", "no_gpu"])
     def test_without_a_gpu_the_cpu_must_be_usable(self, reason):
-        # 沒有顯卡的電腦也能用 CPU 轉錄（#406）：只差模型權重。PyTorch 載入失敗、或連 CPU 都不能用（例如記憶體
-        # 總量低於門檻，原因照舊是 no_gpu）都不算過
         answers = _answers()
         answers["/api/v1/setting/local-models/readiness"] = Answer(
             200, "application/json", f'{{"checked":true,"ready":false,"reason":"{reason}","message":"x"}}'.encode())
         assert self._failed(answers) == ["本機轉錄的 readiness"]
         failed = next(c for c in first_launch.endpoint_checks(answers, VERSION, False) if "readiness" in c.name)
         assert failed.detail == f"HTTP 200，原因 {reason}：x（沒有 NVIDIA 驅動，應該是 missing_weights）"
-        # 有 NVIDIA 驅動的機器：原因不固定，只要有查
         assert self._failed(answers, nvidia_driver=True) == []
 
     def test_not_standalone(self):

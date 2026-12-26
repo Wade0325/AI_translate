@@ -1,11 +1,3 @@
-"""接縫 1：透過 API 跑完一個批次，只把供應商換成支援批次的假供應商（#115、#116）。
-
-批次裡每個音檔仍各是一個任務，走任務生命週期與語音視圖：和單檔任務一樣有任務紀錄、片段、計價
-與狀態廣播。批次本身是一個狀態機，執行與復原是它的兩個入口；每個檔案在 batch_files 資料表各一列。
-其他都走真的：TestClient、sqlite、行程內執行模式、WebSocket 狀態廣播，以及合成音檔經真實的 ffmpeg
-轉檔與去靜音。測試只從外部觀察：狀態廣播、API 回應、存下來的任務紀錄與片段、可以下載的輸出格式與
-保留音檔、暫存資料夾裡還留著哪些檔案、假供應商收到了什麼，以及批次存進資料庫的樣子。
-"""
 import json
 import re
 import threading
@@ -57,35 +49,27 @@ from tests.support.task_api import (
 from tests.support.waiting import TIMEOUT, wait_until
 
 LINES = [(0.2, 1.5, 0, "おはよう。"), (3.0, 3.6, 1, "こんにちは。"), (5.5, 6.2, 0, "またね。")]
-"""送進假供應商的轉錄結果，時間軸是去靜音之後 7.2 秒的語音視圖（見 VOICED）。"""
 RESTORED = [0.2, 1.5, 5.4, 6.0, 10.3, 11.0]
-"""LINES 的起訖時間還原回原音檔：第二句在第二個有聲段、第三句在第三個。"""
 
 NAMES = ["batch-a.wav", "batch-b.wav", "batch-c.wav"]
 
 
-# 恢復批次的請求不帶金鑰：後端從資料庫取，請求帶明文會被拒收（#16 Q8b）
 pytestmark = pytest.mark.usefixtures("google_key")
 
 
-# ─── fixtures ────────────────────────────────────────────────────────────────
-
 @pytest.fixture
 def batch_fake(fake):
-    """支援批次的假供應商。"""
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     return fake
 
 
 @pytest.fixture
 def quick_polls(monkeypatch):
-    """送出之後第一次只等 0.01 秒就查（之後照樣每次多等一半）：測試不必真的等。"""
     monkeypatch.setattr(batch_core, "FIRST_POLL_SECONDS", 0.01)
 
 
 @pytest.fixture
 def no_google_key(db_session):
-    """資料庫裡沒有 Google 金鑰（使用者還沒到 Settings 設定）；測試結束後還原。"""
     from sqlalchemy import func
 
     from app.database.models import ModelConfiguration
@@ -102,15 +86,8 @@ def no_google_key(db_session):
     db_session.commit()
 
 
-# ─── helpers ─────────────────────────────────────────────────────────────────
-
 def batch_request(api: TestClient, names: list[str], voiced=VOICED, length: float | None = None,
                   fields_per_file: dict[str, dict] | None = None, **fields) -> dict:
-    """上傳每個檔案，組出送給批次端點的請求；檔案的 file_uid 就是檔名。
-
-    每個檔案的有聲段是 ``voiced``、長度是 ``length``（見 synthetic_audio）。fields 是批次層級的欄位，
-    fields_per_file 是個別檔案的欄位（以檔名為 key）。
-    """
     files = [{"filename": upload(api, name, voiced, length), "original_filename": name, "file_uid": name,
               **(fields_per_file or {}).get(name, {})} for name in names]
     return {"files": files, "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
@@ -118,12 +95,10 @@ def batch_request(api: TestClient, names: list[str], voiced=VOICED, length: floa
 
 
 def run_batch(api: TestClient, mode, batch_id: str, names: list[str], **request) -> list[dict]:
-    """上傳、送出批次，收下所有廣播直到批次結束；request 見 :func:`batch_request`。"""
     return _batch_until(api, mode, batch_id, names, TaskStatus.BATCH_COMPLETED, **request)
 
 
 def submit_batch(api: TestClient, mode, batch_id: str, names: list[str], **request) -> list[dict]:
-    """上傳、送出批次，收下廣播直到送出給供應商，再等這次執行停下來（例如中途重啟了）。"""
     return _batch_until(api, mode, batch_id, names, TaskStatus.BATCH_SUBMITTED, **request)
 
 
@@ -133,13 +108,11 @@ def _batch_until(api: TestClient, mode, batch_id: str, names: list[str], until: 
     with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
         ws.send_json(payload)
         messages = receive_until(ws, until)
-    # 這則廣播之後批次的這次執行還在跑（收尾、或接著輪詢），等它整個停下來
     wait_until(lambda: not mode.is_alive(messages[-1]["task_uuid"]))
     return messages
 
 
 def recover(api: TestClient, batch_id: str) -> list[dict]:
-    """從復原入口接著結束批次，收下廣播直到批次結束。"""
     with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
         response = api.post(f"/api/v1/batch/{batch_id}/recover", json={})
         assert response.status_code == 200, response.text
@@ -147,12 +120,10 @@ def recover(api: TestClient, batch_id: str) -> list[dict]:
 
 
 def of_file(messages: list[dict], file_uid: str) -> list[dict]:
-    """這個檔案的廣播。"""
     return [m for m in messages if m.get("file_uid") == file_uid]
 
 
 def ends(messages: list[dict], names: list[str]) -> list[dict]:
-    """每個檔案的結果（最後一則完成或失敗的廣播），依 names 的順序。"""
     results = file_results(messages)
     return [results[name] for name in names]
 
@@ -162,7 +133,6 @@ def codes(messages: list[dict]) -> list[str]:
 
 
 def transcribe_single(api: TestClient, file_uid: str, name: str) -> list[dict]:
-    """同一個假供應商跑一個單檔任務，收下它的廣播直到結束。"""
     filename = upload(api, name)
     with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws:
         ws.send_json({"filename": filename, "original_filename": name, "provider": "fake",
@@ -174,10 +144,7 @@ def record(api: TestClient, task_uuid: str) -> dict:
     return api.get(f"/api/v1/history/{task_uuid}").json()
 
 
-# ─── 每個檔案都走任務生命週期 ───────────────────────────────────────────────
-
 def test_each_of_three_files_has_segments_pricing_and_broadcasts(api, in_process_run_mode, batch_fake):
-    # 按 token 計價（價目見 test_provider_seam.py 的計價測試，一次 0.30 美元），批次照設定打五折
     batch_fake.model_capabilities = replace(batch_fake.model_capabilities, pricing="per_token")
     batch_fake.usage = (200_000, 40_000)
     batch_fake.script = [[(0.2, 1.5, 0, "一つ目。")], [(0.2, 1.5, 1, "二つ目。")],
@@ -187,7 +154,6 @@ def test_each_of_three_files_has_segments_pricing_and_broadcasts(api, in_process
 
     for name, text in zip(NAMES, ["一つ目。", "二つ目。", "三つ目。"], strict=True):
         own = of_file(messages, name)
-        # 和單檔任務一樣：處理中……之後才宣告完成，廣播帶著這個檔案自己的任務
         assert codes(own)[-1] == TaskStatus.COMPLETED
         assert set(codes(own)[:-1]) == {TaskStatus.PROCESSING}
         task_uuid = own[-1]["task_uuid"]
@@ -206,8 +172,6 @@ def test_each_of_three_files_has_segments_pricing_and_broadcasts(api, in_process
 
 def test_status_says_only_what_each_step_is_doing(
         api, in_process_run_mode, batch_fake, quick_polls, app_log):
-    # 送給畫面的文字（#420）：只寫現在在做什麼，後面接第幾個檔案；不寫檔名。供應商回報的狀態、等了多久、共花了多久
-    # 只在日誌
     batch_fake.script = [[(0.2, 1.5, 0, "一つ目。")], [(0.2, 1.5, 1, "二つ目。")]]
     batch_fake.batch_polls = ["RUNNING"]
 
@@ -225,8 +189,6 @@ def test_status_says_only_what_each_step_is_doing(
 
 
 def test_a_file_ends_like_a_single_file_task(api, in_process_run_mode, batch_fake):
-    # 同一段音檔、同一份轉錄結果：批次的檔案和單檔任務存下一樣的片段（時間都還原回原音檔），
-    # 四種輸出格式下載到一樣的內容，也和完成時廣播的一樣；只有計價套用批次的折扣
     batch_fake.model_capabilities = replace(batch_fake.model_capabilities, pricing="per_token")
     batch_fake.usage = (200_000, 40_000)
     batch_fake.script = [list(LINES), list(LINES)]
@@ -245,15 +207,11 @@ def test_a_file_ends_like_a_single_file_task(api, in_process_run_mode, batch_fak
         assert content == batched["result"]["transcripts"][fmt]
     assert (single["result"]["cost"], batched["result"]["cost"]) == (
         pytest.approx(0.30), pytest.approx(0.15))
-    # 說話者人數從存下來的片段算（S0、S1），和單檔任務完成時廣播的一樣
     assert (single["result"]["speaker_count"], batched["result"]["speaker_count"]) == (2, 2)
 
 
 def test_a_file_that_stopped_early_is_recorded_like_a_single_file_task(
         api, in_process_run_mode, batch_fake, monkeypatch):
-    # 批次不分段：結果放回原音檔的時間軸之後，檢查整個音檔（#257）。門檻改成 2 秒（見
-    # test_provider_seam.py 的 TestTailLoss）。第一個檔案只轉出第一句就停了，後面兩個有聲段沒轉到；
-    # 第二個檔案轉到了結尾
     from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), "tail_loss_min_seconds", 2.0)
     batch_fake.script = [[(0.2, 1.5, 0, "おはよう。")], list(LINES)]
@@ -267,15 +225,12 @@ def test_a_file_that_stopped_early_is_recorded_like_a_single_file_task(
     assert whole["result"]["tail_loss_from_seconds"] is None
     assert record(api, stopped["task_uuid"])["tail_loss_from_seconds"] == pytest.approx(1.5)
     assert record(api, whole["task_uuid"])["tail_loss_from_seconds"] is None
-    # 之後再取回結果，從任務紀錄讀出，和完成時廣播的相同
     again = api.post("/api/v1/batch/batch-tail-loss/recover", json={}).json()
     assert [f["result"] for f in again["files"]] == [stopped["result"], whole["result"]]
 
 
 def test_results_recovered_after_a_correction_are_the_corrected_version(
         api, in_process_run_mode, batch_fake, db_session):
-    # Tasks 頁取回的結果和下載一樣給校正後版本（#346）：完成之後在校正頁改過，再取回時拿到的是改好的
-    # 內容，不會是校正前的。寫入校正的端點（#341）還沒做好，校正直接用 #340 的 repository 記
     batch_fake.script = [list(LINES)]
     names = ["corrected-later.wav"]
     (end,) = ends(run_batch(api, in_process_run_mode, "batch-corrected", names), names)
@@ -293,8 +248,6 @@ def test_results_recovered_after_a_correction_are_the_corrected_version(
 
 def test_silence_after_the_last_segment_is_not_tail_loss_even_when_it_is_not_cut(
         api, in_process_run_mode, batch_fake, monkeypatch):
-    # 幾乎全是語音的音檔不去靜音（語音佔比約 92%），結尾卻錄了約 3 秒的靜音：和單檔任務一樣，去靜音
-    # 找到的靜音照樣扣掉，不算沒轉到（見 test_provider_seam.py 的 TestTailLoss）。門檻改成 2 秒
     from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), "tail_loss_min_seconds", 2.0)
     batch_fake.script = [[(0.2, 15.0, 0, "前半。"), (15.2, 30.0, 1, "後半。")]]
@@ -309,8 +262,6 @@ def test_silence_after_the_last_segment_is_not_tail_loss_even_when_it_is_not_cut
 
 def test_a_batch_sent_before_silences_were_stored_still_skips_the_cut_silences(
         api, in_process_run_mode, batch_fake, db_session, monkeypatch):
-    # 改版前送出的批次沒有記下找到的靜音：復原時至少扣掉去靜音剪掉的那些。最後一句之後又錄了 10 秒
-    # 的靜音，剪掉了，就不算沒轉到。門檻改成 2 秒
     from app.core.config import get_settings
     from app.database.models import BatchFile
     monkeypatch.setattr(get_settings(), "tail_loss_min_seconds", 2.0)
@@ -332,15 +283,11 @@ def test_a_batch_sent_before_silences_were_stored_still_skips_the_cut_silences(
 SPEAKER_COUNT_NAMES = ["labelled.wav", "unlabelled.wav"]
 SPEAKER_COUNT_REQUEST = {"speaker_count": 3,
                          "fields_per_file": {"unlabelled.wav": {"speaker_count": 1}}}
-"""批次層級選 3 人，第二個檔案在每檔設定裡選 1 人（整份當成同一位說話者）。"""
 TWO_SPEAKERS_EACH = [[(0.2, 1.5, 0, "一つ目。"), (2.3, 3.6, 1, "はい。")],
                      [(0.2, 1.5, 0, "二つ目。"), (2.3, 3.6, 1, "うん。")]]
-"""兩個檔案都分出兩位說話者。"""
 
 
 def test_each_file_follows_its_own_speaker_count(api, in_process_run_mode, batch_fake, db_session):
-    # 個別檔案的設定優先，沒設定的用批次的（#352）：任務紀錄記下各自的人數，提示詞、完成時廣播的與下載的
-    # 輸出格式照各自的人數；選 1 人的檔案，片段照樣存說話者編號
     from app.repositories.transcription_log_repository import TranscriptionLogRepository
 
     batch_fake.script = [list(script) for script in TWO_SPEAKERS_EACH]
@@ -360,7 +307,6 @@ def test_each_file_follows_its_own_speaker_count(api, in_process_run_mode, batch
         for fmt in ("srt", "vtt", "lrc", "txt"):
             assert end["result"]["transcripts"][fmt] == download(api, end["task_uuid"], fmt)
     assert [s["speaker"] for s in stored_segments(api, unlabelled["task_uuid"])] == ["S0", "S1"]
-    # 結果頁：選 3 人、結果 2 位；選 1 人時人數是 1
     assert [(end["result"]["speaker_count"], end["result"]["selected_speaker_count"])
             for end in (labelled, unlabelled)] == [(2, 3), (1, 1)]
 
@@ -380,14 +326,13 @@ def test_batch_without_a_count_is_auto(api, in_process_run_mode, batch_fake, db_
 
 def test_files_finished_from_recovery_keep_their_speaker_count(
         api, in_process_run_mode, batch_fake):
-    # 輪詢時應用程式重啟，之後從復原入口接回每個檔案的任務：人數從任務紀錄讀回來，不會變成預設
     batch_fake.script = [list(script) for script in TWO_SPEAKERS_EACH]
     batch_fake.batch_polls = [Restart()]
     submit_batch(api, in_process_run_mode, "batch-speaker-count-restarted", SPEAKER_COUNT_NAMES,
                  **SPEAKER_COUNT_REQUEST)
 
     recovered = ends(recover(api, "batch-speaker-count-restarted"), SPEAKER_COUNT_NAMES)
-    in_process_run_mode.close(wait=True)  # 等復原整個跑完再查 API
+    in_process_run_mode.close(wait=True)
 
     assert [end["result"]["transcripts"]["txt"] for end in recovered] == [
         "[S0] 一つ目。\n[S1] はい。", "二つ目。\nうん。"]
@@ -401,7 +346,6 @@ def test_a_failed_file_does_not_stop_the_others(api, in_process_run_mode, batch_
 
     messages = run_batch(api, in_process_run_mode, "batch-partial", NAMES)
 
-    # 只有那個檔案記成失敗並寫明原因，其他檔案照常完成
     first, failed, third = ends(messages, NAMES)
     assert codes([first, failed, third]) == [
         TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.COMPLETED]
@@ -414,8 +358,6 @@ def test_a_failed_file_does_not_stop_the_others(api, in_process_run_mode, batch_
 
 
 def test_a_failed_file_is_still_billed_at_the_batch_discount(api, in_process_run_mode, batch_fake):
-    # 供應商回報這個請求失敗（例如 Gemini 的回應被阻擋），照樣收費：用量記在失敗的任務紀錄上，和
-    # 完成的檔案一樣打批次的折扣（#155；價目見 test_provider_seam.py 的計價測試，一次 0.30 美元）
     batch_fake.model_capabilities = replace(batch_fake.model_capabilities, pricing="per_token")
     batch_fake.usage = (200_000, 40_000)
     batch_fake.script = [Fail("回應被阻擋")]
@@ -433,9 +375,6 @@ def test_a_failed_file_is_still_billed_at_the_batch_discount(api, in_process_run
 @pytest.mark.parametrize("entry", ["run", "recovery"])
 def test_a_result_that_cannot_be_placed_on_the_original_audio_is_still_billed(
         api, in_process_run_mode, batch_fake, entry):
-    # 供應商回應成功、回報了用量，片段卻放不回原音檔的時間軸（這裡是開始時間不是數字，#197）：這個
-    # 檔案照失敗結束，同一批的其他檔案照常完成。供應商照樣收費：用量記在失敗的任務紀錄上，和完成的
-    # 檔案一樣打批次的折扣（價目同上）。執行與復原（在輪詢時重啟之後）都一樣
     batch_fake.model_capabilities = replace(batch_fake.model_capabilities, pricing="per_token")
     batch_fake.usage = (200_000, 40_000)
     batch_fake.script = [[("0:00.2", 1.5, 0, "おはよう。")], list(LINES)]
@@ -458,7 +397,6 @@ def test_a_result_that_cannot_be_placed_on_the_original_audio_is_still_billed(
 
 
 def test_records_store_the_listed_provider_name(api, in_process_run_mode, batch_fake, db_session):
-    # 舊前端、直接呼叫 API 的人可能送大寫；任務紀錄存的是供應商清單上的名稱（#97）
     from app.repositories.transcription_log_repository import TranscriptionLogRepository
 
     batch_fake.script = [list(LINES)]
@@ -471,8 +409,6 @@ def test_records_store_the_listed_provider_name(api, in_process_run_mode, batch_
 
 def test_each_file_sends_the_saved_template_and_its_supplement(
         api, in_process_run_mode, batch_fake, saved_prompt_template):
-    # 和單檔任務同一個規則（#144）：設定頁存的範本（變數照樣代入，JSON 的大括號原樣留著，#143），
-    # 空一行接上這個檔案的補充說明：自己的，沒有就用批次層級的；補充說明照寫的送出
     saved_prompt_template("fake", '請轉錄{source_lang}音檔，每一行寫成 {"speaker": "S0", "text": "…"}')
     batch_fake.script = [list(LINES), list(LINES), list(LINES)]
     own_prompt = "這一檔有兩位說話者，分別標成 {A} 與 {B}"
@@ -489,7 +425,6 @@ def test_each_file_sends_the_saved_template_and_its_supplement(
 
 
 def test_supplement_is_sent_after_the_built_in_template(api, in_process_run_mode, batch_fake):
-    # 設定頁沒存過範本：系統內建範本裡要求 LRC 與時間戳的指示照樣送出，補充說明接在最後
     batch_fake.script = [list(LINES)]
 
     run_batch(api, in_process_run_mode, "batch-built-in-template", ["prompt-d.wav"],
@@ -499,11 +434,8 @@ def test_supplement_is_sent_after_the_built_in_template(api, in_process_run_mode
     assert batch_fake.prompts == [build_prompt(source_lang="ja-JP") + "\n\n說話者是兩位主持人"]
 
 
-# ─── 轉錄環境與送出的提示詞（#343） ──────────────────────────────────────────
-
 def test_each_file_records_its_environment_and_the_prompt_it_was_sent(
         api, in_process_run_mode, batch_fake, db_session):
-    # 和單檔任務一樣，開始時記下轉錄環境與這個檔案送出的提示詞：個別檔案的補充說明照樣在裡面
     batch_fake.script = [list(LINES), list(LINES)]
     names = ["environment-a.wav", "environment-b.wav"]
 
@@ -522,7 +454,6 @@ def test_each_file_records_its_environment_and_the_prompt_it_was_sent(
 
 def test_files_finished_from_recovery_keep_their_environment_and_add_the_model_version(
         api, in_process_run_mode, batch_fake, db_session):
-    # 輪詢時應用程式重啟，結果之後才從復原入口回來：開始時記下的轉錄環境留著，回應寫明的模型版本補記上去
     batch_fake.script = [list(LINES)]
     batch_fake.model_version = "fake-model-002"
     batch_fake.batch_polls = [Restart()]
@@ -532,7 +463,7 @@ def test_files_finished_from_recovery_keep_their_environment_and_add_the_model_v
     started = json.loads(task_record(db_session, task_uuid).transcription_environment)
 
     [end] = ends(recover(api, "batch-environment-restarted"), [name])
-    in_process_run_mode.close(wait=True)  # 等復原整個跑完再查
+    in_process_run_mode.close(wait=True)
 
     assert end["task_uuid"] == task_uuid
     record = task_record(db_session, task_uuid)
@@ -544,7 +475,6 @@ def test_files_finished_from_recovery_keep_their_environment_and_add_the_model_v
 @pytest.mark.parametrize("started, hours", [(True, 1), (False, 2)], ids=["started-recorded", "older-version"])
 def test_the_processing_time_of_a_file_finished_from_recovery_starts_when_it_did(
         api, in_process_run_mode, batch_fake, db_session, started, hours):
-    # 兩小時前的紀錄，一小時前開始；#426 之前的任務沒有記下開始的時間，紀錄是開始時才寫的，照紀錄的時間
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [Restart()]
     name = f"started-{started}.wav"
@@ -557,15 +487,12 @@ def test_the_processing_time_of_a_file_finished_from_recovery_starts_when_it_did
     db_session.commit()
 
     recover(api, f"batch-started-{started}")
-    in_process_run_mode.close(wait=True)  # 等復原整個跑完再查
+    in_process_run_mode.close(wait=True)
 
     assert task_record(db_session, task_uuid).processing_time_seconds == pytest.approx(hours * 3600, abs=60)
 
 
-# ─── 語音視圖 ────────────────────────────────────────────────────────────────
-
 MOSTLY_VOICED = [(0.0, 10.0), (11.5, 21.5)]
-"""有聲 0–10、11.5–21.5 秒，中間靜音 1.5 秒：語音佔比約 96%，不低於門檻，不去靜音。"""
 
 
 @pytest.mark.parametrize("voiced, remove_silence, sent, times", [
@@ -575,8 +502,6 @@ MOSTLY_VOICED = [(0.0, 10.0), (11.5, 21.5)]
 ], ids=["mostly-silent", "mostly-speech", "model-keeps-silences"])
 def test_files_are_sent_through_their_speech_view(
         api, in_process_run_mode, batch_fake, data_dir, voiced, remove_silence, sent, times):
-    # 去靜音和單檔任務同一個入口：語音佔比低於門檻才剪掉靜音，模型能力說不剪的就不剪；
-    # 時間只在剪過靜音時才還原。去靜音的暫存檔用完就清掉
     batch_fake.model_capabilities = replace(
         batch_fake.model_capabilities, remove_silence=remove_silence)
     batch_fake.script = [list(LINES)]
@@ -590,15 +515,12 @@ def test_files_are_sent_through_their_speech_view(
     assert leftovers(data_dir) == []
 
 
-# ─── 送出之前就失敗 ──────────────────────────────────────────────────────────
-
 def test_every_file_fails_when_the_provider_cannot_be_opened(
         api, in_process_run_mode, batch_fake, data_dir):
     batch_fake.open_error = ValueError("API 金鑰無效")
 
     messages = run_batch(api, in_process_run_mode, "batch-bad-key", NAMES[:2])
 
-    # 和單檔任務一樣有任務紀錄，記成失敗並寫明原因；畫面靠每個檔案自己的失敗廣播離開處理中
     for end in ends(messages, NAMES[:2]):
         assert end["status_code"] == TaskStatus.FAILED
         assert "API 金鑰無效" in end["status_text"]
@@ -619,19 +541,16 @@ def test_a_file_that_cannot_be_uploaded_fails_alone(api, in_process_run_mode, ba
     assert codes([first, failed, third]) == [
         TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.COMPLETED]
     assert "檔案上傳失敗: 讀不到檔案" in record(api, failed["task_uuid"])["error_message"]
-    # 送出的只有上傳成功的兩個檔案，結果照它們送出的順序對回去
     assert len(batch_fake.prompts) == 2
     assert [s["text"] for s in stored_segments(api, third["task_uuid"])] == ["三つ目。"]
 
 
 def test_a_file_whose_upload_is_gone_fails_alone(api, in_process_run_mode, batch_fake):
-    # 第二個檔案送出的檔名在上傳資料夾裡找不到，和上傳檔已經被清掃掉一樣（#153）
     batch_fake.script = [[(0.2, 1.5, 0, "一つ目。")], [(0.2, 1.5, 0, "三つ目。")]]
 
     messages = run_batch(api, in_process_run_mode, "batch-upload-gone", NAMES,
                          fields_per_file={NAMES[1]: {"filename": "swept-away.wav"}})
 
-    # 只有那個檔案失敗並說明原因，使用者才知道它沒有送出；其他檔案照常送出
     first, gone, third = ends(messages, NAMES)
     assert codes([first, gone, third]) == [
         TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.COMPLETED]
@@ -649,7 +568,6 @@ def test_a_batch_whose_uploads_are_all_gone_is_not_sent(api, batch_fake):
             "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"})
         messages = [receive(ws) for _ in names]
 
-    # 每個檔案都失敗並說明原因；沒有檔案可以送出，整批不派送
     assert [(m["file_uid"], m["status_code"]) for m in messages] == [
         (name, TaskStatus.FAILED) for name in names]
     assert all("找不到上傳的檔案" in m["status_text"] for m in messages)
@@ -670,7 +588,6 @@ def test_every_file_fails_when_the_batch_cannot_be_submitted(api, in_process_run
 
 def test_a_file_without_a_result_fails_instead_of_staying_in_progress(
         api, in_process_run_mode, batch_fake):
-    # 批次成功結束，供應商卻少給了最後一個檔案的結果：那個檔案記成失敗，不停在處理中
     batch_fake.script = [list(LINES), list(LINES)]
     batch_fake.missing_results = 1
 
@@ -682,8 +599,6 @@ def test_a_file_without_a_result_fails_instead_of_staying_in_progress(
 
 
 def test_database_errors_are_not_passed_on(api, in_process_run_mode, batch_fake, app_log):
-    # 批次紀錄寫不進資料庫（這裡是同一個批次 id 又送了一次）：每個檔案照樣結束，畫面與 log 都不轉述
-    # 資料庫的例外，例外裡有 SQL 原文（ADR-0005）
     batch_fake.script = [list(LINES)]
     run_batch(api, in_process_run_mode, "batch-twice", ["twice-a.wav"])
 
@@ -691,7 +606,6 @@ def test_database_errors_are_not_passed_on(api, in_process_run_mode, batch_fake,
 
     end = of_file(messages, "twice-b.wav")[-1]
     assert end["status_code"] == TaskStatus.FAILED
-    # 畫面照錯誤碼說「轉錄結果沒有存進資料庫」；細節是空的，原因只記在 log
     assert (end["error_code"], end["error_message"]) == (ErrorCode.DATABASE, None)
     assert "資料庫出錯了" in messages[-1]["status_text"]
     assert not any("INSERT" in m["status_text"] for m in messages)
@@ -701,9 +615,6 @@ def test_database_errors_are_not_passed_on(api, in_process_run_mode, batch_fake,
 @pytest.mark.parametrize("entry", ["run", "recovery"])
 def test_a_file_whose_result_cannot_be_stored_fails_alone_without_passing_on_the_row(
         api, in_process_run_mode, batch_fake, test_engine, app_log, entry):
-    # 一個檔案的片段寫不進資料庫，Postgres 附上的那一列有轉錄結果（#175、#178）：只有這個檔案失敗，
-    # 同一批的其他檔案照常完成。畫面、任務紀錄與 log 都不轉述資料庫的例外。執行與復原（在輪詢時重啟
-    # 之後）都一樣
     secret = "来期の人事はまだ内密に。"
     batch_id = f"batch-secret-row-{entry}"
     batch_fake.script = [list(LINES), [(0.2, 1.5, 0, secret)], list(LINES)]
@@ -717,7 +628,7 @@ def test_a_file_whose_result_cannot_be_stored_fails_alone_without_passing_on_the
             messages = run_batch(api, in_process_run_mode, batch_id, NAMES)
         else:
             messages = recover(api, batch_id)
-            in_process_run_mode.close(wait=True)  # 等復原整個跑完再拿掉 trigger
+            in_process_run_mode.close(wait=True)
 
     first, failed, third = ends(messages, NAMES)
     assert codes([first, failed, third]) == [
@@ -735,9 +646,6 @@ def test_a_file_whose_result_cannot_be_stored_fails_alone_without_passing_on_the
 @pytest.mark.parametrize("entry", ["run", "recovery"])
 def test_a_batch_that_cannot_be_recorded_as_completed_keeps_its_files_without_passing_on_the_row(
         api, in_process_run_mode, batch_fake, test_engine, app_log, entry):
-    # 檔案都完成了，批次卻記不成完成，Postgres 附上的那一列有原始檔名與轉錄結果（#175、#178）：
-    # 完成的檔案照樣完成。批次的訊息說資料庫出錯，不說成沒有轉錄結果，也不轉述資料庫的例外。執行
-    # 時批次記成失敗；復原時退回輪詢中，之後可以再按「恢復」
     filename, secret = "社長との面談_極秘.wav", "来期の人事はまだ内密に。"
     batch_id = f"batch-end-unrecorded-{entry}"
     batch_fake.script = [list(LINES), list(LINES)]
@@ -751,7 +659,7 @@ def test_a_batch_that_cannot_be_recorded_as_completed_keeps_its_files_without_pa
             messages = run_batch(api, in_process_run_mode, batch_id, NAMES[:2])
         else:
             messages = recover(api, batch_id)
-            in_process_run_mode.close(wait=True)  # 等復原整個跑完再拿掉 trigger
+            in_process_run_mode.close(wait=True)
 
     assert codes(ends(messages, NAMES[:2])) == [TaskStatus.COMPLETED, TaskStatus.COMPLETED]
     assert messages[-1]["status_code"] == TaskStatus.BATCH_COMPLETED
@@ -776,8 +684,6 @@ def test_every_file_fails_when_the_whole_batch_fails(api, in_process_run_mode, b
     assert "JOB_STATE_EXPIRED" in messages[-1]["status_text"]
 
 
-# ─── 暫時錯誤 ────────────────────────────────────────────────────────────────
-
 def transient() -> TransientError:
     return TransientError("503 服務暫時無法使用", reason="503 UNAVAILABLE")
 
@@ -789,8 +695,6 @@ def transient() -> TransientError:
 ])
 def test_a_transient_error_is_retried_where_it_happened(
         api, in_process_run_mode, batch_fake, quick_transient_retries, app_log, step, logged):
-    # 暫時錯誤（429、503）：先廣播，等一段時間（這裡調成 0.01 秒）再做一次出錯的那一步，其他步驟不重做。畫面只寫
-    # 幾秒後重試、第幾次；是哪一步、供應商回了什麼在日誌（#420）
     batch_fake.script = [list(LINES)]
     getattr(batch_fake, step).append(transient())
 
@@ -805,8 +709,6 @@ def test_a_transient_error_is_retried_where_it_happened(
 
 def test_submitting_that_keeps_hitting_transient_errors_fails_every_file(
         api, in_process_run_mode, batch_fake, data_dir, quick_transient_retries):
-    # 送出一直遇到暫時錯誤（#164）：重試 3 次之後每個檔案都記成失敗、批次結束，暫存區不留檔；
-    # 執行模式也不重跑整個批次
     batch_fake.submit_errors = [transient() for _ in range(4)]
 
     messages = run_batch(api, in_process_run_mode, "batch-submit-gives-up", NAMES[:2])
@@ -815,13 +717,12 @@ def test_submitting_that_keeps_hitting_transient_errors_fails_every_file(
         assert end["status_code"] == TaskStatus.FAILED
         assert "送出批次失敗" in record(api, end["task_uuid"])["error_message"]
     assert messages[-1]["status_code"] == TaskStatus.BATCH_COMPLETED
-    assert len(batch_fake.calls) == 2  # 每個檔案只上傳一次
+    assert len(batch_fake.calls) == 2
     assert leftovers(data_dir) == []
 
 
 def test_polling_that_keeps_failing_ends_the_files_as_failed(
         api, in_process_run_mode, batch_fake, quick_transient_retries):
-    # 查詢一直遇到暫時錯誤：重試 3 次之後輪詢中斷，檔案記成失敗（之後還能從復原入口取回）
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [transient() for _ in range(4)]
 
@@ -832,34 +733,27 @@ def test_polling_that_keeps_failing_ends_the_files_as_failed(
     assert "查詢批次狀態失敗" in record(api, end["task_uuid"])["error_message"]
 
 
-# ─── 復原 ────────────────────────────────────────────────────────────────────
-
 @pytest.mark.parametrize("model_withdrawn", [False, True], ids=["model-offered", "model-withdrawn"])
 def test_recover_ends_files_on_the_original_timeline(
         api, in_process_run_mode, batch_fake, model_withdrawn):
     batch_id, name = f"batch-recover-{model_withdrawn}", f"recover-{model_withdrawn}.wav"
-    # 查詢批次狀態失敗：這一次的執行到此中斷，檔案記成失敗，批次在供應商那邊照樣跑完
     batch_fake.batch_polls = [RuntimeError("連線中斷")]
     batch_fake.script = [list(LINES)]
     first_end = of_file(run_batch(api, in_process_run_mode, batch_id, [name]), name)[-1]
     assert first_end["status_code"] == TaskStatus.FAILED
     if model_withdrawn:
-        # 批次還在跑的時候升級，新版的模型清單拿掉了送出時的模型
         batch_fake.withdrawn = True
 
-    # 從復原入口接著結束：進度一樣廣播給這個批次
     with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
         response = api.post(f"/api/v1/batch/{batch_id}/recover", json={})
         assert response.status_code == 200, response.text
         recovered = of_file(receive_until(ws, TaskStatus.BATCH_COMPLETED), name)[-1]
-    in_process_run_mode.close(wait=True)  # 等復原整個跑完再查 API
+    in_process_run_mode.close(wait=True)
 
-    # 同一個任務記成完成；去靜音過的檔案，片段的時間還原回原音檔，和沒中斷時一樣
     assert recovered["status_code"] == TaskStatus.COMPLETED
     assert recovered["task_uuid"] == first_end["task_uuid"]
     assert record(api, recovered["task_uuid"])["status"] == TaskStatus.COMPLETED
     assert flat_times(stored_segments(api, recovered["task_uuid"])) == pytest.approx(RESTORED)
-    # 之後再取回結果，和完成時廣播的結果相同（從任務紀錄與片段讀出，不再去問供應商）
     polls = batch_fake.polls
     again = api.post(f"/api/v1/batch/{batch_id}/recover", json={}).json()
     assert [(f["file_uid"], f["status"]) for f in again["files"]] == [(name, TaskStatus.COMPLETED)]
@@ -870,7 +764,6 @@ def test_recover_ends_files_on_the_original_timeline(
 
 RECORD_FIELDS = ("status", "error_message", "is_batch", "model_used", "source_language",
                  "audio_duration_seconds", "total_tokens", "cost", "service_tier_used")
-"""任務紀錄裡和結果有關的欄位：同一份劇本跑出來應該相同（處理時間、檔名與 id 不在裡面）。"""
 
 
 def without_task_uuid(result: dict) -> dict:
@@ -879,7 +772,6 @@ def without_task_uuid(result: dict) -> dict:
 
 def test_a_restart_while_polling_is_finished_from_recovery_as_if_never_interrupted(
         api, in_process_run_mode, batch_fake, data_dir):
-    # 兩個批次照同一份劇本：一個一路跑完；一個在第一次查詢時應用程式重啟，之後從復原入口接著完成
     batch_fake.model_capabilities = replace(batch_fake.model_capabilities, pricing="per_token")
     batch_fake.usage = (200_000, 40_000)
     script = [list(LINES), [(0.2, 1.5, 1, "二つ目。")]]
@@ -891,15 +783,13 @@ def test_a_restart_while_polling_is_finished_from_recovery_as_if_never_interrupt
     batch_fake.script = list(script)
     batch_fake.batch_polls = [Restart()]
     started = submit_batch(api, in_process_run_mode, "batch-restarted", restarted)
-    # 重啟之後：批次停在輪詢中，檔案停在處理中
     assert listed(api, "batch-restarted")["status"] == "POLLING"
     for name in restarted:
         assert record(api, of_file(started, name)[-1]["task_uuid"])["status"] == TaskStatus.PROCESSING
 
     recovered = ends(recover(api, "batch-restarted"), restarted)
-    in_process_run_mode.close(wait=True)  # 等復原整個跑完再查 API
+    in_process_run_mode.close(wait=True)
 
-    # 每個檔案的結果和沒中斷時相同：完成的廣播、片段、四種下載、任務紀錄與保留音檔
     for before, after, name in zip(uninterrupted, recovered, restarted, strict=True):
         assert after["status_code"] == TaskStatus.COMPLETED
         assert after["task_uuid"] == of_file(started, name)[-1]["task_uuid"]
@@ -917,7 +807,6 @@ def test_a_restart_while_polling_is_finished_from_recovery_as_if_never_interrupt
 
 
 def test_recovery_keeps_polling_until_the_batch_ends(api, in_process_run_mode, batch_fake, quick_polls):
-    # 重啟之後批次還在供應商那邊跑：復原入口和執行是同一個狀態機，接著輪詢到批次結束，不必再復原一次
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [Restart(), "RUNNING", "RUNNING"]
     submit_batch(api, in_process_run_mode, "batch-still-running", ["still-running.wav"])
@@ -931,7 +820,6 @@ def test_recovery_keeps_polling_until_the_batch_ends(api, in_process_run_mode, b
 
 def test_recovery_that_cannot_open_the_provider_can_be_tried_again(
         api, in_process_run_mode, batch_fake):
-    # 復原時開不了供應商（例如金鑰無效）：批次退回輪詢中，檔案留在處理中；之後再復原一次就完成
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [Restart()]
     started = submit_batch(api, in_process_run_mode, "batch-key-later", ["key-later.wav"])
@@ -950,8 +838,6 @@ def test_recovery_that_cannot_open_the_provider_can_be_tried_again(
 
 @pytest.mark.parametrize("in_process_run_mode", [2], indirect=True)
 def test_two_watchers_end_each_file_once(api, in_process_run_mode, batch_fake):
-    # 執行還在輪詢時，使用者又呼叫了復原：兩邊都看著同一個批次（Docker 模式看不出執行還在不在，所以
-    # 照樣接手）。復原先看到批次結束、結束了檔案；執行晚一步看到時不再結束一次
     batch_fake.script = [list(LINES)]
     run_poll, recovery_poll = threading.Event(), threading.Event()
     batch_fake.poll_holds = [run_poll, recovery_poll]
@@ -976,8 +862,6 @@ def test_two_watchers_end_each_file_once(api, in_process_run_mode, batch_fake):
 
 def test_a_recovery_queued_behind_the_running_batch_finds_it_completed(
         api, in_process_run_mode, batch_fake):
-    # 只有一個 worker：執行還在輪詢時又呼叫了復原，復原排在後面。執行先把批次結束了，復原開始時看到
-    # 批次已經完成，不再接手、不再去問供應商
     batch_fake.script = [list(LINES)]
     first_poll = threading.Event()
     batch_fake.poll_holds = [first_poll]
@@ -989,7 +873,7 @@ def test_a_recovery_queued_behind_the_running_batch_finds_it_completed(
         assert response.status_code == 200, response.text
         first_poll.set()
         messages = receive_until(ws, TaskStatus.BATCH_COMPLETED)
-    in_process_run_mode.close(wait=True)  # 等排在後面的復原也跑完
+    in_process_run_mode.close(wait=True)
 
     assert [m["status_code"] for m in of_file(messages, "queued-recovery.wav")
             if m["status_code"] != TaskStatus.PROCESSING] == [TaskStatus.COMPLETED]
@@ -999,8 +883,6 @@ def test_a_recovery_queued_behind_the_running_batch_finds_it_completed(
 
 def test_a_file_whose_record_was_deleted_does_not_hold_back_the_others(
         api, in_process_run_mode, batch_fake):
-    # 重啟之後、復原之前，使用者在歷史紀錄刪掉了其中一個檔案：復原照樣結束另一個檔案，之後每次取回
-    # 都拿得到它的結果
     batch_fake.script = [list(LINES), list(LINES)]
     batch_fake.batch_polls = [Restart()]
     started = submit_batch(api, in_process_run_mode, "batch-deleted-record", NAMES[:2])
@@ -1011,7 +893,7 @@ def test_a_file_whose_record_was_deleted_does_not_hold_back_the_others(
     in_process_run_mode.close(wait=True)
 
     assert of_file(recovered, NAMES[1])[-1]["status_code"] == TaskStatus.COMPLETED
-    for _ in range(2):  # 第一次取回之後是已取回，再取回一次也一樣
+    for _ in range(2):
         files = api.post("/api/v1/batch/batch-deleted-record/recover",
                          json={}).json()["files"]
         assert [(f["file_uid"], f["status"]) for f in files] == [(NAMES[1], TaskStatus.COMPLETED)]
@@ -1019,7 +901,6 @@ def test_a_file_whose_record_was_deleted_does_not_hold_back_the_others(
 
 def test_files_whose_result_status_cannot_be_recorded_are_still_retrieved(
         api, in_process_run_mode, batch_fake, test_engine):
-    # 復原時結果狀態記不回 batch_files（例如磁碟滿了）：任務紀錄已經記下完成，取回照樣拿得到結果
     batch_fake.script = [list(LINES), list(LINES)]
     batch_fake.batch_polls = [Restart()]
     submit_batch(api, in_process_run_mode, "batch-status-lost", NAMES[:2])
@@ -1035,31 +916,25 @@ def test_files_whose_result_status_cannot_be_recorded_are_still_retrieved(
     assert [f["file_uid"] for f in files] == NAMES[:2]
 
 
-# ─── 舊版送出的批次（#117）──────────────────────────────────────────────────
-
 @pytest.mark.parametrize("sent_before_start", [True, False],
                          ids=["sent-before-this-version-started", "sent-after-it-started"])
 def test_a_batch_sent_by_the_previous_release_is_finished_from_recovery(
         api, in_process_run_mode, batch_fake, db_session, test_engine, sent_before_start):
-    # 上一個發布版本送出的批次還在供應商那邊跑時升級：三個檔案，第二個上傳失敗沒有送出；第一個去靜音
-    # 過，第三個沒有。從復原入口接手，和這一版送出的批次走同一個狀態機結束。舊版的 worker 也可能在
-    # 這一版啟動之後才送出（Docker 模式升級時）：啟動時沒補到列的，復原入口當場補
     batch_id = f"batch-older-{sent_before_start}"
     batch_fake.model_capabilities = replace(batch_fake.model_capabilities, pricing="per_token")
     batch_fake.usage = (200_000, 40_000)
     batch_fake.script = [list(LINES), [(0.2, 1.5, 1, "三つ目。")]]
     if not sent_before_start:
         start_this_version(test_engine)
-    name = batch_fake.submit_batch([(None, "")] * 2, "older")  # 舊版送出的兩個請求
+    name = batch_fake.submit_batch([(None, "")] * 2, "older")
     task_uuids = sent_by_previous_release(db_session, batch_id, name, [
         OlderFile("older-a", SPANS), OlderFile("older-b", sent=False), OlderFile("older-c")])
 
     if sent_before_start:
         start_this_version(test_engine)
     messages = recover(api, batch_id)
-    in_process_run_mode.close(wait=True)  # 等復原整個跑完再查 API
+    in_process_run_mode.close(wait=True)
 
-    # 送出的兩個檔案：和這一版的批次一樣，處理中……之後宣告完成，廣播帶著舊版開始的那個任務
     for file_uid in ("older-a", "older-c"):
         own = of_file(messages, file_uid)
         assert codes(own)[-1] == TaskStatus.COMPLETED
@@ -1072,10 +947,8 @@ def test_a_batch_sent_by_the_previous_release_is_finished_from_recovery(
         assert own[-1]["result"]["cost"] == pytest.approx(0.15)
         for fmt in ("srt", "vtt", "lrc", "txt"):
             assert download(api, task_uuids[file_uid], fmt) == own[-1]["result"]["transcripts"][fmt]
-    # 去靜音過的檔案，片段的時間還原回原音檔；沒有去靜音的原樣
     assert flat_times(stored_segments(api, task_uuids["older-a"])) == pytest.approx(RESTORED)
     assert flat_times(stored_segments(api, task_uuids["older-c"])) == pytest.approx([0.2, 1.5])
-    # 沒有送出的檔案在舊版就結束了，復原不再動它
     assert of_file(messages, "older-b") == []
     assert record(api, task_uuids["older-b"])["status"] == TaskStatus.FAILED
     assert listed(api, batch_id)["status"] == "COMPLETED"
@@ -1083,8 +956,6 @@ def test_a_batch_sent_by_the_previous_release_is_finished_from_recovery(
 
 def test_an_upload_recorded_by_an_older_version_is_retained_after_recovery(
         api, in_process_run_mode, batch_fake, db_session, test_engine, data_dir):
-    # #115 到 #116 之間的版本另外記下了上傳檔：復原之後和這一版的批次一樣，上傳檔搬進保留區，暫存區
-    # 不留檔
     batch_fake.script = [list(LINES)]
     name = batch_fake.submit_batch([(None, "")], "older")
     path = data_dir / "temp_uploads" / upload(api, "kept.wav")
@@ -1103,9 +974,6 @@ def test_an_upload_recorded_by_an_older_version_is_retained_after_recovery(
 
 def test_results_of_a_batch_the_previous_release_finished_can_still_be_retrieved(
         api, batch_fake, db_session, test_engine):
-    # 舊版已經結束、還沒取回的批次：完成的檔案結果只存成任務紀錄裡的 LRC，另一個檔案供應商回報失敗。
-    # 升級後「取回結果」照樣拿得到完成的那個，從任務紀錄讀出，和到歷史紀錄下載的相同；取回之後再取回
-    # 一次也一樣，不再去問供應商
     lrc = "[00:00.20]おはよう。\n[00:05.40]こんにちは。\n[00:10.30]またね。"
     task_uuids = sent_by_previous_release(db_session, "batch-older-done", "batches/older-done",
                                           [OlderFile("older-done", SPANS), OlderFile("older-garbled")])
@@ -1114,7 +982,7 @@ def test_results_of_a_batch_the_previous_release_finished_can_still_be_retrieved
 
     start_this_version(test_engine)
 
-    for _ in range(2):  # 第一次取回之後是已取回
+    for _ in range(2):
         response = api.post("/api/v1/batch/batch-older-done/recover", json={})
         assert response.status_code == 200, response.text
         [retrieved] = response.json()["files"]
@@ -1132,8 +1000,6 @@ def test_results_of_a_batch_the_previous_release_finished_can_still_be_retrieved
 
 def test_the_batch_list_names_each_file_of_a_batch_sent_by_the_previous_release(
         api, db_session, test_engine):
-    # 任務頁列出舊版批次的每個檔案，依在批次裡的順序，連沒有送出的也列；每次啟動都會補列，補過的
-    # 不再補一次。看著它的舊版執行在升級之後已經不在了：和這一版停住的批次一樣給「恢復」
     sent_by_previous_release(db_session, "batch-older-listed", "batches/older-listed", [
         OlderFile("listed-a", SPANS), OlderFile("listed-b", sent=False), OlderFile("listed-c")])
 
@@ -1150,8 +1016,6 @@ def test_the_batch_list_names_each_file_of_a_batch_sent_by_the_previous_release(
 @pytest.mark.parametrize("status", ["POLLING", "FAILED", "COMPLETED"])
 def test_an_older_batch_whose_file_list_cannot_be_read_is_left_as_it_was(
         api, db_session, test_engine, status):
-    # 舊版的檔案清單讀不懂（這裡沒有記下任務紀錄 id），啟動時與復原入口都補不了列：取回或復原都回看得懂
-    # 的錯誤，批次的狀態不動，也不派送復原；任務頁也不給「恢復」，即使看著它的任務已經不在了
     from app.database.models import BatchJob
 
     batch_id = f"batch-unreadable-{status}"
@@ -1169,7 +1033,6 @@ def test_an_older_batch_whose_file_list_cannot_be_read_is_left_as_it_was(
 
 
 def test_an_unreadable_older_batch_does_not_hold_back_the_others(api, db_session, test_engine):
-    # 啟動時一個舊版批次讀不懂（這裡檔案清單不是 JSON）：不補它的列，其他舊版批次照樣補上
     unreadable_older_batch(db_session, "batch-garbled", file_list="{not json")
     sent_by_previous_release(db_session, "batch-after-garbled", "batches/after-garbled",
                              [OlderFile("after-garbled")])
@@ -1185,19 +1048,16 @@ def test_a_new_batch_keeps_one_row_per_file_instead_of_json_columns(
         api, in_process_run_mode, batch_fake, db_session):
     from app.database.models import BatchFile, BatchJob
 
-    # 第二個檔案上傳失敗、沒有送出；第三個送出了，供應商回報它轉錄失敗
     batch_fake.upload_errors = [None, RuntimeError("讀不到檔案")]
     batch_fake.script = [list(LINES), Fail("音檔無法解碼")]
 
     messages = run_batch(api, in_process_run_mode, "batch-rows", NAMES)
 
-    # 這條驗收講的是存進資料庫的樣子，所以直接讀資料表
     db_session.expire_all()
     job = db_session.get(BatchJob, "batch-rows")
     assert [job.file_mapping_json, job.file_durations_json, job.file_log_uuids_json,
             job.results_json] == [None] * 4
     rows = db_session.query(BatchFile).filter_by(batch_id="batch-rows").order_by(BatchFile.seq).all()
-    # 每個檔案一列：任務紀錄 id、長度與結果狀態；語音視圖的序列化形式只有送出的檔案有
     assert [(row.file_uid, str(row.task_uuid), row.status) for row in rows] == [
         (end["file_uid"], end["task_uuid"], end["status_code"]) for end in ends(messages, NAMES)]
     assert [row.audio_duration_seconds for row in rows] == [pytest.approx(12.0, abs=0.1)] * 3
@@ -1205,7 +1065,6 @@ def test_a_new_batch_keeps_one_row_per_file_instead_of_json_columns(
 
 
 def test_the_batch_list_reads_each_file_from_the_new_table(api, in_process_run_mode, batch_fake):
-    # 上傳中就列出每個檔案；回應的格式不變
     batch_fake.hold = threading.Event()
     batch_fake.script = [list(LINES), list(LINES)]
     with api.websocket_connect("/api/v1/batch/ws/batch-listed") as ws:
@@ -1228,8 +1087,6 @@ def test_the_batch_list_reads_each_file_from_the_new_table(api, in_process_run_m
 
 @pytest.mark.parametrize("in_process_run_mode", [2], indirect=True)
 def test_a_batch_id_sent_again_leaves_the_running_batch_alone(api, in_process_run_mode, batch_fake):
-    # 兩個 worker，兩次執行可以同時跑。第一次的批次還在輪詢時，同一個批次 id 又送了一次（例如前端
-    # 重送）：第二次的檔案失敗，第一次的批次不受影響，照樣跑完、取回得到它的結果
     batch_fake.script = [list(LINES)]
     first_poll = threading.Event()
     batch_fake.poll_holds = [first_poll]
@@ -1251,7 +1108,6 @@ def test_a_batch_id_sent_again_leaves_the_running_batch_alone(api, in_process_ru
 
 
 def test_a_batch_archived_while_running_still_finishes(api, in_process_run_mode, batch_fake):
-    # 歸檔只管任務頁怎麼顯示：批次照樣跑完，任務頁又列成完成，可以取回結果
     batch_fake.script = [list(LINES)]
     first_poll = threading.Event()
     batch_fake.poll_holds = [first_poll]
@@ -1269,7 +1125,6 @@ def test_a_batch_archived_while_running_still_finishes(api, in_process_run_mode,
 
 def test_a_batch_archived_after_a_restart_can_still_be_recovered(
         api, in_process_run_mode, batch_fake):
-    # 重啟之後、復原之前就歸檔了：檔案還在處理中，取回時從復原入口接手，不是回一份空的結果
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [Restart()]
     submit_batch(api, in_process_run_mode, "batch-archived-restarted", ["archived-restarted.wav"])
@@ -1281,12 +1136,7 @@ def test_a_batch_archived_after_a_restart_can_still_be_recovered(
     assert listed(api, "batch-archived-restarted")["status"] == "COMPLETED"
 
 
-# ─── 同一個批次 id 的舊連線還沒收尾（#203） ─────────────────────────────────────
-# 同一個批次 id 先後有兩條連線（例如前端重送），伺服器還沒發現舊連線斷了，新連線就連上來：伺服器先關掉
-# 舊連線、登記新連線，舊連線的處理流程之後才收尾。收尾只能動舊連線自己，批次的狀態訊息才送得到新連線
-
 def send_rejected_batch(ws) -> None:
-    """送出上傳檔已經不在的批次：整批不派送，端點回失敗之後連線照樣開著、等下一則訊息。"""
     ws.send_json({
         "files": [{"filename": "swept.wav", "original_filename": "swept.wav", "file_uid": "swept"}],
         "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"})
@@ -1300,7 +1150,7 @@ def test_the_old_connection_disconnecting_later_keeps_the_new_one(
     with ExitStack() as old_connection:
         send_rejected_batch(old_connection.enter_context(api.websocket_connect(path)))
         with api.websocket_connect(path) as ws:
-            old_connection.close()  # 舊連線的處理流程這時才收到斷線
+            old_connection.close()
             ws.send_json(batch_request(api, ["reconnect.wav"]))
             messages = receive_until(ws, TaskStatus.BATCH_COMPLETED)
     wait_until(lambda: not in_process_run_mode.is_alive(messages[-1]["task_uuid"]))
@@ -1314,8 +1164,7 @@ def test_the_old_connection_failing_later_keeps_the_new_one(api, in_process_run_
     with api.websocket_connect(path) as old:
         send_rejected_batch(old)
         with api.websocket_connect(path) as ws:
-            # 舊連線已經被伺服器關掉，它的處理流程接著又收到頁面的心跳：在關掉的連線上收訊息會丟例外，
-            # 走端點發生例外時的收尾
+            # 舊連線已經被伺服器關掉，它的處理流程接著又收到頁面的心跳：在關掉的連線上收訊息會丟例外
             ping(old)
             ws.send_json(batch_request(api, ["reconnect.wav"]))
             messages = receive_until(ws, TaskStatus.BATCH_COMPLETED)
@@ -1324,12 +1173,8 @@ def test_the_old_connection_failing_later_keeps_the_new_one(api, in_process_run_
     assert of_file(messages, "reconnect.wav")[-1]["status_code"] == TaskStatus.COMPLETED
 
 
-# ─── 任務頁的恢復入口 ────────────────────────────────────────────────────────
-
 def test_a_batch_left_waiting_by_restarts_is_offered_for_recovery(
         api, in_process_run_mode, batch_fake):
-    # 應用程式在輪詢時重啟，接手的復原又遇到一次重啟：每次都沒有任務看著批次了，任務頁給「恢復」；
-    # 恢復到完成之後不再給
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [Restart(), Restart()]
     submit_batch(api, in_process_run_mode, "batch-offered", ["offered.wav"])
@@ -1348,8 +1193,6 @@ def test_a_batch_left_waiting_by_restarts_is_offered_for_recovery(
 
 def test_recovery_without_a_google_key_points_to_settings_and_leaves_the_batch_waiting(
         api, in_process_run_mode, batch_fake, no_google_key):
-    # 任務頁按「恢復」時不帶金鑰，後端改用資料庫裡的；還沒設定時回看得懂的錯誤，請使用者先到
-    # Settings 設定，批次不動、照樣給「恢復」
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [Restart()]
     submit_batch(api, in_process_run_mode, "batch-no-key", ["no-key.wav"])
@@ -1364,7 +1207,6 @@ def test_recovery_without_a_google_key_points_to_settings_and_leaves_the_batch_w
 
 def test_a_batch_still_being_watched_is_not_offered_for_recovery(
         api, in_process_run_mode, batch_fake):
-    # 執行還在輪詢：有任務看著批次，任務頁不給「恢復」
     batch_fake.script = [list(LINES)]
     first_poll = threading.Event()
     batch_fake.poll_holds = [first_poll]
@@ -1380,24 +1222,22 @@ def test_a_batch_still_being_watched_is_not_offered_for_recovery(
 
 def test_a_watcher_that_goes_quiet_is_taken_for_stopped_until_it_is_heard_again(
         api, in_process_run_mode, batch_fake, db_session, quick_polls, quick_transient_retries):
-    # 心跳：看著批次的任務每次查詢、每次重試之前都記下它還在。超過 10 分鐘沒有消息，任務頁就當成停住、
-    # 給「恢復」（Docker 模式的 worker 被砍掉時只看得出這個）；一有消息又是還在處理
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = ["RUNNING", transient()]
     holds = [threading.Event() for _ in range(3)]
     batch_fake.poll_holds = list(holds)
     with api.websocket_connect("/api/v1/batch/ws/batch-heartbeat") as ws:
         ws.send_json(batch_request(api, ["heartbeat.wav"]))
-        wait_until(lambda: batch_fake.polls == 1)  # 第一次查詢停在這裡
+        wait_until(lambda: batch_fake.polls == 1)
         last_heard(db_session, "batch-heartbeat", minutes_ago=11)
         assert shown(api, "batch-heartbeat") == ("POLLING", False, True)
 
-        holds[0].set()  # 查到還在跑：記下心跳，等一下再查
+        holds[0].set()
         wait_until(lambda: batch_fake.polls == 2)
         assert shown(api, "batch-heartbeat") == ("POLLING", True, False)
 
         last_heard(db_session, "batch-heartbeat", minutes_ago=11)
-        holds[1].set()  # 暫時錯誤：等著重試之前也記下心跳
+        holds[1].set()
         wait_until(lambda: batch_fake.polls == 3)
         assert shown(api, "batch-heartbeat") == ("POLLING", True, False)
 
@@ -1408,7 +1248,6 @@ def test_a_watcher_that_goes_quiet_is_taken_for_stopped_until_it_is_heard_again(
 
 
 def test_a_long_upload_is_not_taken_for_stopped(api, in_process_run_mode, batch_fake, db_session):
-    # 上傳中不記心跳（一個大檔可能傳很久）：執行模式說看著它的任務還在，就算很久沒有消息也是上傳中
     batch_fake.hold = threading.Event()
     batch_fake.script = [list(LINES)]
     with api.websocket_connect("/api/v1/batch/ws/batch-long-upload") as ws:
@@ -1424,7 +1263,6 @@ def test_a_long_upload_is_not_taken_for_stopped(api, in_process_run_mode, batch_
 
 def test_a_batch_whose_polling_broke_off_is_listed_as_failed_and_offered_for_recovery(
         api, in_process_run_mode, batch_fake):
-    # 輪詢中斷（例如網路斷了）：批次記成失敗，任務頁照樣列出來並給「恢復」，恢復之後接著完成
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [RuntimeError("連線中斷")]
     run_batch(api, in_process_run_mode, "batch-broke-off", ["broke-off.wav"])
@@ -1438,7 +1276,6 @@ def test_a_batch_whose_polling_broke_off_is_listed_as_failed_and_offered_for_rec
 
 def test_a_batch_that_failed_before_it_was_sent_is_listed_without_recovery(
         api, in_process_run_mode, batch_fake):
-    # 沒有一個檔案上傳成功，批次沒有送出：任務頁列出它失敗了，但沒有東西可以恢復
     batch_fake.upload_errors = [RuntimeError("讀不到檔案")]
 
     run_batch(api, in_process_run_mode, "batch-never-sent", ["never-sent.wav"])
@@ -1448,7 +1285,6 @@ def test_a_batch_that_failed_before_it_was_sent_is_listed_without_recovery(
 
 def test_a_failed_batch_leaves_the_task_page_a_day_after_it_failed(
         api, in_process_run_mode, batch_fake, db_session):
-    # 和已取回的批次一樣，失敗的批次在任務頁只留 24 小時，從失敗的時候算起
     from app.database.models import BatchJob
 
     batch_fake.upload_errors = [RuntimeError("讀不到檔案")]
@@ -1463,8 +1299,6 @@ def test_a_failed_batch_leaves_the_task_page_a_day_after_it_failed(
 
 def test_a_batch_the_provider_reports_as_failed_can_be_recovered_but_stays_failed(
         api, in_process_run_mode, batch_fake):
-    # 供應商回報整個批次失敗（例如過期了）：資料庫分不出是輪詢中斷還是供應商回報失敗，任務頁照樣給
-    # 「恢復」。恢復時供應商還是回報失敗，檔案與批次照樣是失敗，之後照樣給「恢復」
     batch_fake.script = [list(LINES)]
     batch_fake.batch_outcome = "EXPIRED"
     first = of_file(run_batch(api, in_process_run_mode, "batch-expired-again", ["expired.wav"]),
@@ -1481,8 +1315,6 @@ def test_a_batch_the_provider_reports_as_failed_can_be_recovered_but_stays_faile
 
 def test_an_archived_batch_without_results_leaves_the_task_page(
         api, in_process_run_mode, batch_fake):
-    # 歸檔記成已取回，已取回的批次在任務頁留 24 小時。沒有任何結果的不留：失敗了才歸檔的批次，
-    # 重新整理之後不會變成「已取回」回到任務頁
     batch_fake.upload_errors = [RuntimeError("讀不到檔案")]
     run_batch(api, in_process_run_mode, "batch-archived-failure", ["archived-failure.wav"])
     assert "batch-archived-failure" in listed_batch_ids(api)
@@ -1491,8 +1323,6 @@ def test_an_archived_batch_without_results_leaves_the_task_page(
 
     assert "batch-archived-failure" not in listed_batch_ids(api)
 
-
-# ─── 收尾 ────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("retain_audio", [True, False], ids=["retain", "no-retain"])
 def test_audio_is_retained_and_nothing_is_left_behind(
@@ -1504,7 +1334,6 @@ def test_audio_is_retained_and_nothing_is_left_behind(
 
     messages = run_batch(api, in_process_run_mode, f"batch-finishing-{retain_audio}", NAMES[:2])
 
-    # 完成與失敗的檔案都照保留設定處理上傳檔，暫存區不留任何檔案；送給供應商的資源也釋放了
     for end in ends(messages, NAMES[:2]):
         audio = api.get(f"/api/v1/transcripts/{end['task_uuid']}/audio")
         if retain_audio:
@@ -1516,8 +1345,6 @@ def test_audio_is_retained_and_nothing_is_left_behind(
 
 
 class SubmissionsSeen:
-    """記下派送出去的批次，其餘照轉；用 ``run_mode.use`` 換上。"""
-
     def __init__(self, inner):
         self._inner = inner
         self.batches = 0
@@ -1533,7 +1360,6 @@ class SubmissionsSeen:
 
 def test_a_batch_still_queued_when_the_app_closes_is_recorded_as_failed(
         api, in_process_run_mode, batch_fake, data_dir):
-    # 執行緒池只有一個 worker：第一個批次停在上傳，第二個批次排在佇列裡
     batch_fake.hold = threading.Event()
     batch_fake.script = [list(LINES)]
     seen = SubmissionsSeen(run_mode.get())
@@ -1545,7 +1371,6 @@ def test_a_batch_still_queued_when_the_app_closes_is_recorded_as_failed(
             assert batch_fake.started.wait(TIMEOUT)
             waiting.send_json(batch_request(api, ["waiting-at-close.wav"]))
             wait_until(lambda: seen.batches == 2)
-            # 應用程式關閉（lifespan 關掉執行模式）：還在排隊的批次不會再執行
             in_process_run_mode.close()
             batch_fake.hold.set()
             receive_until(running, TaskStatus.BATCH_COMPLETED)
@@ -1553,7 +1378,6 @@ def test_a_batch_still_queued_when_the_app_closes_is_recorded_as_failed(
         run_mode.use(previous)
     in_process_run_mode.close(wait=True)
 
-    # 和單檔任務一樣：每個檔案都有任務紀錄，記成失敗並寫明原因，上傳檔照保留設定處理
     [listed] = api.get("/api/v1/history",
                        params={"keyword": "waiting-at-close.wav"}).json()["items"]
     saved = record(api, listed["task_uuid"])
@@ -1565,10 +1389,7 @@ def test_a_batch_still_queued_when_the_app_closes_is_recorded_as_failed(
     assert len(batch_fake.calls) == 1
 
 
-# ─── 上傳中停住的批次 ────────────────────────────────────────────────────────
-
 def stop_while_uploading(api: TestClient, batch_id: str, names: list[str]) -> None:
-    """送出批次，在上傳最後一個檔案時應用程式重啟（:class:`Restart`）：等這次執行停下來。"""
     with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
         ws.send_json(batch_request(api, names))
         wait_until(lambda: listed_batch_ids(api).count(batch_id) == 1
@@ -1577,8 +1398,6 @@ def stop_while_uploading(api: TestClient, batch_id: str, names: list[str]) -> No
 
 def test_a_batch_stopped_while_uploading_is_recorded_as_failed_at_startup(
         api, in_process_run_mode, batch_fake, data_dir):
-    # 第一個檔案上傳好了，第二個上傳失敗，第三個上傳到一半時應用程式重啟：批次停在上傳中，
-    # 還沒結束的檔案停在處理中
     names = ["stopped-a.wav", "stopped-b.wav", "stopped-c.wav"]
     batch_fake.upload_errors = [None, RuntimeError("讀不到檔案"), Restart()]
     stop_while_uploading(api, "batch-stopped-uploading", names)
@@ -1588,7 +1407,6 @@ def test_a_batch_stopped_while_uploading_is_recorded_as_failed_at_startup(
     assert [records[name]["status"] for name in names] == [
         TaskStatus.PROCESSING, TaskStatus.FAILED, TaskStatus.PROCESSING]
 
-    # 啟動時：沒有任務還看著它，批次記成失敗；沒送出過，所以不給「恢復」
     batch_core.end_stopped_uploads()
 
     assert shown(api, "batch-stopped-uploading") == ("FAILED", None, False)
@@ -1596,10 +1414,8 @@ def test_a_batch_stopped_while_uploading_is_recorded_as_failed_at_startup(
         saved = record(api, records[name]["task_uuid"])
         assert saved["status"] == TaskStatus.FAILED
         assert saved["is_batch"] is True
-        # 和單檔任務一樣：上傳檔照保留設定處理
         assert api.get(
             f"/api/v1/transcripts/{saved['task_uuid']}/audio").content == synthetic_audio()
-    # 已經因為上傳失敗結束的檔案，原因不被蓋掉
     assert "讀不到檔案" in record(api, records["stopped-b.wav"]["task_uuid"])["error_message"]
     for name in ("stopped-a.wav", "stopped-c.wav"):
         assert "上傳" in record(api, records[name]["task_uuid"])["error_message"]
@@ -1608,7 +1424,6 @@ def test_a_batch_stopped_while_uploading_is_recorded_as_failed_at_startup(
 
 def test_a_batch_already_sent_is_left_for_recovery_at_startup(
         api, in_process_run_mode, batch_fake):
-    # 送出之後才重啟的批次停在輪詢中：啟動時不動它，照樣從任務頁恢復到完成
     batch_fake.script = [list(LINES)]
     batch_fake.batch_polls = [Restart()]
     submit_batch(api, in_process_run_mode, "batch-sent-before-restart", ["sent.wav"])
@@ -1620,17 +1435,11 @@ def test_a_batch_already_sent_is_left_for_recovery_at_startup(
     assert end["status_code"] == TaskStatus.COMPLETED
 
 
-# ─── 送出之後連線中斷，接回批次（#286）──────────────────────────────────────
-# 批次的 id 是畫面送出時自己產生的：連線在伺服器回應之前就斷了，畫面也能用它重新連上、接回批次。
-# 接回的連線先收到批次現在的狀態，之後和送出的那條連線一樣收批次的廣播
-
 def reattach_batch(api: TestClient, batch_id: str):
-    """接回批次的連線（畫面在送出的連線斷了之後開的）。"""
     return api.websocket_connect(f"/api/v1/batch/ws/{batch_id}/reattach")
 
 
 def batch_level(batch_id: str, status_code: TaskStatus, status_text: str, **failure) -> dict:
-    """接回時批次層級的那一則（沒有 file_uid）。"""
     return {"client_id": batch_id, "status_code": status_code, "status_text": status_text,
             **failure}
 
@@ -1642,7 +1451,6 @@ def test_a_batch_still_uploading_keeps_reporting_to_the_new_connection(
     with api.websocket_connect("/api/v1/batch/ws/batch-reattach-uploading") as ws:
         ws.send_json(batch_request(api, ["uploading.wav"]))
         assert batch_fake.started.wait(TIMEOUT)
-    # 上傳時連線斷了：批次照樣在上傳，接回之後接著收進度、送出與結果
     with reattach_batch(api, "batch-reattach-uploading") as ws:
         first = receive(ws)
         batch_fake.hold.set()
@@ -1656,7 +1464,6 @@ def test_a_batch_still_uploading_keeps_reporting_to_the_new_connection(
 
 def test_files_that_ended_while_disconnected_are_reported_before_the_submission(
         api, in_process_run_mode, batch_fake):
-    # 第一個檔案上傳失敗、第二個送出了；批次停在輪詢，結果還沒回來
     batch_fake.script = [list(LINES)]
     batch_fake.upload_errors = [RuntimeError("讀不到檔案"), None]
     batch_fake.poll_holds = [threading.Event()]
@@ -1667,7 +1474,6 @@ def test_files_that_ended_while_disconnected_are_reported_before_the_submission(
     batch_fake.poll_holds[0].set()
     wait_until(lambda: not in_process_run_mode.is_alive(broadcast[-1]["task_uuid"]))
 
-    # 已經結束的檔案照它結束時的宣告補上；還在等的檔案和送出時一樣改成批次等待，結果到任務頁取回
     assert state == [
         of_file(broadcast, "gone.wav")[-1],
         batch_level("batch-reattach-polling", TaskStatus.BATCH_SUBMITTED, "等待批次結果"),
@@ -1676,7 +1482,6 @@ def test_files_that_ended_while_disconnected_are_reported_before_the_submission(
 
 
 def submit_until_polling(api: TestClient, batch_id: str, names: list[str]) -> list[dict]:
-    """送出批次，收下廣播直到送出給供應商，再等批次開始輪詢；回傳收到的廣播。"""
     with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
         ws.send_json(batch_request(api, names))
         messages = receive_until(ws, TaskStatus.BATCH_SUBMITTED)
@@ -1693,14 +1498,12 @@ def test_a_batch_that_ended_while_disconnected_is_reported_as_it_was_announced(
     with reattach_batch(api, "batch-reattach-ended") as ws:
         state = [receive(ws) for _ in names]
 
-    # 完成的帶結果、失敗的帶錯誤碼與細節，和批次結束時廣播的每個檔案的那一則相同
     assert state == ends(messages, names)
     assert codes(state) == [TaskStatus.COMPLETED, TaskStatus.FAILED]
 
 
 def test_a_batch_still_queued_is_reported_as_queued_then_its_turn(
         api, in_process_run_mode, batch_fake):
-    # 執行緒池只有一個 worker：第一個批次停在上傳，第二個批次排在佇列裡
     batch_fake.hold = threading.Event()
     batch_fake.script = [list(LINES), list(LINES)]
     with api.websocket_connect("/api/v1/batch/ws/batch-ahead") as ahead:
@@ -1708,12 +1511,10 @@ def test_a_batch_still_queued_is_reported_as_queued_then_its_turn(
         assert batch_fake.started.wait(TIMEOUT)
         with api.websocket_connect("/api/v1/batch/ws/batch-reattach-queued") as behind:
             request = batch_request(api, ["behind.wav"])
-            # 多一個上傳檔已經不在的檔案：端點派送之後才回它被拒，收到時批次已經派送了
             request["files"].append(
                 {"filename": "swept.wav", "original_filename": "swept.wav", "file_uid": "swept"})
             behind.send_json(request)
             assert receive(behind)["file_uid"] == "swept"
-        # 排隊時連線斷了
         with reattach_batch(api, "batch-reattach-queued") as ws:
             first = receive(ws)
             batch_fake.hold.set()
@@ -1726,8 +1527,6 @@ def test_a_batch_still_queued_is_reported_as_queued_then_its_turn(
 
 
 class HeldSubmission:
-    """送出批次（驗證請求、派送）停在開頭，直到 ``release`` 被 set；``fail`` 時改拋錯，整批沒有派送。"""
-
     def __init__(self, monkeypatch):
         from app.api import batch as batch_api
 
@@ -1756,7 +1555,6 @@ def test_a_batch_still_being_submitted_reports_how_the_submission_ends(
     with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as submitting:
         submitting.send_json(batch_request(api, ["submitting.wav"]))
         assert submission.entered.wait(TIMEOUT)
-        # 伺服器還在送出時連線斷了；接回的連線換掉了送出的那條，送出的結果改送到接回的連線
         with reattach_batch(api, batch_id) as ws:
             first = receive(ws)
             submission.release.set()
@@ -1770,13 +1568,11 @@ def test_a_batch_still_being_submitted_reports_how_the_submission_ends(
     else:
         assert messages == [batch_level(batch_id, TaskStatus.FAILED, SUBMISSION_FAILED_TEXT,
                                         error_code=ErrorCode.SUBMIT_FAILED, error_message=None)]
-        # 整批沒有派送：再接回一次，伺服器說沒有這個批次
         with reattach_batch(api, batch_id) as ws:
             assert receive(ws)["error_code"] == ErrorCode.SUBMIT_FAILED
 
 
 def test_a_batch_the_server_never_received_is_not_taken_as_submitted(api, in_process_run_mode):
-    # 例如送出時連線就斷了，請求沒有送到；或應用程式關閉之後重新開啟，排隊中的批次跟著停了
     with reattach_batch(api, "batch-never-received") as ws:
         message = receive(ws)
 
@@ -1789,7 +1585,6 @@ def test_a_batch_the_server_never_received_is_not_taken_as_submitted(api, in_pro
 @pytest.mark.parametrize("swept", [True, False], ids=["after-startup-sweep", "batch-left-uploading"])
 def test_a_batch_stopped_while_uploading_is_reported_as_interrupted(
         api, in_process_run_mode, batch_fake, swept):
-    # 第一個檔案上傳好了，第二個上傳失敗，第三個上傳到一半時應用程式重啟
     names = ["restart-a.wav", "restart-b.wav", "restart-c.wav"]
     batch_fake.upload_errors = [None, RuntimeError("讀不到檔案"), Restart()]
     batch_id = f"batch-reattach-restarted-{swept}"
@@ -1800,7 +1595,6 @@ def test_a_batch_stopped_while_uploading_is_reported_as_interrupted(
     with reattach_batch(api, batch_id) as ws:
         state = {message["file_uid"]: message for message in (receive(ws) for _ in names)}
 
-    # 每個檔案都記成失敗，不會停在處理中；上傳失敗的檔案照它自己的原因
     assert {uid: m["status_code"] for uid, m in state.items()} == dict.fromkeys(
         names, TaskStatus.FAILED)
     assert "讀不到檔案" in state["restart-b.wav"]["error_message"]

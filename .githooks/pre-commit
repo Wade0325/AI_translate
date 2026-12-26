@@ -1,9 +1,4 @@
 #!/bin/sh
-# git 的 pre-commit：commit 前跑快的檢查（tools/check.py --staged），測試交給 CI。
-# 一次性的安裝與「不准跳過」的規定見 docs/agents/merging.md。
-#
-# Python 的檢查要用裝了 backend/requirements-dev.txt 的直譯器：先找這個 checkout 的
-# backend/.venv，再找主 checkout 的（worktree 通常沒有自己的 venv）。
 
 root=$(git rev-parse --show-toplevel) || exit 1
 main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")

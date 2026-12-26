@@ -1,5 +1,4 @@
 // @ts-nocheck
-/** Billing 用量圖的 Tooltip：Tokens · Files 與 Cost 兩行。 */
 export function UsageTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
@@ -15,7 +14,6 @@ export function UsageTooltip({ active, payload, label }) {
   );
 }
 
-/** 深色佈景下共用的 Recharts Tooltip 容器；各圖表自行提供內容，外觀統一於此。 */
 export default function RechartsTooltipBox({ label, children, style }) {
   return (
     <div

@@ -1,5 +1,3 @@
-"""畫面看到的一場會議：狀態由這裡算出來，代號換成現在的名字，出處照現在的逐字稿填（#421 決定 29、41、42）。"""
-
 from __future__ import annotations
 
 import uuid
@@ -22,24 +20,18 @@ from app.services.output_format import SpeakerLabels, task_speaker_labels
 
 @dataclass(frozen=True)
 class _File:
-    """一個檔案現在的逐字稿。"""
-
     log: TranscriptionLog
     segments: List[Dict[str, Any]]
     names: Dict[str, str]
-    """整份當成同一位說話者時，說話者都不顯示。"""
     one_speaker: bool
 
     def speaker(self, number: Optional[str]) -> Optional[str]:
-        """說話者現在的名字；還沒取名是說話者編號。"""
         return None if number is None or self.one_speaker else self.name(number)
 
     def name(self, number: str) -> str:
-        """文字裡與負責人的名字。整理之後才改成同一位說話者時照樣寫出來：拿掉就看不出誰要做什麼。"""
         return self.names.get(number, number)
 
     def end(self, index: int) -> Optional[float]:
-        """這個片段播到哪裡：沒有結束時間的播到下一個片段開始；後面沒有片段時是 None，播到檔案結束。"""
         segment = self.segments[index]
         if segment["end"] is not None:
             return segment["end"]
@@ -73,7 +65,6 @@ def _file(db: Session, log: TranscriptionLog) -> _File:
 
 
 def _participants(files) -> List[str]:
-    """在會議裡說過話的人，照開口的先後。"""
     found = {(file.log.task_uuid, speaker): file.name(speaker) for file in files
              for _, speaker in spoken(file.segments, one_speaker=file.one_speaker) if speaker is not None}
     return list(found.values())
@@ -106,7 +97,6 @@ def _item(row: MinutesItem, citations: Sequence[MinutesCitation], names: Dict[st
         return None if written is None else with_names(cast(str, written), names)
 
     code = cast(Optional[str], row.assignee_code)
-    # 同一句可以撐好幾點（例如這件事和負責人），畫面只列一次
     cited = {(citation.task_uuid, citation.seg_key): citation for citation in reversed(citations)}
     return MinutesItemResponse(
         id=cast(int, row.id),
@@ -119,7 +109,6 @@ def _item(row: MinutesItem, citations: Sequence[MinutesCitation], names: Dict[st
 
 
 def _citation(row: MinutesCitation, where: _Where) -> MinutesCitationResponse:
-    """誰說的、什麼時候說的從片段讀；整理之後刪掉的片段，原話用整理當時的。"""
     task_uuid, seg_key = cast(uuid.UUID, row.task_uuid), cast(str, row.seg_key)
     file, index = where.get((task_uuid, seg_key), (None, 0))
     if file is None:

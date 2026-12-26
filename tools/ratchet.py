@@ -1,20 +1,3 @@
-"""型別閘門的棘輪：只進不退。
-
-和 origin/main 比，下面任何一項變多就失敗：
-
-  * frontend/src 裡標了 ``@ts-nocheck`` 的檔案：出現 origin/main 沒標的檔案就算
-  * .basedpyright/baseline.json 的型別錯誤清單：任何一個（檔案、規則）的條目數變多就算
-
-兩者都是在放寬型別閘門：多標一個 ``@ts-nocheck``，那個檔就不再檢查；重產錯誤清單
-（--writebaseline），新的錯誤就被吸收進去。合併由代理在 `check` 綠燈後執行，沒有人工把關，
-所以把「只進不退」寫成確定性的檢查（#34）。逐檔、逐規則比，而不是只比總數：修掉一個舊錯誤、
-再吸收一個別處的新錯誤，總數不變也擋得下。代價是改名的檔案算新檔，改名時要先把錯誤修掉。
-比的是工作目錄，不是暫存區的快照，和 tools/check.py 的其他項目一樣。
-
-origin/main 還沒有某道閘門（沒有 frontend/tsconfig.json 或錯誤清單）時，那一項還沒有
-起點，不比。由 tools/check.py 的 ratchet 項目呼叫；只用標準函式庫與 git。
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,11 +15,10 @@ BASELINE = ".basedpyright/baseline.json"
 
 
 class RatchetError(Exception):
-    """比不了：找不到 origin/main、git 失敗，或錯誤清單不是合法的 JSON。"""
+    pass
 
 
 def baseline_entries(text: str) -> Counter[tuple[str, str]]:
-    """錯誤清單 → 每個（檔案、規則）有幾條。"""
     try:
         files = json.loads(text).get("files", {})
     except (ValueError, AttributeError) as e:
@@ -66,7 +48,6 @@ def _main_nocheck_files(root: Path) -> set[str]:
     proc = _git(root, "grep", "-l", "-F", NOCHECK, MAIN, "--", FRONTEND_SRC)
     if proc.returncode not in (0, 1):  # 1：沒有符合的檔案
         raise RatchetError(proc.stderr.strip())
-    # 輸出是「origin/main:路徑」
     return {line.removeprefix(f"{MAIN}:") for line in proc.stdout.splitlines()}
 
 
@@ -76,7 +57,6 @@ def _over(before: Counter[tuple[str, str]], now: Counter[tuple[str, str]]) -> li
 
 
 def compare(root: Path = ROOT) -> list[str]:
-    """回傳比 origin/main 多出來的項目，一項一行；空的就是通過。"""
     if _git(root, "rev-parse", "--verify", "--quiet", f"{MAIN}^{{commit}}").returncode:
         raise RatchetError(f"找不到 {MAIN}：先執行 git fetch origin main")
     failures = []

@@ -11,12 +11,8 @@ const { Text } = Typography
 // 計費表載入前/查無模型時的後備單價（對應後端 MODEL_PRICES 的 default，每百萬 token 混合價）
 const FALLBACK_RATE_PER_M = 1.45
 
-// 轉錄以音訊輸入為主、文字輸出為輔，粗估「70% 音訊輸入 + 30% 輸出」的每百萬 token 混合單價
 const blendedRatePerM = (price) => price.input_audio * 0.7 + price.output_text * 0.3
 
-// estimatesCost：所選的模型按 token 計費時才估算時長、處理時間與費用；免費的模型（本機）
-// 只顯示檔案數與大小（#18）。blockedReason：現在不能轉錄的原因（例如這台電腦沒有可用的顯卡，
-// #11），有的話停用 Start，滑過去看得到原因
 export function CostEstimator({
     fileCount,
     totalSizeMB,
@@ -26,14 +22,12 @@ export function CostEstimator({
     blockedReason,
     onSubmit,
 }) {
-    // 價格以後端 MODEL_PRICES 為準（經 /history/usage 的 pricing 取得），避免前端寫死過時價格；
-    // 要估算時才取
     const [pricing, setPricing] = useState(null)
     useEffect(() => {
         if (!estimatesCost || pricing) return
         api.history.usage({ days: 1 })
             .then((res) => setPricing(res.pricing))
-            .catch(() => { }) // 拿不到計費表時使用後備單價
+            .catch(() => { })
     }, [estimatesCost, pricing])
 
     const estimatedMinutes = totalSizeMB * 1
@@ -50,9 +44,7 @@ export function CostEstimator({
             justifyContent: 'space-between',
             gap: 16,
         }}>
-            {/* Left: Stats */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                {/* Files & Size pill */}
                 <Tooltip title={`${totalSizeMB.toFixed(1)} MB total`}>
                     <span style={{
                         display: 'inline-flex', alignItems: 'center', gap: 5,
@@ -70,7 +62,6 @@ export function CostEstimator({
                 </Tooltip>
 
                 {estimatesCost && (<>
-                    {/* Duration pill */}
                     <Tooltip title={`Estimated ${estimatedTokens.toLocaleString()} tokens`}>
                         <span style={{
                             display: 'inline-flex', alignItems: 'center', gap: 5,
@@ -83,7 +74,6 @@ export function CostEstimator({
                         </span>
                     </Tooltip>
 
-                    {/* Processing pill */}
                     <Tooltip title={`Estimated processing time`}>
                         <span style={{
                             display: 'inline-flex', alignItems: 'center', gap: 5,
@@ -96,7 +86,6 @@ export function CostEstimator({
                         </span>
                     </Tooltip>
 
-                    {/* Cost highlight */}
                     <span style={{
                         display: 'inline-flex', alignItems: 'center', gap: 4,
                         marginLeft: 4,
@@ -109,7 +98,6 @@ export function CostEstimator({
                 </>)}
             </div>
 
-            {/* Right: Action */}
             <ReasonTooltip title={isSubmitting ? null : blockedReason}>
                 <Button
                     type="primary"

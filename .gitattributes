@@ -1,2 +1,2 @@
-# git hook 由 sh 執行，換成 CRLF 會壞（core.autocrlf=true 的 Windows checkout）
+# git hook 由 sh 執行，換成 CRLF 會壞
 .githooks/* text eol=lf

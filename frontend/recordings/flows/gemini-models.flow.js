@@ -1,11 +1,5 @@
 import { chooseProvider, openPage, providerMenu } from './steps.js'
 
-/**
- * 轉錄頁選 Gemini 看模型選單與預設的模型，再打開 Billing 頁看計費表。
- * 改到 Gemini 的模型清單（後端 GET /providers）、價格表，或這兩個畫面時用。
- * 不送出任務：錄影的 app 沒有 Gemini 金鑰，也不呼叫雲端供應商。
- */
-
 export const title = '選 Gemini 看模型選單，打開 Billing 頁的計費表'
 
 /** @param {import('./steps.js').Context} context */

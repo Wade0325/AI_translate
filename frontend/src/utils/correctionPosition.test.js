@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { positionFromQuery, startingPoint } from './correctionPosition.js';
 
-/** 一個片段，只留算位置要看的欄位。 */
 const segment = (key, start, end) => /** @type {import('./segmentCorrections.js').Segment} */ (
   /** @type {unknown} */ ({ seg_key: key, start, end, text: key })
 );
 
-/** 60 秒的錄音：b 和 c 的開頭重疊，d 和 e 同時開口，c 唸完到 d 之前有空檔。 */
 const SEGMENTS = [
   segment('a', 2, 5),
   segment('b', 6, 12),
@@ -53,7 +51,6 @@ describe('startingPoint：從給的片段開始', () => {
 
 describe('startingPoint：離開時有沒有跟著播放', () => {
   it('跟著播放時停在正在唸的片段；目前這個片段留在原本的地方', () => {
-    // 邊聽邊看，沒有再點別的片段：框還在 a，已經唸到 d、e
     expect(startingPoint(SEGMENTS, { segKey: 'a', seconds: 35, follow: 'now' }, LENGTH))
       .toEqual({ segKey: 'a', seconds: 35, shown: 4, follow: 'now' });
   });
@@ -61,13 +58,11 @@ describe('startingPoint：離開時有沒有跟著播放', () => {
   it('正在改字時停在改的片段，唸到下一個片段才跟過去', () => {
     expect(startingPoint(SEGMENTS, { segKey: 'b', seconds: 35, follow: 'next' }, LENGTH))
       .toEqual({ segKey: 'b', seconds: 35, shown: 1, follow: 'next' });
-    // 改的就是正在唸的片段：不必等
     expect(startingPoint(SEGMENTS, { segKey: 'b', seconds: 7, follow: 'next' }, LENGTH))
       .toEqual({ segKey: 'b', seconds: 7, shown: 1, follow: 'now' });
   });
 
   it('沒有跟著播放時停在目前這個片段，不跟著播放：播放停在別的地方', () => {
-    // 播放停在 35 秒，用尋找跳到 b、點了它在改；或外面自己給的，沒有說要不要跟（例如從會議來看前後文）
     expect(startingPoint(SEGMENTS, { segKey: 'b', seconds: 35 }, LENGTH))
       .toEqual({ segKey: 'b', seconds: 35, shown: 1, follow: undefined });
   });

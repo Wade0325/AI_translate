@@ -1,10 +1,3 @@
-"""單元測試：免安裝模式的日誌檔（#231 Q5、ADR-0005）
-
-測試範圍：app/utils/logger.py 的 DailyLogFile
-  - 開始寫之前什麼都不寫
-  - 每天一個檔 app-YYYY-MM-DD.log（UTF-8），保留最近 7 天
-  - 使用者家目錄寫成 ~
-"""
 import logging
 from datetime import date, timedelta
 from pathlib import Path
@@ -98,7 +91,6 @@ def test_keeps_the_last_seven_days(log_file, tmp_path):
     folder.mkdir()
     for days_ago in range(1, 10):
         (folder / name(DAY - timedelta(days=days_ago))).write_text("舊的", encoding="utf-8")
-    # 名稱不是日誌檔的不動
     (folder / "app-notes.log").write_text("", encoding="utf-8")
     (folder / "附給 issue 的.txt").write_text("", encoding="utf-8")
 
@@ -110,7 +102,6 @@ def test_keeps_the_last_seven_days(log_file, tmp_path):
 
 
 def test_removes_the_expired_file_when_the_day_changes(log_file, tmp_path, clock):
-    # app 一直開著過了午夜：換到新的一天時，照樣只留 7 天
     handler, logger = log_file
     folder = tmp_path / "logs"
     handler.start(folder)
@@ -133,13 +124,12 @@ def test_stops_writing_and_releases_the_file(log_file, tmp_path):
 
     path = tmp_path / "logs" / name(DAY)
     assert lines(path)[-1].endswith("寫進去")
-    path.unlink()  # 檔案已經關掉（Windows 上開著的檔案刪不掉）
+    path.unlink()  # Windows 上開著的檔案刪不掉
 
 
 @pytest.mark.parametrize("home, written, expected", [
     ("/home/wang.xiaoming", "/home/wang.xiaoming/音樂/x.m4a", "~/音樂/x.m4a"),
     (r"C:\Users\王小明", r"C:\Users\王小明\Downloads\Mimiji\data", r"~\Downloads\Mimiji\data"),
-    # Windows 的路徑不分大小寫，也可能用 / 寫
     (r"C:\Users\王小明", "sqlite:///c:/users/王小明/data/app.db", "sqlite:///~/data/app.db"),
     # OSError 的訊息用 repr 寫檔名，Windows 的 \ 變成兩個
     (r"C:\Users\王小明", repr(r"C:\Users\王小明\Desktop\x.wav"), repr(r"~\Desktop\x.wav")),
@@ -175,7 +165,6 @@ def test_writes_the_home_folder_as_tilde_in_tracebacks(log_file, tmp_path):
 
 
 def test_a_home_at_the_root_is_left_as_it_is(tmp_path):
-    # 家目錄是根目錄時不換：否則每個路徑都會被換掉
     handler = DailyLogFile(today=lambda: DAY, home="/")
     logger = logging.getLogger("tests.unit.test_log_file.root")
     logger.propagate = False

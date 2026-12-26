@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { editingKeyAction } from "@/utils/segmentCorrections"
 
-/** 文字框照內容長高，不出現捲軸：和原本那一列的文字一樣高。 */
 function fitHeight(textarea) {
     textarea.style.height = "auto"
     textarea.style.height = `${textarea.scrollHeight}px`
@@ -26,12 +25,6 @@ const EDITOR_STYLE = {
 }
 
 /**
- * 改一個片段的文字（#348）：點片段的文字換成這個文字框，游標放在點的地方。
- *
- * 按 Enter 或點到別處就存（onSave），按 Esc 放棄（onCancel）；輸入法選字時按的 Enter 與 Esc 交給輸入法。
- * Tab 播放或暫停、Shift+Tab 倒退 3 秒（onPlayback），焦點留在文字框裡。空白鍵與方向鍵照常是打字用的。
- * 切到別的視窗不算點到別處：回來時照樣在改。
- *
  * @param {{
  *   initialText: string,
  *   selection: import("@/utils/segmentCorrections").TextSelection | null,
@@ -43,10 +36,8 @@ const EDITOR_STYLE = {
  */
 export function SegmentEditor({ initialText, selection, onType, onSave, onCancel, onPlayback }) {
     const [draft, setDraft] = useState(initialText)
-    // 打開時的游標位置只用一次，之後游標由使用者移動
     const [initialSelection] = useState(selection)
     const ref = useRef(/** @type {HTMLTextAreaElement | null} */ (null))
-    // 存或放棄之後就結束了：之後文字框被拿掉時的 blur 不再存一次
     const finished = useRef(false)
 
     useLayoutEffect(() => {
@@ -77,7 +68,6 @@ export function SegmentEditor({ initialText, selection, onType, onSave, onCancel
             keyCode: event.keyCode,
         })
         if (!action) return
-        // Enter 不換行；Tab 與 Shift+Tab 不把焦點移到下一個元素
         event.preventDefault()
         if (action === "save") finish(() => onSave(draft))
         else if (action === "cancel") finish(onCancel)

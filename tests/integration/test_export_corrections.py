@@ -1,8 +1,3 @@
-"""``python -m tools.export_corrections``（#344）：把校正過的任務匯出成原始轉錄與校正後版本的對照（JSONL）。
-
-照 #25 的測試決策，對暫存的資料庫執行整支指令，驗輸出檔的內容，以及執行前後資料庫檔不變。資料庫用 app 的
-引擎工廠建（WAL，和免安裝模式相同），校正與確認狀態用校正紀錄的 repository 寫，和校正頁送出的相同。
-"""
 import hashlib
 import json
 import os
@@ -36,7 +31,6 @@ CORRECTED = uuid.UUID("c0ec7ed0-0000-4000-8000-00000000000a")
 UNTOUCHED = uuid.UUID("0a7c0bed-0000-4000-8000-00000000000b")
 REVIEWED_ONLY = uuid.UUID("5ee2e71e-0000-4000-8000-00000000000c")
 
-# 刻意放進資料庫、匯出裡不能出現的內容（#344「不含」）
 ORIGINAL_FILENAME = "林美玲的求職面試.m4a"
 SPEAKER_NAME = "林美玲"
 SENT_PROMPT = "請轉錄這段面試錄音。術語：極光計畫、北辰科技"
@@ -55,7 +49,6 @@ ENVIRONMENT = {
 }
 
 SEGMENTS = [
-    # (seg_key, 開始, 結束, 說話者, 文字)
     ("0-0", 0.0, 2.5, "S0", "大家好，今天先看進度。"),
     ("0-1", 2.5, 4.0, "S1", "好的，我先報告。"),
     ("0-2", 4.0, 4.6, "S1", "嗯嗯"),
@@ -83,7 +76,6 @@ def _add_task(db: Session, task_uuid: uuid.UUID, *, minutes: int, segments=SEGME
 
 
 def corrected_task(db: Session) -> None:
-    """改了文字、改了說話者、刪掉一個片段，替 S0 取了說話者名稱，並把第一個片段標成已確認。"""
     _add_task(db, CORRECTED, minutes=0)
     record = CorrectionRepository.record_operation
     record(db, CORRECTED, [Correction("0-0", CorrectionField.TEXT, "大家好，今天先看專案進度。")])
@@ -94,19 +86,16 @@ def corrected_task(db: Session) -> None:
 
 
 def untouched_task(db: Session) -> None:
-    """完成了、沒有校正紀錄也沒有確認狀態。"""
     _add_task(db, UNTOUCHED, minutes=10)
 
 
 def reviewed_only_task(db: Session) -> None:
-    """沒有校正，只把一個片段標成待查。"""
     _add_task(db, REVIEWED_ONLY, minutes=20, segments=SEGMENTS[:2], source_language="ja", provider="local",
               model_used="moss-align", transcription_environment=None, sent_prompt=None)
     CorrectionRepository.record_operation(db, REVIEWED_ONLY, [], review_states={"0-1": ReviewState.FLAGGED})
 
 
 def saved_gemini_settings(db: Session) -> None:
-    """Settings 存的 Gemini 金鑰與提示詞範本。"""
     db.add(ModelConfiguration(provider="google", api_keys=json.dumps([API_KEY]), model="gemini-4-hydrogen",
                               prompt=PROMPT_TEMPLATE))
     db.commit()
@@ -114,8 +103,6 @@ def saved_gemini_settings(db: Session) -> None:
 
 @contextmanager
 def _app_database(path: Path) -> Iterator[Session]:
-    """用 app 的引擎工廠（WAL，和免安裝模式相同）建資料庫，給一個 session；離開時關掉所有連線，WAL 併回
-    資料庫檔，和正常關掉 app 之後一樣。"""
     engine = _create_engine(f"sqlite:///{path.as_posix()}")
     Base.metadata.create_all(bind=engine)
     try:
@@ -258,7 +245,6 @@ def test_nothing_to_export_says_so_and_writes_no_file(db_file, out, capsys):
 
 
 def test_database_from_before_corrections_existed_has_nothing_to_export(tmp_path, out, capsys):
-    """v0.1.0 的資料庫（凍結 schema）還沒有校正紀錄的資料表。"""
     db_path = tmp_path / "app.db"
     with sqlite3.connect(db_path) as connection:
         connection.executescript(FROZEN_V010.read_text(encoding="utf-8"))
@@ -276,8 +262,6 @@ def test_database_from_before_corrections_existed_has_nothing_to_export(tmp_path
 
 
 def test_database_file_is_the_same_before_and_after_and_nothing_is_added_next_to_it(db_file, out):
-    """app 正常關掉之後的資料庫（WAL 已經併回、旁邊沒有 -wal 與 -shm）：SQLite 唯讀地開 WAL 模式的資料庫時
-    會建這兩個檔、關掉後還留著，匯出不能在使用者的資料夾裡留下它們。"""
     db_path = db_file(corrected_task, untouched_task, reviewed_only_task, saved_gemini_settings)
     before, files_before = _sha256(db_path), _listing(db_path.parent)
     assert files_before == ["app.db"]
@@ -289,14 +273,12 @@ def test_database_file_is_the_same_before_and_after_and_nothing_is_added_next_to
 
 
 def test_reads_what_is_still_in_the_wal_without_merging_it_into_the_database_file(tmp_path, out):
-    """app 被直接關掉（例如關掉啟動器的黑色視窗）時，最後的寫入還在 -wal 檔、沒有併回資料庫檔。匯出照樣讀得到，
-    而且不替它併回去：資料庫檔不變。"""
     live = tmp_path / "live" / "app.db"
     crashed = tmp_path / "crashed"
     crashed.mkdir()
     with _app_database(live) as session:
         corrected_task(session)
-        for suffix in ("", "-wal", "-shm"):  # app 還開著時的檔案，就是它被直接關掉時留下的樣子
+        for suffix in ("", "-wal", "-shm"):
             (crashed / f"app.db{suffix}").write_bytes(live.with_name(f"app.db{suffix}").read_bytes())
     db_path = crashed / "app.db"
     assert (crashed / "app.db-wal").stat().st_size > 0
@@ -386,7 +368,6 @@ def test_refuses_to_write_where_sqlite_keeps_the_wal(db_file, capsys):
 
 
 def test_runs_as_a_module_without_starting_the_app(db_file, out, tmp_path):
-    """從 repo 根目錄照說明執行：資料夾設定指到的免安裝模式資料夾不會被建立（沒有初始化資料庫、日誌或設定）。"""
     db_path = db_file(corrected_task)
     app_data = tmp_path / "app-data-should-stay-absent"
     env = {**os.environ, "APP_MODE": "standalone", "AIT_DATA_DIR": str(app_data), "PYTHONIOENCODING": "utf-8"}

@@ -1,15 +1,9 @@
-"""設定頁「複製診斷資訊」的各項怎麼讀出來（#24）：作業系統的版本名稱與 ffmpeg 的版本。
-
-整段文字與去識別由 tests/integration/test_diagnostics_api.py 透過 API 檢查；驅動的版本在
-tests/unit/test_gpu_detection.py，執行指令在 tests/unit/test_commands.py。
-"""
 import pytest
 
 from app.services import diagnostics
 
 
 @pytest.mark.parametrize(("system", "reported", "version", "expected"), [
-    # 免安裝版的 Python 3.11 在 Windows 11 上回報 10：組建號 22000 以上是 Windows 11
     ("Windows", "10", "10.0.22000", "11"),
     ("Windows", "10", "10.0.26100", "11"),
     ("Windows", "10", "10.0.19045", "10"),

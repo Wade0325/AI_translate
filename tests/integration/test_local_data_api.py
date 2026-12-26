@@ -1,9 +1,3 @@
-"""整合測試：設定頁「資料與隱私」用的本機資料 API（#231 Q1、Q7）
-
-測試範圍：
-  GET    /api/v1/local-data                 資料放在哪、保留音檔留幾天、目前留了多少
-  DELETE /api/v1/local-data/retained-audio  立即刪除全部保留音檔（有校正的任務的也刪，#350）
-"""
 import uuid
 from pathlib import Path
 
@@ -21,7 +15,6 @@ DELETE_URL = f"{URL}/retained-audio"
 
 @pytest.fixture
 def store(uploads) -> Path:
-    """保留區（測試的暫存資料夾裡，還沒建立）。"""
     return audio_store.store_path()
 
 
@@ -54,7 +47,6 @@ class TestSummary:
         assert (retained["file_count"], retained["total_bytes"]) == (2, 3345)
 
     def test_reports_the_retention_settings(self, client: TestClient, store: Path, monkeypatch):
-        # 天數與開關只能用環境變數改（RETAIN_AUDIO、AUDIO_RETENTION_DAYS），畫面照實說明
         monkeypatch.setattr(get_settings(), "retain_audio", False)
         monkeypatch.setattr(get_settings(), "audio_retention_days", 0)
 
@@ -64,7 +56,6 @@ class TestSummary:
 
     def test_data_folder_only_in_standalone_mode(self, client: TestClient, store: Path,
                                                  monkeypatch, tmp_path):
-        # 資料目錄是免安裝版解壓資料夾裡的 data；Docker 模式的資料分散在容器與 Postgres，沒有一個資料夾可指
         assert client.get(URL).json()["data_folder"] is None
 
         monkeypatch.setattr(get_settings(), "app_mode", "standalone")
@@ -85,7 +76,6 @@ class TestDeleteRetainedAudio:
         assert response.status_code == 200
         assert response.json() == {"deleted": 2, "failed": 0}
         assert list(store.iterdir()) == []
-        # 只刪保留區：上傳暫存區的檔案不動
         assert upload.exists()
         assert client.get(URL).json()["retained_audio"]["file_count"] == 0
 
@@ -94,7 +84,6 @@ class TestDeleteRetainedAudio:
 
     def test_task_records_stay_and_their_audio_reads_as_gone(self, client: TestClient,
                                                             store: Path, db_session: Session):
-        # 和過期清掃一樣不動資料庫：轉錄結果還在，只是音檔沒了，播放端點回 404
         task_uuid = uuid.uuid4()
         name = f"{task_uuid}.m4a"
         retain(store, name, 10)
@@ -110,7 +99,6 @@ class TestDeleteRetainedAudio:
 
     def test_also_deletes_the_audio_of_a_corrected_task(self, client: TestClient, store: Path,
                                                         db_session: Session):
-        # 校正會讓保留天數重新起算（#350），但使用者按下去就是全部刪掉：隱私優先。校正照樣留著
         task_uuid = uuid.uuid4()
         name = f"{task_uuid}.m4a"
         retain(store, name, 10)
@@ -131,7 +119,6 @@ class TestDeleteRetainedAudio:
 
     def test_counts_files_it_could_not_delete(self, client: TestClient, store: Path,
                                               monkeypatch, app_log):
-        # Windows 上正被開著的檔案刪不掉（例如批次從復原入口重新收尾時）：照實回報，其他照刪
         stuck = retain(store, f"{uuid.uuid4()}.m4a", 10)
         retain(store, f"{uuid.uuid4()}.wav", 10)
         original_unlink = Path.unlink

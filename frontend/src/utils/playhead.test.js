@@ -25,7 +25,6 @@ describe('segmentSpans：每個片段在時間軸上唸到哪裡', () => {
   });
 
   it('下一段和它同時開始時，唸到再下一個開始得比它晚的片段', () => {
-    // 兩位說話者同時開口：同時開始的那段不能讓它的長度變成 0
     expect(segmentSpans([seg(1, null), seg(1, null), seg(3, 5)], 10)).toEqual([
       { start: 1, end: 3 },
       { start: 1, end: 3 },
@@ -69,7 +68,6 @@ describe('segmentsAt：播放時間正在唸哪些片段', () => {
       seg(12, 14, { speaker: 'S0' }),
     ];
     expect(at(segments, 5)).toEqual([0, 1]);
-    // S1 講完了，S0 那段還沒結束
     expect(at(segments, 7)).toEqual([0]);
   });
 
