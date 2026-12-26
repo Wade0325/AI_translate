@@ -31,6 +31,10 @@ import { TASK_STATUS } from '../constants/taskStatus';
  * （utils/connectionLoss.js），一直重新連線、接回這個任務（WS_URLS.reattach），直到收到它結束的狀態，
  * 或檔案卡不再等它（移除、清除）。
  *
+ * 單檔任務的連線收到結束的狀態就由這一端關掉。按取消時伺服器先說已取消，任務過一陣子才真的停下來、再說一次；這時
+ * 同一個檔案可能已經放回清單、又送出了。連線還開著時（例如按取消時照任務紀錄改了檔案卡，utils/cancelOutcome.js），
+ * 它的訊息也只改還是這次送出（sessionId）的檔案卡。
+ *
  * 批次送出之後、送出給供應商之前連線斷了（#286）：批次可能還在伺服器上跑，也可能根本沒送到。batch_id 是
  * 這裡自己產生的，所以不論伺服器回過什麼，都用它接回這一批（WS_URLS.batchReattach），由伺服器說這一批
  * 現在怎樣（還在送出、排隊、上傳，已經送出給供應商、結束了，或沒有這個批次）。檔案卡和單檔任務一樣寫出
@@ -45,7 +49,7 @@ const SUBMISSION_LOST = {
   error_message: '伺服器還沒回應，連線就中斷了',
 };
 
-/** 任務結束的狀態：收到之後連線再斷，也不必接回。 */
+/** 任務結束的狀態：收到之後不必再連著。 */
 const ENDED = new Set([TASK_STATUS.COMPLETED, TASK_STATUS.FAILED, TASK_STATUS.CANCELLED]);
 
 /** 一則狀態訊息；不是 JSON 時是 null。 */
@@ -75,12 +79,6 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
   const updateFile = useCallback((uid, patch) => {
     setFileList((current) =>
       current.map((f) => (f.uid === uid ? { ...f, ...patch } : f))
-    );
-  }, [setFileList]);
-
-  const handleSingleStatus = useCallback((data) => {
-    setFileList((current) =>
-      current.map((f) => (f.uid === data.file_uid ? applyFileResult(f, data) : f))
     );
   }, [setFileList]);
 
@@ -228,7 +226,6 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
       let opened = false;
       let answered = false;
       let taskUuid = null;
-      let ended = false;
       socketManager.openSocket(file.uid, WS_URLS.transcription(file.uid), {
         onOpen: () => {
           opened = true;
@@ -256,21 +253,19 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
           const data = parseStatus(event);
           if (!data?.file_uid) return;
           taskUuid = data.task_uuid ?? taskUuid;
-          ended = ended || ENDED.has(data.status_code);
-          handleSingleStatus(data);
+          setFileList((current) =>
+            current.map((f) => (f.uid === file.uid && f.sessionId === sessionId ? applyFileResult(f, data) : f))
+          );
+          if (ENDED.has(data.status_code)) socketManager.closeSocket(file.uid);
         },
         onClose: (event, { byClient }) => {
           if (byClient) return;
           if (!answered) {
-            setFileList((current) =>
-              current.map((f) =>
-                f.uid === file.uid && f.status === 'processing' ? applyFileResult(f, SUBMISSION_LOST) : f
-              )
-            );
+            updateAwaiting([file.uid], sessionId, (f) => applyFileResult(f, SUBMISSION_LOST));
             return;
           }
           // 任務已經派送、還沒結束時連線才斷：接回它
-          if (taskUuid && !ended) reattach(file.uid, sessionId, taskUuid);
+          if (taskUuid) reattach(file.uid, sessionId, taskUuid);
         },
         onError: () => {
           // 連上之後才出錯：接著一定會關閉，交給 onClose（任務可能已經送出，要接回）。Chromium 在連上之後
@@ -303,7 +298,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
     }
 
     return { skipped: false };
-  }, [fileList, setFileList, updateFile, socketManager, handleSingleStatus, reattach, beginSession, uploadFile]);
+  }, [fileList, setFileList, updateFile, socketManager, updateAwaiting, reattach, beginSession, uploadFile]);
 
   // 批次模式：所有檔案共用一條 batch WebSocket
   const startBatch = useCallback(async ({ provider, model, defaults, supports }) => {

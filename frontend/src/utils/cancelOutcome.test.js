@@ -20,19 +20,14 @@ function fakeApi({ cancelled, records = [], transcripts = {} }) {
 const notCancelled = (reason) => ({ cancelled: false, reason });
 
 // 還在上傳、還沒收到任何狀態訊息的檔案卡
-const uploading = { name: 'a.wav', status: 'processing', statusText: '取消中', sessionId: 'session-2' };
+const uploading = { name: 'a.wav', status: 'processing', statusText: '取消中' };
 
-// 停在處理中的檔案卡：這次送出（session-2）的任務已經廣播過狀態，檔案記下了它的 task_uuid，
-// 結果卻沒送到畫面（例如 WebSocket 斷了）
+// 停在處理中的檔案卡：這次送出的任務已經廣播過狀態，檔案記下了它的 task_uuid，結果卻沒送到畫面
+// （例如 WebSocket 斷了）
 const stuck = { ...uploading, task_uuid: 'task-2', model: 'gemini-3.5-flash' };
 
 // 任務紀錄（GET /history/{task_uuid}）：只留用得到的欄位
-const recordOf = (status, fields = {}) => ({
-  task_uuid: 'task-2',
-  session_id: 'session-2',
-  status,
-  ...fields,
-});
+const recordOf = (status, fields = {}) => ({ task_uuid: 'task-2', status, ...fields });
 
 // 按取消之後，檔案卡變成什麼樣子
 async function afterCancel(file, api) {
@@ -161,20 +156,6 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
     const api = fakeApi({ cancelled: notCancelled('finished'), records: [recordOf('FAILED')] });
 
     expect((await afterCancel(stuck, api)).card).toMatchObject({ status: 'error' });
-  });
-
-  it('取消之後馬上重新轉錄、新的音檔還在上傳時又按取消：不拿同一個檔案上一個任務的結果回答', async () => {
-    // 上一次送出（session-1）的任務還沒停下來，它遲到的進度把自己的 task_uuid 寫上檔案卡
-    const reTranscribing = { ...uploading, task_uuid: 'task-1' };
-    const api = fakeApi({
-      cancelled: notCancelled('not-started'),
-      records: [{ task_uuid: 'task-1', session_id: 'session-1', status: 'CANCELLED' }],
-    });
-
-    expect(await afterCancel(reTranscribing, api)).toEqual({
-      notice: { type: 'warning', content: '任務尚未提交到佇列（可能還在上傳），請稍後再試。' },
-      card: { ...reTranscribing, statusText: '處理中' },
-    });
   });
 
   it('任務紀錄還在處理中，或查不到（例如已經在 History 頁面刪掉）：照取消端點的原因說，檔案卡不動', async () => {

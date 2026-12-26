@@ -47,9 +47,7 @@ export async function cancelFile(file, api) {
  * 這次送出的任務如果已經結束，回傳 { notice, message }：message 是照任務紀錄補上的狀態訊息，和結束時
  * WebSocket 廣播的一樣。還沒結束或查不到時是 null。
  *
- * 檔案的 task_uuid 來自狀態訊息（fileResult.js 的 applyFileResult），這次送出之後還沒收到過就沒有。紀錄的
- * session_id 要是這次送出的：取消之後馬上重新轉錄時，上一個任務可能還沒停下來，它遲到的進度會把自己的
- * task_uuid 寫上檔案卡，不能拿它的結果回答（新的音檔可能還在上傳）。
+ * 檔案的 task_uuid 來自這次送出的狀態訊息（fileResult.js 的 applyFileResult），還沒收到過就沒有。
  */
 async function endedTask(file, api) {
   if (!file.task_uuid) return null;
@@ -60,7 +58,6 @@ async function endedTask(file, api) {
     // 查不到紀錄（例如已經在 History 頁面刪掉）或連不上：照取消端點的原因說
     return null;
   }
-  if (record.session_id !== file.sessionId) return null;
   // 狀態文字和結束時的廣播（backend/app/tasks/lifecycle.py）同一個寫法
   const message = { task_uuid: file.task_uuid, status_code: record.status };
   switch (record.status) {

@@ -19,7 +19,8 @@ export const filePrompt = (file, globalPrompt) =>
 
 /**
  * 重新轉錄：把已經結束的檔案改回等待處理，清掉上一次的結果與送出的提示詞。每檔設定照舊，
- * 所以之後送出的提示詞照現在的設定算。
+ * 所以之後送出的提示詞照現在的設定算。這張檔案卡也不再是上一次送出（sessionId）的：上一個任務遲到的訊息
+ * 不能改它（hooks/useUploadQueue.js）。
  */
 export const forRetranscription = (file) => ({
   ...file,
@@ -29,6 +30,7 @@ export const forRetranscription = (file) => ({
   cost: 0,
   result: null,
   statusText: '等待處理',
+  sessionId: null,
   task_uuid: null,
   error: null,
   failure: null,
