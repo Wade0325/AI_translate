@@ -57,9 +57,9 @@ export async function addTestAudio({ page, files, expect }, names = ['meeting.wa
 /** 按開始轉錄的按鈕。 @param {Context} context */
 export const startTranscription = ({ page }) => page.getByRole('button', { name: named('start') }).click()
 
-/** 等那個檔案轉好。 @param {Context} context */
+/** 等那個檔案轉好：檔案卡的狀態寫「完成」，#420 之前的版本寫「任務完成」。 @param {Context} context */
 export const waitUntilDone = ({ page, expect }) => (
-    expect(page.getByText('任務完成').first()).toBeVisible({ timeout: 60_000 }))
+    expect(page.getByText(/^(任務)?完成$/).first()).toBeVisible({ timeout: 60_000 }))
 
 /** 轉好的檔案打開校正頁的連結。 @param {Context} context */
 export const correctionLink = ({ page }) => page.getByRole('link', { name: named('correction') })

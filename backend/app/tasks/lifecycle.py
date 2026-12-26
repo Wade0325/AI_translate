@@ -160,8 +160,8 @@ class _Outcome:
     """失敗時的錯誤碼與細節，隨宣告送給畫面。"""
 
 
-_COMPLETED_TEXT = "任務完成"
-CANCELLED_TEXT = "任務已取消"
+_COMPLETED_TEXT = "完成"
+CANCELLED_TEXT = "已取消"
 
 
 def _failed_text(detail: Optional[str]) -> str:
@@ -445,7 +445,7 @@ class TaskLifecycle:
             logger.warning(f"TranscriptionLog missing session_id file_uid={task.file_uid}")
         logger.info(f"Transcription task started. Task ID: {self._task_uuid}")
 
-        self._progress.report("檔案處理與分析...")
+        self._progress.report("準備中")
         self._duration = get_audio_duration(self._input) or 0.0
         if self._duration > 0:
             logger.info(
@@ -465,11 +465,11 @@ class TaskLifecycle:
             logger.warning(f"任務 {self._task_uuid} 可能掉尾：原音檔 {result.tail_loss_from:.1f} 秒"
                            f"之後可能沒有轉錄到（音檔長 {self._duration:.1f} 秒）")
 
-        self._progress.report("正在轉換字幕格式...")
+        self._progress.report("整理結果中")
         labels = self._task.speaker_labels
         transcripts = output_format.for_result(result, speaker_labels=labels).model_dump()
 
-        self._progress.report("正在計算費用...")
+        self._progress.report("計算費用中")
         elapsed = self._elapsed()
         tokens, cost = self._price(result, elapsed)
 

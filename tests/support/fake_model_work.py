@@ -100,7 +100,7 @@ def report_pid_and_keep_reporting(job: dict, child: Any) -> None:
     child.progress.report(f"pid {os.getpid()}")
     deadline = time.monotonic() + job.get("seconds", 60)
     while time.monotonic() < deadline:
-        child.progress.report("本機模型：強制對齊中...")
+        child.progress.report("強制對齊中")
         time.sleep(0.005)
 
 

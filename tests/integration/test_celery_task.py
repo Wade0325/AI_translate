@@ -111,7 +111,7 @@ def task_params(uploads, file_uid: str) -> dict:
 
 def retry_notices(messages: list[dict]) -> int:
     """分段轉錄等待重試前的廣播有幾則。"""
-    return sum(m["status_code"] == TaskStatus.PROCESSING and "遇到暫時錯誤" in m["status_text"]
+    return sum(m["status_code"] == TaskStatus.PROCESSING and "暫時錯誤" in m["status_text"]
                for m in messages)
 
 

@@ -52,17 +52,17 @@ TEMP_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 batch_repo = BatchJobRepository()
 
 
-SUBMITTING_TEXT = "正在送出批次..."
+SUBMITTING_TEXT = "提交中"
 """接回批次時，伺服器還在送出這個批次（驗證請求、派送）：給畫面看的狀態文字（#286）。"""
 
-QUEUED_TEXT = "批次排隊中，輪到時開始處理..."
+QUEUED_TEXT = "排隊中"
 """接回批次時，批次已經派送、還沒開始執行（還沒有批次紀錄）：給畫面看的狀態文字（#286）。"""
 
-REATTACHED_TEXT = "重新連上了，批次還在處理中..."
+REATTACHED_TEXT = "處理中"
 """接回批次時，批次已經開始、還沒送出給供應商（去靜音、上傳）：給畫面看的狀態文字，之後的進度照樣由
 批次廣播（#286）。"""
 
-SUBMITTED_TEXT = "批次已送出，等待處理中..."
+SUBMITTED_TEXT = "等待批次結果"
 """接回批次時，批次已經送出給供應商：和送出時一樣，畫面把還在等的檔案改成批次等待，結果到任務頁取回
 （#286）。"""
 
@@ -391,7 +391,7 @@ async def batch_websocket_endpoint(
                 batch_id, partial(start_batch_task_sync, payload_str=payload_str, batch_id=batch_id))
         except Exception as e:
             # 整批沒有派送：送一則沒有 file_uid 的失敗，畫面把這批還在處理中的檔案都標成失敗，
-            # 不會停在「批次已送出」。例外不轉述（資料庫例外帶著 SQL 原文），log 只記類型與原因
+            # 不會停在「提交中」。例外不轉述（資料庫例外帶著 SQL 原文），log 只記類型與原因
             logger.error(f"提交批次失敗 (batch_id: {batch_id}):\n"
                          f"{traceback_without_db_details(e)}")
             await manager.send_personal_message(_batch_status(
@@ -452,15 +452,15 @@ def batch_state(batch_id: str, submission: Optional[Submission]) -> list[dict]:
 
     還沒有批次紀錄（批次還沒開始執行）時只有一則批次層級的訊息：
 
-    - 還在送出：處理中「正在送出批次...」；之後被拒的檔案或整批沒有派送的訊息，也送到接回的連線。
-    - 已經派送，執行它的任務還在（或不知道）：處理中「批次排隊中...」。
+    - 還在送出：「提交中」；之後被拒的檔案或整批沒有派送的訊息，也送到接回的連線。
+    - 已經派送，執行它的任務還在（或不知道）：「排隊中」。
     - 都不是：失敗，錯誤碼 SUBMIT_FAILED，批次沒有送出。不會當成已經送出或完成。
 
     有批次紀錄時，先補上斷線期間已經結束的檔案（每個檔案一則，照任務紀錄補上結束時的宣告，見
     :func:`~app.tasks.lifecycle.ended_status`），還有沒結束的檔案時再看批次：
 
-    - 已經送出給供應商：「批次已送出」（BATCH_SUBMITTED），和送出時一樣，結果到任務頁取回。
-    - 還沒送出、看著它的任務還在（或不知道）：處理中「重新連上了...」，之後的進度照樣由批次廣播。
+    - 已經送出給供應商：「等待批次結果」（BATCH_SUBMITTED），和送出時一樣，結果到任務頁取回。
+    - 還沒送出、看著它的任務還在（或不知道）：「處理中」，之後的進度照樣由批次廣播。
     - 還沒送出、看著它的任務已經不在了（例如上傳時應用程式重新啟動，啟動時還沒收尾）：還沒結束的
       檔案各記一則失敗，錯誤碼 INTERRUPTED，和接回單檔任務時伺服器上已經沒有這個任務一樣。
     """

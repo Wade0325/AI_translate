@@ -186,7 +186,7 @@ def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothi
     end = messages[-1]
 
     # 端點派送前直接送排隊中，任務的進度經 Redis 廣播、排在它後面（#24 門檻 4）
-    assert [m["status_text"] for m in messages[:2]] == [QUEUED_TEXT, "檔案處理與分析..."]
+    assert [m["status_text"] for m in messages[:2]] == [QUEUED_TEXT, "準備中"]
     assert end["status_code"] == TaskStatus.COMPLETED
     assert "こんにちは。" in end["result"]["transcripts"]["srt"]
     assert len(fake.calls) == 1

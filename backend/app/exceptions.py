@@ -44,6 +44,12 @@ class TransientError(AppError):
             suggested = settings.transient_error_initial_wait_seconds * 2 ** (retry - 1)
         return max(0.0, min(suggested, settings.transient_error_max_wait_seconds))
 
+    def retry_text(self, retry: int) -> str:
+        """第 ``retry`` 次重試之前給畫面看的狀態文字：幾秒後重試、第幾次。是哪一步、供應商回了什麼由重試的那一邊
+        寫進日誌（#420）。"""
+        return (f"暫時錯誤，{self.wait_seconds(retry):g} 秒後重試"
+                f"（{retry}/{get_settings().transient_error_retries}）")
+
 
 class GeminiTransientError(TransientError):
     """Gemini API 暫時性錯誤（429/503/網路抖動）。"""

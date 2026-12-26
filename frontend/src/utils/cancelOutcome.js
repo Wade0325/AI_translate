@@ -9,9 +9,9 @@
  * 端點的回應只在這個檔案讀：tests/integration/test_provider_seam.py 對照端點，確認端點回的每一種
  * 原因這裡都認得。沒有取消時，後端用 reason 說明原因（#126），兩種要分開講，使用者才知道要不要
  * 再按一次（#161）：
- *   - not-started：後端查不到任務的登記。多半是任務還沒提交到佇列（可能還在上傳），稍後再按就能
- *     取消；任務結束、登記已經清掉時也是這個原因。
- *   - finished：任務已經結束（完成或失敗），或已經記下結果、正在收尾，來不及取消。
+ *   - not-started：沒有可以取消的任務。多半是任務還沒提交到佇列（可能還在上傳），稍後再按就能
+ *     取消；這個檔案上一次的任務已經結束或取消時也是這個原因。
+ *   - finished：任務已經記下完成或失敗、正在收尾，來不及取消。
  *
  * 檔案卡停在處理中、任務其實已經結束時（例如 WebSocket 在宣告結果前斷了），兩種原因都可能回，
  * 稍後再按也一樣（#186）。所以沒有取消時先查這次送出的任務紀錄（GET /history/{task_uuid}）：
@@ -39,7 +39,7 @@ export async function cancelFile(file, api) {
   }
   return {
     notice: notCancelledNotice(response?.reason),
-    apply: (f) => ({ ...f, statusText: '處理中...' }),
+    apply: (f) => ({ ...f, statusText: '處理中' }),
   };
 }
 
@@ -71,7 +71,7 @@ async function endedTask(file, api) {
         message: {
           ...message,
           // 取不回轉錄結果時檔案卡沒有東西可以預覽、下載；批次完成時也是請使用者到 History 頁面下載
-          status_text: transcripts ? '任務完成' : `任務完成，結果請到 ${PAGES.history.name} 頁面下載`,
+          status_text: transcripts ? '完成' : `完成，到 ${PAGES.history.name} 下載`,
           result: {
             transcripts,
             tokens_used: record.total_tokens,
@@ -97,7 +97,7 @@ async function endedTask(file, api) {
     case TASK_STATUS.CANCELLED:
       return {
         notice: { type: 'info', content: `任務已經取消：${file.name}` },
-        message: { ...message, status_text: '任務已取消' },
+        message: { ...message, status_text: '已取消' },
       };
     default:
       return null;

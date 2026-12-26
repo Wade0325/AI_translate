@@ -20,7 +20,7 @@ function fakeApi({ cancelled, records = [], transcripts = {} }) {
 const notCancelled = (reason) => ({ cancelled: false, reason });
 
 // 還在上傳、還沒收到任何狀態訊息的檔案卡
-const uploading = { name: 'a.wav', status: 'processing', statusText: '正在取消...', sessionId: 'session-2' };
+const uploading = { name: 'a.wav', status: 'processing', statusText: '取消中', sessionId: 'session-2' };
 
 // 停在處理中的檔案卡：這次送出（session-2）的任務已經廣播過狀態，檔案記下了它的 task_uuid，
 // 結果卻沒送到畫面（例如 WebSocket 斷了）
@@ -51,14 +51,14 @@ describe('按取消之後', () => {
   it('任務已經結束（完成或失敗，或正在收尾）：說來不及取消，不叫使用者再等', async () => {
     expect(await afterCancel(uploading, fakeApi({ cancelled: notCancelled('finished') }))).toEqual({
       notice: { type: 'info', content: '任務已經結束，無法取消。' },
-      card: { ...uploading, statusText: '處理中...' },
+      card: { ...uploading, statusText: '處理中' },
     });
   });
 
   it('任務還沒提交到佇列（可能還在上傳）：請使用者稍後再按一次', async () => {
     expect(await afterCancel(uploading, fakeApi({ cancelled: notCancelled('not-started') }))).toEqual({
       notice: { type: 'warning', content: '任務尚未提交到佇列（可能還在上傳），請稍後再試。' },
-      card: { ...uploading, statusText: '處理中...' },
+      card: { ...uploading, statusText: '處理中' },
     });
   });
 
@@ -66,7 +66,7 @@ describe('按取消之後', () => {
     for (const response of [notCancelled(undefined), notCancelled('busy'), null]) {
       expect(await afterCancel(uploading, fakeApi({ cancelled: response }))).toEqual({
         notice: { type: 'warning', content: '任務沒有取消。' },
-        card: { ...uploading, statusText: '處理中...' },
+        card: { ...uploading, statusText: '處理中' },
       });
     }
   });
@@ -93,7 +93,7 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
         ...stuck,
         status: 'completed',
         percent: 100,
-        statusText: '任務完成',
+        statusText: '完成',
         result: { lrc: '[00:00.00]你好', srt: '1\n00:00:00,000 --> 00:00:01,000\n你好', vtt: 'WEBVTT', txt: '你好' },
         tokens_used: 1200,
         cost: 0.0034,
@@ -124,7 +124,7 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
 
     expect(card).toMatchObject({
       status: 'completed',
-      statusText: `任務完成，結果請到 ${PAGES.history.name} 頁面下載`,
+      statusText: `完成，到 ${PAGES.history.name} 下載`,
       result: null,
     });
   });
@@ -153,14 +153,14 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
 
     expect(await afterCancel(stuck, api)).toEqual({
       notice: { type: 'info', content: '任務已經取消：a.wav' },
-      card: { ...stuck, status: 'cancelled', percent: 100, statusText: '任務已取消' },
+      card: { ...stuck, status: 'cancelled', percent: 100, statusText: '已取消' },
     });
   });
 
-  it('任務結束時登記沒清掉（取消端點第一次按回 finished）：一樣照任務紀錄改檔案卡', async () => {
-    const api = fakeApi({ cancelled: notCancelled('finished'), records: [recordOf('CANCELLED')] });
+  it('任務已經記下結果、正在收尾（取消端點回 finished）：一樣照任務紀錄改檔案卡', async () => {
+    const api = fakeApi({ cancelled: notCancelled('finished'), records: [recordOf('FAILED')] });
 
-    expect((await afterCancel(stuck, api)).card).toMatchObject({ status: 'cancelled' });
+    expect((await afterCancel(stuck, api)).card).toMatchObject({ status: 'error' });
   });
 
   it('取消之後馬上重新轉錄、新的音檔還在上傳時又按取消：不拿同一個檔案上一個任務的結果回答', async () => {
@@ -173,7 +173,7 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
 
     expect(await afterCancel(reTranscribing, api)).toEqual({
       notice: { type: 'warning', content: '任務尚未提交到佇列（可能還在上傳），請稍後再試。' },
-      card: { ...reTranscribing, statusText: '處理中...' },
+      card: { ...reTranscribing, statusText: '處理中' },
     });
   });
 
@@ -183,7 +183,7 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
 
       expect(await afterCancel(stuck, api)).toEqual({
         notice: { type: 'warning', content: '任務尚未提交到佇列（可能還在上傳），請稍後再試。' },
-        card: { ...stuck, statusText: '處理中...' },
+        card: { ...stuck, statusText: '處理中' },
       });
     }
   });

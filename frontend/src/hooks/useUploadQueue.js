@@ -190,7 +190,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
           ? {
               ...f,
               status: 'processing',
-              statusText: '正在上傳檔案...',
+              statusText: '上傳中',
               // 失敗過的檔案可以直接再送：上一次的失敗原因、連線中斷的記號與任務 id 不能留到這一次。這一次的任務
               // id 由狀態訊息帶來，還沒收到時下載與校正不能指到上一個任務
               failure: null,
@@ -245,7 +245,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
           });
           // sentPrompt：送出的補充說明，已送出的檔案卡照這個顯示
           updateFile(file.uid, {
-            statusText: '連線成功，正在提交任務...',
+            statusText: '提交中',
             serverFilename,
             sentPrompt: payload.prompt,
           });
@@ -320,7 +320,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
         const { serverFilename, recordedAt } = await uploadFile(file);
         uploaded.push({ ...file, serverFilename, recordedAt });
         updateFile(file.uid, {
-          statusText: '檔案已上傳，等待批次處理...',
+          statusText: '已上傳',
           serverFilename,
         });
       } catch (error) {
@@ -360,7 +360,7 @@ export function useUploadQueue({ fileList, setFileList, socketManager, onBatchSu
         setFileList((current) =>
           current.map((f) =>
             sentPrompts.has(f.uid)
-              ? { ...f, statusText: '批次已送出，等待處理...', sentPrompt: sentPrompts.get(f.uid) }
+              ? { ...f, statusText: '提交中', sentPrompt: sentPrompts.get(f.uid) }
               : f
           )
         );
