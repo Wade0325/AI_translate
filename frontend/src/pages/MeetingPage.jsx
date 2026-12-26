@@ -5,10 +5,8 @@ import { Minutes } from "@/components/meeting/minutes"
 import { isMissing, isUnfinished, useMeeting } from "@/hooks/useMeeting"
 import { describeFailure } from "@/utils/failure"
 
-/** 一場會議（#443）：標題、日期、長度、參加的人，和整理好的會議紀錄。先用網址打開，之後接到「會議」分頁（#454）。 */
 export default function MeetingPage() {
     const { meetingId } = useParams()
-    // 換到另一場時重新開始，上一場的內容不留在畫面上
     return <MeetingView key={meetingId} meetingId={meetingId} />
 }
 
@@ -29,7 +27,6 @@ function MeetingView({ meetingId }) {
     )
 }
 
-/** 日期、長度與參加的人，例如「2026 年 12 月 18 日・42 分鐘・王小明、S1」。 */
 function aboutMeeting({ held_at, duration_seconds, participants }) {
     const held = new Date(held_at)
     return [
@@ -46,7 +43,6 @@ const STATUS_TEXT = {
     language_model_not_open: "語言模型沒有開",
 }
 
-/** 還沒整理好時寫在等什麼；停下來的給「再試一次」。整理好的不寫。 */
 function MeetingStatus({ meeting, organize }) {
     const [sending, setSending] = useState(false)
     const [messageApi, messageHolder] = message.useMessage()
@@ -74,7 +70,6 @@ function MeetingStatus({ meeting, organize }) {
     )
 }
 
-/** 為什麼失敗。只有語言模型的錯誤碼有會議用得上的說法，其他的說法講的是轉錄，只寫錯誤碼，回報問題時附得上。 */
 function failureReason(code) {
     return code?.startsWith("LANGUAGE_MODEL_") ? describeFailure({ code }).reason : code
 }

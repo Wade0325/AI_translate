@@ -1,10 +1,4 @@
 <!doctype html>
-<!--
-  三方對照的試聽頁（python -m tools.eval three-way compare 產生，見 tools/eval/three_way.py）。
-  只在使用者的電腦上用瀏覽器打開，不連網路、不上傳任何東西；資料由 compare 嵌在下面的
-  <script id="data">。決定存在瀏覽器（localStorage），按「下載決定」存成 JSON，交給
-  python -m tools.eval three-way apply。
--->
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
@@ -83,8 +77,8 @@
 "use strict";
 const data = JSON.parse(document.getElementById("data").textContent);
 const storeKey = `three-way:${data.name}:${data.digest}`;
-const PAD = 1.5;          // 播放時前後多放幾秒
-const MIN_WINDOW = 4;     // 至少播幾秒
+const PAD = 1.5;
+const MIN_WINDOW = 4;
 let decisions = {};
 let current = 0;
 let stopAt = null;
@@ -105,7 +99,6 @@ function fmt(sec) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-// 文字放進元素：start..end 用 <mark> 標出來；空的範圍標成插入點
 function marked(text, start, end) {
   const span = document.createElement("span");
   span.append(text.slice(0, start));
@@ -125,7 +118,6 @@ function variantText(v) {
 const labels = data.systems.map(s => s.label);
 
 function optionsFor(spot) {
-  // 正規化後相同的寫法併成一個選項
   const opts = [];
   const srcWho = ["底稿"];
   if (spot.same.source_first) srcWho.push(labels[0]);

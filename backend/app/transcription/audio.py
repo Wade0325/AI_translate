@@ -1,5 +1,3 @@
-"""轉錄流程用的音訊處理：轉成去靜音與分段轉錄用的 WAV、切出分段轉錄的各段（#399）。"""
-
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -17,11 +15,7 @@ def slice_audio(
     start: float = 0.0,
     end: Optional[float] = None,
 ) -> bool:
-    """使用 ffmpeg 切出 [start, end) 區間並輸出為 WAV。
-
-    重新編碼為 PCM 以取得取樣點級精度（stream copy 只能切在封包邊界），
-    end=None 表示切到檔尾。
-    """
+    """重新編碼為 PCM 以取得取樣點級精度（stream copy 只能切在封包邊界）"""
     cmd = [ffmpeg_bin(), *FFMPEG_ERRORS_ONLY, "-y", "-i", str(file_path), "-ss", f"{start:.3f}"]
     if end is not None:
         cmd += ["-t", f"{end - start:.3f}"]
@@ -52,10 +46,6 @@ def slice_audio(
 
 
 def convert_to_wav(file_path: Path, output_dir: Path) -> Optional[Path]:
-    """
-    使用 ffmpeg 將音訊檔案轉換為 WAV 格式。
-    如果檔案已是 wav 格式則直接回傳原始路徑。
-    """
     if file_path.suffix.lower() == ".wav":
         return file_path
 

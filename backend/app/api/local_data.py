@@ -1,8 +1,3 @@
-"""設定頁「資料與隱私」：資料放在哪、保留音檔留了多少，以及立即刪除全部保留音檔（#231 Q1、Q7）。
-
-清除所有資料與匯出延後（#231 Q7），這裡只說資料放在哪，讓使用者自己刪。
-"""
-
 from fastapi import APIRouter
 
 from app.core.config import get_settings

@@ -1,8 +1,3 @@
-"""整合測試：免安裝模式的日誌檔不寫原檔名、提示詞與轉錄內容（#231 Q5、ADR-0005）。
-
-透過 API 跑完單檔任務，只把供應商換成假供應商；上傳、ffmpeg、去靜音、任務紀錄與 WebSocket 狀態廣播
-都走真的。再讀日誌檔：要有這個任務的紀錄，但不能有使用者的原檔名、提示詞與轉錄出來的文字。
-"""
 import os
 import re
 import subprocess
@@ -28,7 +23,6 @@ SPOKEN = "這是機密的轉錄內容。"
 
 
 def test_standalone_app_writes_its_log_into_the_data_folder(tmp_path):
-    """另開一個行程，以免安裝模式啟動 app（真的 lifespan）：log 寫進資料目錄 logs 裡當天的檔案。"""
     probe = textwrap.dedent("""
         from fastapi.testclient import TestClient
         from main import app
@@ -49,15 +43,12 @@ def test_standalone_app_writes_its_log_into_the_data_folder(tmp_path):
     text = log.read_text(encoding="utf-8")
     assert "正在啟動 Mimiji API" in text
     assert "應用程式正在關閉" in text
-    # 主控台照寫完整路徑；日誌檔裡使用者家目錄寫成 ~（Windows 的暫存資料夾就在家目錄底下）
     assert f"日誌檔寫在 {(tmp_path / 'data' / 'logs').resolve()}" in result.stdout
     assert "日誌檔寫在 " in text
     assert str(Path.home()) not in text
 
 
 def test_the_console_leaves_out_the_question_the_page_repeats_every_second(tmp_path):
-    """另開一個行程，和啟動器一樣讓 uvicorn 載入 app：畫面每秒問一次現在的狀況（#428），成功的那一行不印在主控台；失敗的、
-    別的請求照印。"""
     probe = textwrap.dedent("""
         import threading, time
         import httpx, uvicorn
@@ -94,7 +85,6 @@ def api(api, fake):
 
 
 def transcribe(api, run_mode, filename: str, original_filename: str) -> dict:
-    """送出單檔任務，等它整個跑完（結束的廣播之後還有收尾），回傳結束的那則廣播。"""
     with api.websocket_connect("/api/v1/ws/uid-log-file") as ws:
         ws.send_json({"filename": filename, "original_filename": original_filename,
                       "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
@@ -112,16 +102,15 @@ def test_completed_task_is_logged_without_the_name_prompt_or_transcript(
     end = transcribe(api, in_process_run_mode, filename, f"{NAME}.wav")
 
     assert end["status_code"] == TaskStatus.COMPLETED
-    assert SPOKEN in end["result"]["transcripts"]["srt"]  # 轉錄內容確實經過了 app
+    assert SPOKEN in end["result"]["transcripts"]["srt"]
     log = log_file()
     assert end["task_uuid"] in log
-    assert filename in log  # 磁碟上的隨機名稱照寫，排查時對得起來
+    assert filename in log
     for private in (NAME, PROMPT, SPOKEN):
         assert private not in log
 
 
 def test_failed_task_is_logged_without_the_name(api, in_process_run_mode, log_file):
-    # 讀不了的音檔：失敗的原因與 traceback 都寫進日誌檔，一樣不帶原檔名
     response = api.post("/api/v1/upload",
                         files={"file": (f"{NAME}.m4a", b"not audio" * 64, "audio/x-m4a")})
     filename = response.json()["filename"]
@@ -136,7 +125,6 @@ def test_failed_task_is_logged_without_the_name(api, in_process_run_mode, log_fi
 
 def test_batch_is_logged_without_the_name_prompt_or_transcript(
         api, fake, in_process_run_mode, log_file, google_key, quick_transient_retries, monkeypatch):
-    # 上傳遇到暫時錯誤的重試寫第幾個檔案，不寫檔名
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     monkeypatch.setattr(batch_core, "FIRST_POLL_SECONDS", 0.01)
     fake.script = [[(0.2, 1.5, 0, SPOKEN)]]

@@ -1,25 +1,3 @@
-"""VibeVoice-ASR 說話者分離（diarization）獨立測試 pipeline。
-
-把音檔放進 tests/audio_input/，每檔流程：
-  1. 去靜音（與 vad_pipeline / 正式轉錄同一份程式碼）
-  2. 整檔（不切片）餵 microsoft/VibeVoice-ASR-HF 做說話者分離
-  3. 輸出到 tests/audio_output/{檔名}/：
-     speakers.json       說話者摘要 + 各片段（時間為「分:秒.小數」，
-                         同時給 speech_only 與去靜音前兩種時間軸）
-     speaker_00.wav ...  依說話者拼接的音檔（試聽判斷每個 Speaker 是誰）
-     speech_only_vad.wav 餵給模型的去靜音結果（與 vad_pipeline 產物相同）
-
-模型約 18GB（BF16），16GB VRAM 放不下的層由 accelerate 自動降載到 CPU RAM
-（--gpu-mem 控制 GPU 權重上限，剩餘空間留給 KV cache）。
-首次執行會下載模型（約 18GB）到 D:\\AI_translate\\models\\hf_cache。
-
-用法：
-  tests\\diarization_pipeline.bat                # 全部檔案
-  tests\\diarization_pipeline.bat foo.wav        # 指定檔案
-  tests\\diarization_pipeline.bat --gpu-mem 9GiB        # OOM 時降低
-  tests\\diarization_pipeline.bat --chunk-size 720000   # OOM 時降低
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -49,7 +27,6 @@ MODEL_SAMPLE_RATE = 24000
 
 
 def load_model(gpu_mem: str):
-    """載入 processor 與模型（bf16，整批只載一次）。"""
     import torch
     from transformers import AutoProcessor, VibeVoiceAsrForConditionalGeneration
 
@@ -60,7 +37,6 @@ def load_model(gpu_mem: str):
         MODEL_ID,
         device_map="auto",
         dtype=torch.bfloat16,
-        # GPU 只放到 gpu_mem 上限，其餘層降載 CPU；剩餘 VRAM 留給 KV cache 與運算
         max_memory={0: gpu_mem, "cpu": "26GiB"},
     )
     model.eval()
@@ -68,7 +44,6 @@ def load_model(gpu_mem: str):
 
 
 def to_model_wav(source: Path, work_dir: Path) -> Path | None:
-    """轉成模型要求的 mono 24kHz wav 暫存檔。"""
     output = work_dir / f"{source.stem}_diar24k.wav"
     result = subprocess.run(
         ["ffmpeg", "-y", "-i", str(source), "-ac", "1", "-ar", str(MODEL_SAMPLE_RATE), str(output)],
@@ -81,7 +56,6 @@ def to_model_wav(source: Path, work_dir: Path) -> Path | None:
 
 
 def build_remapper(segments: list[dict]):
-    """speech_only 時間軸 → 去靜音前的時間軸（依有聲區間累積時長換算）。"""
     if not segments:
         return lambda t: t
     bounds = []
@@ -102,7 +76,6 @@ def build_remapper(segments: list[dict]):
 
 
 def transcribe(processor, model, wav_path: Path, *, max_new_tokens: int, chunk_size: int | None):
-    """整檔（不切片）推論，回傳 (parsed_segments, raw_text, stats)。"""
     import torch
 
     inputs = processor.apply_transcription_request(audio=str(wav_path))
@@ -158,7 +131,6 @@ def process_file(input_path: Path, processor, model, args) -> dict:
         "total_duration": to_minutes(total_duration),
     }
 
-    # --- 1. 轉 wav + 去靜音（與正式流程/vad_pipeline 相同）---
     wav_path = convert_to_wav(input_path, work_dir)
     if wav_path is None:
         report["error"] = "ffmpeg 轉 WAV 失敗"
@@ -180,7 +152,6 @@ def process_file(input_path: Path, processor, model, args) -> dict:
         report["audio_fed_to_model"] = "原始音檔（去靜音失敗，整檔不切片）"
         print("  [警告] 去靜音失敗，改用原始音檔")
 
-    # 讀出音訊資料供切片；speech_only 檔另存一份供試聽對照
     audio_data, sr = sf.read(str(model_source), dtype="float32")
     if extraction.success and extraction.speech_only_path:
         speech_only_keep = work_dir / "speech_only_vad.wav"
@@ -189,7 +160,6 @@ def process_file(input_path: Path, processor, model, args) -> dict:
         except PermissionError:
             print("  [警告] speech_only_vad.wav 被其他程式占用（播放器？），保留舊檔")
 
-    # --- 2. 轉 24kHz mono 餵模型 ---
     model_wav = to_model_wav(
         speech_only_keep if (extraction.success and extraction.speech_only_path) else model_source,
         work_dir,
@@ -199,7 +169,6 @@ def process_file(input_path: Path, processor, model, args) -> dict:
         return report
     cleanup.append(model_wav)
 
-    # --- 3. 整檔推論 ---
     segments, raw_text, stats = transcribe(
         processor, model, model_wav,
         max_new_tokens=args.max_new_tokens, chunk_size=args.chunk_size,
@@ -221,7 +190,6 @@ def process_file(input_path: Path, processor, model, args) -> dict:
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return report
 
-    # --- 4. 依說話者拼接音檔 + 組 speakers.json ---
     remap = build_remapper(vad_segments)
     speech_total = len(audio_data) / sr
     by_speaker: dict[int, list[np.ndarray]] = {}

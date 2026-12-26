@@ -1,9 +1,3 @@
-"""tools/ffmpeg_sources.py：發版時準備 FFmpeg 的原始碼附件並驗證（#274）。
-
-真的抓 FFmpeg 與 BtbN 的原始碼要連網，由 CI 的 portable job 在 Windows 上跑一次（ci.yml）。
-這裡用本機的 git repo 與自己做的 zip，測驗證本身：釘的 commit 對不上、授權全文不同、不是 LGPLv3 build、
-configure 參數和 THIRD_PARTY_NOTICES.txt 寫的不同時，都要擋下來。
-"""
 import hashlib
 import subprocess
 import tarfile
@@ -25,7 +19,6 @@ def _script() -> str:
 
 
 def _exe(configure: str = CONFIGURE, license_text: str = "LGPL version 3 or later") -> bytes:
-    """像 BtbN 的 exe 一樣內嵌 configure 參數與各函式庫的授權字串。"""
     parts = [b"MZ\x90\x00", configure.encode(), b"\x00\x00"]
     for lib in ("libavcodec", "libavformat", "libavutil"):
         parts += [f"{lib} license: {license_text}".encode(), b"\x00"]
@@ -42,7 +35,6 @@ def _build_zip(path: Path, *, license_txt: bytes = LGPL, exe: bytes | None = Non
 
 
 def _notices(configure: str = CONFIGURE) -> str:
-    """THIRD_PARTY_NOTICES.txt 的寫法：configure 參數折成好幾行，前後是空行。"""
     words = configure.split()
     return "原始碼\n\n    " + " ".join(words[:2]) + "\n    " + " ".join(words[2:]) + "\n\n其中\n"
 
@@ -54,7 +46,6 @@ def _git(*args: str, cwd: Path) -> str:
 
 @pytest.fixture
 def upstream(tmp_path) -> tuple[str, str]:
-    """有一個 commit 的本機 repo（假的 FFmpeg）：回傳（file:// 網址，commit）。"""
     repo = tmp_path / "upstream"
     repo.mkdir()
     _git("init", "-q", cwd=repo)
@@ -70,7 +61,6 @@ def upstream(tmp_path) -> tuple[str, str]:
 def licenses(tmp_path) -> Path:
     directory = tmp_path / "licenses"
     directory.mkdir()
-    # commit 進 repo 的版本：Windows 的 checkout 是 CRLF
     (directory / "COPYING.LGPLv3.txt").write_bytes(LGPL.replace(b"\n", b"\r\n"))
     (directory / "COPYING.GPLv3.txt").write_bytes(GPL)
     return directory
@@ -121,8 +111,6 @@ class TestSourceCheckout:
         assert checkout.read("COPYING.LGPLv3") == LGPL
 
     def test_archive_keeps_the_committed_line_endings(self, tmp_path, upstream, monkeypatch):
-        # Windows 的 Git 預設 core.autocrlf=true：git archive 會把文字檔換成 CRLF，
-        # 附件裡的 configure 等 shell 腳本就不能執行，在不同平台產生的內容也不同
         config = tmp_path / "gitconfig"
         config.write_bytes(b"[core]\n\tautocrlf = true\n\teol = crlf\n")
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
@@ -160,7 +148,6 @@ class TestLicenseProblems:
         assert "COPYING.GPLv3.txt" in problem
 
     def test_gpl_build_zip_fails(self, tmp_path, upstream, licenses):
-        # BtbN 的 GPL build 附的 LICENSE.txt 是 GPLv3
         url, commit = upstream
         checkout = ffmpeg_sources.SourceCheckout(url, commit, tmp_path / "work")
 
@@ -230,7 +217,6 @@ class TestDownloadAndSums:
 
         sums = ffmpeg_sources.write_sums(tmp_path, ["b.zip", "a.tar.gz"])
 
-        # sha256sum -c 的格式：雜湊、兩個空白、檔名；LF 換行
         assert sums.read_bytes() == (
             f"{hashlib.sha256(b'b').hexdigest()}  b.zip\n"
             f"{hashlib.sha256(b'a').hexdigest()}  a.tar.gz\n").encode()

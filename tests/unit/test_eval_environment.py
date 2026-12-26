@@ -1,9 +1,3 @@
-"""比對基準與這個 PR 的轉錄環境（#276）：環境有一項不同，錯字率的差異就可能來自環境而不是改動，
-不能拿來判定回歸（docs/adr/0009）。
-
-manifest 的形狀和 ``python -m tools.eval transcribe`` 寫的相同（環境由
-``backend/app/services/environment_manifest.py`` 記錄）。
-"""
 import copy
 import subprocess
 
@@ -18,7 +12,6 @@ HEAD_COMMIT = "2" * 40
 
 
 def manifest(commit=BASE_COMMIT, *, dirty=False, driver="576.02", **changes):
-    """一份 transcribe 寫的 manifest；``changes`` 用「environment.gpu.name」這樣的路徑改其中一項。"""
     result = {
         "command": "transcribe",
         "request": {"provider": "local", "model": "moss-align", "language": "zh-TW"},
@@ -61,7 +54,6 @@ def _ancestor(base, head):
 
 
 def compare(base, head, *, is_ancestor=_ancestor):
-    """``base``、``head`` 是一份 manifest 或一串（評測集的每個音檔一份）。"""
     as_list = lambda m: m if isinstance(m, list) else [m]  # noqa: E731
     return environment.compare(as_list(base), as_list(head), is_ancestor=is_ancestor)
 
@@ -127,14 +119,12 @@ def test_any_other_difference_cannot_be_compared(path, value, name):
 
 
 def test_not_compared_language_and_visible_devices():
-    # 評測集本來就有中文也有日文；CUDA_VISIBLE_DEVICES 選的那張卡，名稱與顯存已經比了
     head = manifest(HEAD_COMMIT, **{"request.language": "ja", "environment.gpu.cuda_visible_devices": "1"})
 
     assert compare(manifest(BASE_COMMIT), head).ok
 
 
 def test_a_setting_only_one_side_has_cannot_be_compared():
-    # 例如 PR 新增了一項設定：基準的程式還沒有它
     head = manifest(HEAD_COMMIT, **{"environment.settings.new_threshold": 5})
 
     comparison = compare(manifest(BASE_COMMIT), head)
@@ -145,7 +135,6 @@ def test_a_setting_only_one_side_has_cannot_be_compared():
 
 
 def test_a_manifest_without_the_driver_cannot_be_confirmed():
-    # #276 之前寫的 manifest 沒有驅動：兩邊都沒有也不能算相同
     old = manifest(BASE_COMMIT, **{"environment.gpu.driver": DELETE})
 
     assert problems(compare(old, manifest(HEAD_COMMIT))) == {"驅動": "**沒有記錄，確認不了相同**"}
@@ -153,7 +142,6 @@ def test_a_manifest_without_the_driver_cannot_be_confirmed():
 
 
 def test_an_unreadable_driver_cannot_be_confirmed():
-    # nvidia-smi 問不到驅動時記成 None
     comparison = compare(manifest(BASE_COMMIT, driver=None), manifest(HEAD_COMMIT, driver=None))
 
     assert problems(comparison) == {"驅動": "**讀不到，確認不了相同**"}
@@ -176,7 +164,6 @@ def test_both_without_a_gpu_is_the_same():
 
 
 CPU = {"name": "Intel Core i7-12700K", "threads": 12, "dtype": "float32", "single_pass_seconds": 300.0}
-"""用 CPU 轉錄時記的裝置（#406）：``gpu`` 是 None，另外記 ``cpu``。"""
 
 
 def on_the_cpu(commit, **cpu_changes):
@@ -194,7 +181,6 @@ def test_the_same_cpu_environment_is_the_same():
     {"name": "Intel Core i5-1135G7"}, {"threads": 8}, {"dtype": "bfloat16"}, {"single_pass_seconds": 600.0},
 ], ids=["another cpu", "threads", "precision", "single pass"])
 def test_two_cpu_environments_are_told_apart(change):
-    # CPU 的型號、執行緒數、精度、切法換了一樣，同一段音檔都可能轉出不同的結果：比較兩次用 CPU 的評測時要分得出來
     comparison = compare(on_the_cpu(BASE_COMMIT), on_the_cpu(HEAD_COMMIT, **change))
 
     assert not comparison.ok
@@ -209,7 +195,6 @@ def test_the_cpu_is_not_the_gpu():
 
 
 def test_every_audio_file_on_one_side_must_share_the_environment():
-    # 基準分兩天跑，中間更新了驅動：就算 PR 和其中一天相同也不能比
     base = [manifest(BASE_COMMIT, driver="576.02"), manifest(BASE_COMMIT, driver="581.57")]
     head = [manifest(HEAD_COMMIT, driver="581.57"), manifest(HEAD_COMMIT, driver="581.57")]
 
@@ -271,7 +256,6 @@ def test_render_says_when_the_environment_is_the_same():
 
 
 def test_a_package_from_a_local_file_shows_only_the_file_name():
-    # 路徑常帶著帳號名稱，摘要要貼進 PR
     local = {"version": "0.1.0", "source": "file:///C:/Users/someone/wheels/moss_transcribe_diarize-0.1.0.zip"}
     changes = {"environment.packages.moss-transcribe-diarize": local}
 
@@ -297,5 +281,5 @@ def test_git_is_ancestor(tmp_path):
     assert environment.git_is_ancestor(main, pr, repo=tmp_path) is True
     assert environment.git_is_ancestor(pr, main, repo=tmp_path) is False
     assert environment.git_is_ancestor(main, main, repo=tmp_path) is True
-    assert environment.git_is_ancestor("a" * 40, pr, repo=tmp_path) is None  # git 找不到
-    assert environment.git_is_ancestor("--help", pr, repo=tmp_path) is None  # 不像 commit
+    assert environment.git_is_ancestor("a" * 40, pr, repo=tmp_path) is None
+    assert environment.git_is_ancestor("--help", pr, repo=tmp_path) is None

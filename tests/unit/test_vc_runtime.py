@@ -1,10 +1,3 @@
-"""沒裝 Microsoft Visual C++ 可轉散發套件（或太舊）的 Windows 電腦，本機轉錄說清楚原因與下一步（#304）。
-
-免安裝版只附 vcruntime140*.dll，torch 要的 msvcp140.dll、vcomp140.dll 從 System32 載入。從
-:func:`weights.detect_gpus` 觀察：torch 換成載入失敗的假 torch，System32 換成測試的資料夾。
-啟動器（tools/launcher.cs）與 start.bat（tools/portable/start.py）在啟動伺服器前做同一個檢查：
-三邊的清單、版本與連結要相同。
-"""
 import platform
 import re
 import sys
@@ -27,7 +20,6 @@ INSTALL = "從 https://aka.ms/vc14/vc_redist.x64.exe 下載安裝後重新開啟
 
 @pytest.fixture
 def system32(monkeypatch, tmp_path) -> Path:
-    """一台有 NVIDIA 驅動的 Windows 電腦，System32 一開始沒有 VC++ 可轉散發套件；torch 載入失敗。"""
     folder = tmp_path / "System32"
     folder.mkdir()
     (folder / "nvcuda.dll").write_bytes(b"")
@@ -64,7 +56,6 @@ class TestMissing:
         assert weights.detect_gpus().problem == MISSING
 
     def test_without_nvidia_driver_it_says_what_is_missing_and_that_the_cpu_will_work(self, system32):
-        # 沒有顯卡的電腦裝好 VC++ 之後就能用 CPU 轉錄（#406）：寫缺什麼，不再先說沒有顯卡
         (system32 / "nvcuda.dll").unlink()
 
         gpu = weights.detect_gpus()
@@ -99,7 +90,6 @@ class TestVersion:
         assert weights.detect_gpus().problem == "PyTorch 載入失敗"
 
     def test_the_minimum_was_checked_for_the_shipped_torch(self):
-        # 最低版本是照 torch 2.8.0+cu128（Windows）的 DLL 由 linker 14.38 連結查的：
         # 免安裝版換了 torch，就要重讀新版 DLL 的 PE 標頭，重訂 VC_RUNTIME_MIN_VERSION
         pinned = re.search(r"^torch==(\S+)", STANDALONE_REQUIREMENTS.read_text(encoding="utf-8"),
                            re.MULTILINE)
@@ -127,7 +117,6 @@ class TestFileVersion:
 
 
 def test_other_platforms_never_blame_the_runtime(monkeypatch, tmp_path):
-    # Docker 模式的 GPU worker 是 Linux
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr(weights, "_system32", lambda: tmp_path)
 
@@ -135,8 +124,6 @@ def test_other_platforms_never_blame_the_runtime(monkeypatch, tmp_path):
 
 
 class TestLauncherAgrees:
-    """啟動器在伺服器啟動前提示，轉錄頁在 torch 載入失敗後說明：兩邊看的東西要一樣。"""
-
     source = LAUNCHER.read_text(encoding="utf-8")
 
     def test_same_dlls(self):
@@ -155,9 +142,6 @@ class TestLauncherAgrees:
 
 
 class TestStartBatAgrees:
-    """start.bat（bin\\start.py）在佈建前做和啟動器一樣的提示。它只用標準函式庫（這時還沒佈建，
-    不能 import 後端），所以自己寫一份：清單、版本、連結與給使用者看的原因都要和這裡相同。"""
-
     def test_same_dlls_minimum_and_link(self):
         assert start.VC_RUNTIME_DLLS == weights.VC_RUNTIME_DLLS
         assert start.VC_RUNTIME_MIN_VERSION == weights.VC_RUNTIME_MIN_VERSION
@@ -177,7 +161,6 @@ class TestStartBatAgrees:
         (("msvcp140.dll", "vcomp140.dll"), None),
     ])
     def test_same_reason(self, system32, monkeypatch, installed, version, nvidia):
-        # 有沒有 NVIDIA 驅動都一樣：用 CPU 轉錄也要這些 DLL（#412）
         if not nvidia:
             (system32 / "nvcuda.dll").unlink()
         for dll in installed:

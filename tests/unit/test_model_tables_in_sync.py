@@ -1,13 +1,3 @@
-"""模型表的同步檢查：新增、改名或拿掉一個模型時，後端相關的每張表都要跟著改（#42）。
-
-模型清單只有一份，就是 registry 列出的供應商與模型（``GET /api/v1/providers`` 回的內容），加上
-畫面上不列出、但送出任務照樣接受的模型（``ProviderInfo.hidden_models``，#20）：Gemini 的模型寫在
-backend/app/provider/google/provider.py 的 MODELS，本機的是 backend/app/transcription/local/weights.py 的
-MODEL_REPOS 的鍵。價格表、本機的權重對照與本機模型的名稱都要和它對得上；每條失敗時都寫明哪個模型
-缺了什麼、該改哪個檔。
-
-本機模型走哪條分流是程式邏輯，這裡檢查不到，只在本機的失敗訊息裡提醒（LOCAL_DISPATCH）。
-"""
 import pytest
 
 from app.provider import registry
@@ -16,7 +6,6 @@ from app.transcription.local.provider import local_provider
 from app.services.calculator.flows import MODEL_PRICES
 
 LOCAL = "local"
-"""registry 裡本機供應商的名稱。"""
 PRICES_FILE = "backend/app/services/calculator/flows.py 的 MODEL_PRICES"
 WEIGHTS_FILE = "backend/app/transcription/local/weights.py"
 LOCAL_DISPATCH = (
@@ -26,11 +15,6 @@ LOCAL_DISPATCH = (
 
 
 def _listed() -> list[tuple[str, registry.ListedModel]]:
-    """每個供應商接受的每個模型，連同它的供應商名稱：registry 列出的，加上畫面上不列出的
-    （``ProviderInfo.hidden_models``）。不列出的模型照樣接受任務、照樣入帳，價格與權重一樣要有。
-
-    清單是空的、或有供應商沒有任何模型時直接失敗：清單的來源改了，下面的對照不能空轉成綠燈。
-    """
     providers = registry.providers()
     assert providers, "registry 沒有列出任何供應商：清單的來源改了的話，跟著改這個測試的 _listed()。"
     empty = [entry.provider for entry in providers if not entry.models]
@@ -48,7 +32,6 @@ def _listed() -> list[tuple[str, registry.ListedModel]]:
 
 
 def _local_models() -> set[str]:
-    """本機清單上的模型；清單上找不到本機供應商時直接失敗。"""
     listed = _listed()
     local = {item.model for provider, item in listed if provider == LOCAL}
     assert local, (
@@ -58,7 +41,6 @@ def _local_models() -> set[str]:
 
 
 def _differences(expected: set[str], actual: set[str], missing: str, extra: str) -> list[str]:
-    """兩組鍵對不上的地方，每個一行：expected 有、actual 沒有的接 missing，反過來的接 extra。"""
     return [*(f"  {key}：{missing}" for key in sorted(expected - actual)),
             *(f"  {key}：{extra}" for key in sorted(actual - expected))]
 
@@ -86,8 +68,8 @@ def test_free_models_cost_nothing_in_the_price_table():
 
 
 def test_price_table_has_no_model_that_is_off_the_list():
-    # 拿掉價格的代價：升級前送出、升級後才完成的任務（包括批次的檔案）仍照 token 計價（lifecycle 的
-    # _pricing），查不到價格就改以 default 入帳。#42 選擇不留孤兒，接受這個代價
+    # 升級前送出、升級後才完成的任務（包括批次的檔案）
+    # 查不到價格就改以 default 入帳。#42 選擇不留孤兒，接受這個代價
     listed = {item.model for _, item in _listed()}
     orphans = sorted(set(MODEL_PRICES) - listed - {"default"})
     assert not orphans, (
@@ -98,9 +80,6 @@ def test_price_table_has_no_model_that_is_off_the_list():
 
 
 def test_local_list_and_weight_table_name_the_same_models():
-    # 本機清單現在就是照 MODEL_REPOS 的鍵列出（tests/unit/test_local_moss.py 的
-    # test_lists_every_local_model 也守著），要等清單改從別處列出才會紅。留著它，是為了讓
-    # 以模型為鍵的表都在這個檔裡對照，紅的時候也說清楚要改哪些檔
     problems = _differences(
         _local_models(), set(weights.MODEL_REPOS),
         missing=f"清單上有，MODEL_REPOS 沒有。normalize_model 會把它當成預設的 "
@@ -133,8 +112,6 @@ def test_repo_table_covers_exactly_the_weights_the_models_use(name, table, conse
 
 
 def test_local_model_labels_cover_exactly_the_local_list():
-    # registry 從供應商的 ProviderInfo.model_labels 取模型在畫面上的名稱；Gemini 沒有這張表，
-    # 畫面直接顯示模型名稱（tests/integration/test_provider_seam.py 守著）
     problems = _differences(
         _local_models(), set(local_provider.info.model_labels),
         missing="清單上有，沒有畫面上的名稱，畫面會直接顯示模型名稱",

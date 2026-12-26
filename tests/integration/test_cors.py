@@ -1,10 +1,3 @@
-"""
-整合測試：CORS 只放行設定裡的來源
-測試範圍：main.app 的 CORSMiddleware
-
-漏洞重現：原本 allow_origins=["*"] 搭配 allow_credentials=True，
-任何網站的頁面都能跨站呼叫本機 API 並讀到回應（例如設定、歷史紀錄）。
-"""
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
@@ -34,7 +27,6 @@ class TestCorsAllowList:
         origin = _allowed_origin()
         response = client.get("/api/v1/health", headers={"Origin": origin})
         assert response.headers.get("access-control-allow-origin") == origin
-        # 前端沒有用 cookie，跨來源請求不帶憑證（#16 Q8a）
         assert "access-control-allow-credentials" not in response.headers
 
     def test_preflight_from_allowed_origin_succeeds(self, client: TestClient):
@@ -48,7 +40,6 @@ class TestCorsAllowList:
         assert response.headers.get("access-control-allow-origin") == origin
 
     def test_request_without_origin_is_unaffected(self, client: TestClient):
-        """不帶 Origin 的請求（非瀏覽器客戶端、同源 GET）不受影響。"""
         response = client.get("/api/v1/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}

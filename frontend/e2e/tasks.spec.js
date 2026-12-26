@@ -2,7 +2,6 @@ import { test, expect } from './support/test.js'
 import { openPage } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
-/** GET /history/active 的一筆：24 小時內的單檔任務，形狀照後端的 HistoryLogResponse。 */
 const singleTask = (fields) => ({
     task_uuid: 'task-1', request_timestamp: '2026-10-31T10:00:00', completed_at: '2026-10-31T10:01:00',
     status: 'FAILED', original_filename: 'meeting.wav', audio_duration_seconds: null,

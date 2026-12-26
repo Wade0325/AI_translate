@@ -1,7 +1,3 @@
-/**
- * 瀏覽器端記錄「每次 Start」的 session，供 Task 頁在 DB 尚未寫入 session_id 時仍能分組。
- */
-
 const STORAGE_KEY = 'ai_translate_transcribe_sessions';
 const MAX_SESSIONS = 80;
 

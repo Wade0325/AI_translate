@@ -3,23 +3,14 @@ import { Input, Modal } from "antd"
 import { speakerNameProblem } from "@/utils/speakers"
 
 /**
- * 替說話者取名字的對話框（#359）：從片段列的說話者選單打開。按 Enter 或「存檔」存成一次校正，這位說話者的所有片段
- * 一起換成新名稱；清空再存就回到顯示說話者編號。
- *
- * 不合規則的名稱（太長、方括號、寫成 S 加數字）邊打邊寫出原因，不送出；後端擋下的（例如另一位說話者已經用了這個
- * 名稱）存的時候寫出後端給的原因，對話框留著讓使用者改。名稱沒變時直接關掉，不送請求。
- *
- * 打的名稱存好了沒，用 ref 的 unsaved() 問（#425）。
- *
  * @typedef {{ unsaved: () => import("@/utils/segmentCorrections").Unsaved | null }} NameDialogHandle
- *
  * @param {{
  *   ref?: import("react").Ref<NameDialogHandle>,
  *   speaker: string,
  *   name: string | null,
  *   onSave: (speaker: string, name: string) => Promise<string | null>,
  *   onClose: () => void,
- * }} props onSave 回 null 表示存好了，否則是沒存的原因
+ * }} props
  */
 export function SpeakerNameDialog({ ref, speaker, name, onSave, onClose }) {
     const [draft, setDraft] = useState(name ?? "")
@@ -32,7 +23,6 @@ export function SpeakerNameDialog({ ref, speaker, name, onSave, onClose }) {
 
     useImperativeHandle(ref, () => ({
         unsaved: () => {
-            // 同一個名稱再存一次時，上一次沒存進去的原因還留著
             if (saving) return "saving"
             if (refused) return "failed"
             return unchanged ? null : "typing"

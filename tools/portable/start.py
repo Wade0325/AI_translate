@@ -1,28 +1,4 @@
-"""免安裝版的手動啟動（#267）：防毒軟體攔下 Mimiji.exe 時，使用者雙擊 start.bat，由它執行這支。
-
-build_release.ps1 把它放在發布包的 bin\\start.py；start.bat 用隨包的 runtime\\python.exe 執行它::
-
-    runtime\\python.exe -I -X utf8 bin\\start.py [埠號]
-
-做的事和啟動器（tools/launcher.cs）相同：第一次執行時用同樣的步驟佈建執行環境（先以
-bin\\prefetch_wheels.py 下載 PyTorch，斷線時可以接著下載；再以 uv 安裝，下載快取放在程式資料夾裡；
-#303）、刪掉 torch 執行時用不到的 .lib（#305）、寫同一個完成標記、清掉 uv 的下載快取，再以同樣的
-環境變數啟動伺服器（tests/unit/test_portable_start.py 檢查兩邊一致）。沒裝 Microsoft Visual C++
-可轉散發套件（或太舊）時，也一樣在佈建之前提示安裝（#304、#412）。不同的是不會自動改用空的埠，也不會自動開啟瀏覽器。
-
-單一實例也和啟動器共用：同名的 mutex 與 data\\launcher-url.txt，所以同一個資料夾的 Mimiji.exe
-與 start.bat 合起來只會跑一個伺服器（tests/integration/test_launcher.py 在 Windows 上兩個方向都測）。
-這不只是避免開兩個視窗：伺服器啟動時會先把資料庫裡還沒結束的任務記成失敗、搬走它們的音檔
-（backend/main.py 的啟動清掃），之後才綁埠，所以第二個實例就算綁不到埠，也已經把第一個實例正在轉錄的
-任務記成失敗（#267 在 Windows 10 上實測到）。伺服器也和啟動器一樣放進「關閉時結束全部」的 Job Object：只有
-start.py 被結束時（例如在工作管理員），伺服器跟著結束，不會留著跑而單一實例已經讓出。
-
-為什麼不寫在 start.bat 裡：cmd 讀批次檔時，遇到多位元組字元（chcp 65001 下的 UTF-8 中文）會算錯
-下一行的位置，把中文行切斷、當成指令執行（#267 在 Windows 10 上實測）。start.bat 只留 ASCII，
-中文訊息與判斷都在這裡；Python 寫到 console 時用 Unicode 的 API，和 console 的碼頁無關。
-
-只用標準函式庫：第一次執行時還沒佈建，runtime 裡只有 Python 本身。
-"""
+"""只用標準函式庫：第一次執行時還沒佈建，runtime 裡只有 Python 本身。"""
 
 from __future__ import annotations
 
@@ -38,10 +14,9 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
-# bin\start.py 的上一層就是發布包的根目錄。用 abspath 不用 resolve：啟動器以執行時的路徑
-# （Path.GetFullPath）替 mutex 命名，resolve 會把 subst 的磁碟機與連線的網路磁碟機換成實際路徑
+# 用 abspath 不用 resolve：啟動器以執行時的路徑（Path.GetFullPath）替 mutex 命名，
+# resolve 會把 subst 的磁碟機與連線的網路磁碟機換成實際路徑
 ROOT = Path(os.path.abspath(__file__)).parent.parent
-# 產品名稱（#26）：訊息與單一實例的 mutex 名稱，和啟動器的 AppName 相同（tests/unit/test_portable_start.py 檢查）
 APP_NAME = "Mimiji"
 DEFAULT_PORT = 8000
 URL_PATTERN = re.compile(r"http://127\.0\.0\.1:([0-9]{1,5})")
@@ -53,9 +28,6 @@ PROVISION_BANNER = """\
  沒有 NVIDIA 顯卡的電腦也會下載這些，只用 Gemini 時大部分用不到。
 ═══════════════════════════════════════════════════════"""
 
-# Microsoft Visual C++ 可轉散發套件（#304）：本機轉錄要從 System32 載入的 DLL，以及第一個
-# （msvcp140.dll）至少要的版本。依據寫在 backend/app/transcription/local/weights.py 的同名常數；
-# 這裡、weights.py 與啟動器三邊要相同（tests/unit/test_vc_runtime.py 比對）
 VC_REDIST_URL = "https://aka.ms/vc14/vc_redist.x64.exe"
 VC_RUNTIME_DLLS = ("msvcp140.dll", "vcomp140.dll")
 VC_RUNTIME_MIN_VERSION = (14, 38)
@@ -66,26 +38,17 @@ def python_exe(root: Path) -> Path:
 
 
 def provisioned_marker(root: Path) -> Path:
-    """首次佈建完成的標記，和啟動器的相同：用哪一個啟動，另一個都認得已經佈建好。"""
     return root / "runtime" / ".provisioned"
 
 
 def downloads_dir(root: Path) -> Path:
-    """首次佈建時預先下載的 wheel（PyTorch）放在這裡，裝好後刪掉；和啟動器的相同。"""
     return root / "runtime" / "downloads"
 
 
 def uv_cache_dir(root: Path) -> Path:
-    """首次佈建時 uv 的下載快取，佈建完清掉；和啟動器的相同（#303）。
-
-    不放 uv 預設的 %LOCALAPPDATA%\\uv\\cache：程式資料夾在 D: 這類另一顆磁碟時，那裡會在 C: 另外
-    留下約 8 GB，刪掉程式資料夾也清不掉。
-    """
     return root / "runtime" / "uv-cache"
 
 
-# bin\prefetch_wheels.py 的結束代碼（定義在 tools/portable/prefetch_wheels.py，測試檢查兩邊一致）。
-# 這三種停下來說明怎麼辦；0、5（這個來源下載不到）與其他的（它自己出錯）接著執行 uv
 PREFETCH_INTERRUPTED = 2
 PREFETCH_MISMATCH = 3
 PREFETCH_DISK = 4
@@ -93,30 +56,19 @@ PREFETCH_FALLBACK = 5
 
 
 def prefetch_command(root: Path) -> list[str]:
-    """先下載 PyTorch 的指令，和啟動器的相同（在 root 執行）。
-
-    -I：不讀使用者自己裝的套件與 PYTHON* 環境變數；-X utf8：輸出導向檔案時也是 UTF-8。
-    """
     return [str(python_exe(root)), "-I", "-X", "utf8",
             str(root / "bin" / "prefetch_wheels.py"), str(downloads_dir(root))]
 
 
 def torch_lib(root: Path) -> Path:
-    """torch 的 .lib 靜態庫所在的資料夾，和啟動器的 RemoveStaticLibraries 相同。"""
     return root / "runtime" / "Lib" / "site-packages" / "torch" / "lib"
 
 
 def remove_static_libraries(root: Path) -> None:
-    """刪掉 torch\\lib 的 .lib 靜態庫（約 2.8 GB），和啟動器相同（#305）。
-
-    只有編譯要連結 torch 的 C++ 擴充時才用得到，app 執行時用不到：#239 實測刪掉前後，本機轉錄的
-    每種輸出與 Silero 的切點都逐位元組相同。首次佈建成功後刪，之後每次啟動也補刪（首次佈建時被
-    防毒軟體鎖住沒刪掉的）。刪不掉時照樣啟動；start.py 沒有日誌檔，寫在視窗裡。
-    """
     try:
         files = [path for path in torch_lib(root).iterdir()
                  if path.suffix.lower() == ".lib" and path.is_file()]
-    except OSError:  # 沒有 torch\lib，例如還沒佈建
+    except OSError:
         return
     failed: list[str] = []
     for path in files:
@@ -130,12 +82,6 @@ def remove_static_libraries(root: Path) -> None:
 
 
 def provision_command(root: Path) -> list[str]:
-    """首次佈建的指令，和啟動器的相同（在 root 執行）：PyTorch 用 downloads_dir 裡預先下載的。
-
-    --link-mode hardlink：同一顆磁碟上從快取用硬連結裝進 site-packages，不另外佔空間；寫明是為了
-    蓋過使用者自己設的 UV_LINK_MODE=symlink，裝好的套件才不會指向佈建完要清掉的快取（#303）。
-    磁碟不支援硬連結時 uv 自己改成複製。
-    """
     return [str(root / "bin" / "uv.exe"), "pip", "install",
             "--python", str(python_exe(root)),
             "--target", str(root / "runtime" / "Lib" / "site-packages"),
@@ -145,13 +91,11 @@ def provision_command(root: Path) -> list[str]:
 
 
 def clean_uv_cache_command(root: Path) -> list[str]:
-    """清掉 uv 下載快取的指令，和啟動器的 RemoveUvCache 相同（在 root 執行）。"""
     return [str(root / "bin" / "uv.exe"), "cache", "clean", "--quiet",
             "--cache-dir", str(uv_cache_dir(root))]
 
 
 def server_env(root: Path) -> dict[str, str]:
-    """啟動器設給伺服器的環境變數。"""
     data = root / "data"
     return {
         "APP_MODE": "standalone",
@@ -164,33 +108,22 @@ def server_env(root: Path) -> dict[str, str]:
 
 
 def server_command(root: Path, port: int) -> list[str]:
-    """啟動伺服器的指令，和啟動器的相同（在 root\\backend 執行）。
-
-    -s：不載入使用者自己裝的套件（%APPDATA%\\Python\\Python311\\site-packages 與那裡的 .pth，
-    #301）；python311._pth 只開了隔離模式，沒有關掉它。不用 -I：它會連 PYTHON* 環境變數一起
-    忽略，server_env() 設的 PYTHONIOENCODING 就失效了。
-    """
     return [str(python_exe(root)), "-s", "-m", "uvicorn", "main:app",
             "--host", "127.0.0.1", "--port", str(port)]
 
 
 def instance_name(root: Path) -> str:
-    """單一實例的 mutex 名稱，和啟動器的相同（AcquireInstance 與 PathHash）：以資料夾路徑命名，
-    同一份解壓的資料夾只能跑一個，另一個資料夾（例如舊版）不受影響。"""
     path = os.path.abspath(root).rstrip("\\/")
-    # 啟動器用 ToUpperInvariant：一個字元換成一個字元。str.upper 會把 ß 換成 SS 這類，那些字元照原樣
+    # 啟動器用 ToUpperInvariant：一個字元換成一個字元。str.upper 會把 ß 換成 SS 這類
     path = "".join(c.upper() if len(c.upper()) == 1 else c for c in path)
     return f"Local\\{APP_NAME}-launcher-" + hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
 
 
 def url_file(root: Path) -> Path:
-    """第一個實例寫下網址，第二個實例讀它（和啟動器共用）。"""
     return root / "data" / "launcher-url.txt"
 
 
 def acquire_instance(root: Path) -> Callable[[], None] | None:
-    """取得這個資料夾的單一實例；回傳讓出的函式。已經有實例在執行（Mimiji.exe 或另一個
-    start.bat）時回傳 None。Windows 以外的平台不檢查（只有開發時的測試會在那裡執行）。"""
     if sys.platform != "win32":
         return lambda: None
     import ctypes
@@ -207,10 +140,10 @@ def acquire_instance(root: Path) -> Callable[[], None] | None:
     handle = kernel32.CreateMutexW(None, True, instance_name(root))
     error = ctypes.get_last_error()
     if not handle:
-        if error == 5:  # ERROR_ACCESS_DENIED：另一個實例建立的 mutex 打不開，當成已在執行
+        if error == 5:  # ERROR_ACCESS_DENIED
             return None
         raise ctypes.WinError(error)
-    if error == 183:  # ERROR_ALREADY_EXISTS：要等得到才算取得
+    if error == 183:  # ERROR_ALREADY_EXISTS
         # WAIT_OBJECT_0；WAIT_ABANDONED 是上一個實例沒收尾就結束了，一樣算取得
         if kernel32.WaitForSingleObject(handle, 0) not in (0x0, 0x80):
             kernel32.CloseHandle(handle)
@@ -224,7 +157,6 @@ def acquire_instance(root: Path) -> Callable[[], None] | None:
 
 
 def write_url_file(root: Path, url: str) -> None:
-    """寫不進去只影響第二個實例顯示的網址，照樣啟動（和啟動器相同）。"""
     try:
         url_file(root).parent.mkdir(parents=True, exist_ok=True)
         url_file(root).write_text(url, encoding="ascii")
@@ -233,7 +165,6 @@ def write_url_file(root: Path, url: str) -> None:
 
 
 def read_url_file(root: Path) -> str | None:
-    """第一個實例記下的網址；只接受啟動器與 start.py 自己寫的格式，不顯示檔案裡的任意文字。"""
     try:
         text = url_file(root).read_text(encoding="ascii").strip()
     except (OSError, UnicodeDecodeError):
@@ -243,7 +174,6 @@ def read_url_file(root: Path) -> str | None:
 
 
 def read_version(root: Path) -> str:
-    """發布包的版本號（build_release.ps1 寫的 backend\\VERSION）；沒有、空白或讀不了時是 dev，照樣啟動。"""
     try:
         text = (root / "backend" / "VERSION").read_text(encoding="utf-8-sig").strip()
     except (OSError, UnicodeDecodeError):
@@ -252,13 +182,10 @@ def read_version(root: Path) -> str:
 
 
 def page_url(root: Path, url: str) -> str:
-    """給使用者打開的網址，帶著版本號，和啟動器的 PageUrl 相同（#379）：升級後就是瀏覽器沒開過的網址，不會
-    拿到之前存的舊畫面。網址檔與就緒檢查照用不帶版本的 url。"""
     return f"{url}/?v={urllib.parse.quote(read_version(root), safe='')}"
 
 
 def probe_health(url: str) -> bool:
-    """伺服器有沒有在回應；本機位址不經過代理伺服器（和啟動器相同）。"""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(url + "/api/v1/health", timeout=2) as response:
@@ -278,14 +205,12 @@ def show_running_instance(root: Path, probe: Callable[[str], bool]) -> None:
 
 
 def exit_code_text(code: int) -> str:
-    """結束代碼給人看的寫法：程式當掉時 Windows 回報的是 0xC0000005 這類很大的數字。"""
     if 0 <= code <= 255:
         return str(code)
     return f"0x{code & 0xFFFFFFFF:08X}"
 
 
 def parse_port(argv: Sequence[str]) -> int | None:
-    """命令列的埠號；沒給時用 8000，給錯時回傳 None。"""
     if not argv:
         return DEFAULT_PORT
     try:
@@ -296,10 +221,6 @@ def parse_port(argv: Sequence[str]) -> int | None:
 
 
 def pause() -> None:
-    """失敗時停下來，雙擊執行的人才看得到原因。輸入不是 console（例如導向檔案）時不等。
-
-    伺服器跑的時候按過的鍵還留在 console 的緩衝區：先丟掉，否則一停下來就被它們關掉（和啟動器相同）。
-    """
     print("按任意鍵關閉...", flush=True)
     if sys.platform == "win32" and sys.stdin is not None and sys.stdin.isatty():
         import msvcrt
@@ -321,7 +242,6 @@ def provision(root: Path, run: Callable[..., int]) -> bool:
         return False
     remove_downloads(root)
     remove_static_libraries(root)
-    # 先寫標記再清快取（和啟動器相同）：清到一半時關掉視窗，下次啟動接著清就好，不會重新佈建
     provisioned_marker(root).write_text(datetime.now().isoformat(), encoding="utf-8")
     print("執行環境佈建完成。", flush=True)
     remove_uv_cache(root, run)
@@ -329,10 +249,6 @@ def provision(root: Path, run: Callable[..., int]) -> bool:
 
 
 def prefetch(root: Path, run: Callable[..., int]) -> bool:
-    """先下載 PyTorch（和啟動器相同）。停在這裡時印出怎麼辦，回傳 False；可以接著執行 uv 時回傳 True。
-
-    原因 prefetch_wheels.py 自己印在視窗裡，這裡只說下一步。
-    """
     code = run(prefetch_command(root), cwd=root)
     reason = "原因在上方的最後幾行"
     if code == PREFETCH_INTERRUPTED:
@@ -354,25 +270,16 @@ def prefetch(root: Path, run: Callable[..., int]) -> bool:
         print("防毒軟體攔下了下載的檔案時，請把這個資料夾加入防毒軟體的排除清單後再試。")
         return False
     if code not in (0, PREFETCH_FALLBACK):
-        # prefetch_wheels.py 自己出錯。預先下載只是讓中斷之後可以接著下載：做不到時照原本的方式
-        # 由 uv 下載，不讓首次佈建停在這裡（和啟動器相同）
         print(f"沒有預先下載 PyTorch（結束代碼 {exit_code_text(code)}），改由 uv 下載；"
               "這次中斷的話，PyTorch 要從頭下載。", flush=True)
     return True
 
 
 def remove_downloads(root: Path) -> None:
-    """刪掉預先下載的檔案（約 3.5 GB）。刪不掉（例如防毒軟體正在掃描）不影響啟動，下次啟動再刪。"""
     shutil.rmtree(downloads_dir(root), ignore_errors=True)
 
 
 def remove_uv_cache(root: Path, run: Callable[..., int]) -> None:
-    """佈建完清掉 uv 的下載快取，和啟動器的 RemoveUvCache 相同（#303）。
-
-    site-packages 裡的檔案是從快取硬連結過去的，清掉快取不影響裝好的套件。用 uv 自己清，不用
-    shutil.rmtree：快取裡的路徑比 site-packages 的長，超過 260 字元時隨包的 Python 刪不掉，uv 刪得掉。
-    沒有快取時不執行 uv；清不掉不影響啟動，下次啟動再清。
-    """
     if not uv_cache_dir(root).exists():
         return
     print("正在清掉首次佈建時暫存的檔案，請稍候。", flush=True)
@@ -388,21 +295,11 @@ def remove_uv_cache(root: Path, run: Callable[..., int]) -> None:
               "不影響使用，下次啟動再清。", flush=True)
 
 
-# ─── Microsoft Visual C++ 可轉散發套件（#304），和啟動器的 WarnVcRuntime 相同 ─────────────
-# torch 從 System32 載入 msvcp140.dll 等 DLL，免安裝版只附 vcruntime140*.dll。缺了伺服器照樣起得來、
-# Gemini 照樣能用，只有本機轉錄不能用，所以只提示、不擋。伺服器啟動時才第一次載入 torch：首次佈建
-# 之前就說，使用者趁下載時裝好，就不必重新開啟。每台電腦都查：本機轉錄用顯卡或 CPU 都要載入 torch
-# （#412；以前沒有 NVIDIA 驅動時不說，那時本機只能用顯卡）。
-
-
 def system_folder() -> Path:
-    """System32。隨包的 Python 是 64 位元，不會被轉到 SysWOW64。"""
     return Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 
 
 def file_version(path: Path) -> tuple[int, int] | None:
-    """Windows 檔案的「檔案版本」的主、次版號（例如 msvcp140.dll 的 14.44）；不是 Windows 或讀不到
-    時是 None。和 weights.py 的 _file_version 相同（只用標準函式庫，這時還沒佈建，不能 import 後端）。"""
     if sys.platform != "win32":
         return None
     import ctypes
@@ -428,7 +325,6 @@ def file_version(path: Path) -> tuple[int, int] | None:
 
 def vc_runtime_problem(system: Path,
                        version: Callable[[Path], tuple[int, int] | None] = file_version) -> str | None:
-    """給使用者看的原因；都沒問題時是 None。讀不到版本時不當成太舊。"""
     if not all((system / dll).is_file() for dll in VC_RUNTIME_DLLS):
         return "這台電腦沒有 Microsoft Visual C++ 可轉散發套件"
     current = version(system / VC_RUNTIME_DLLS[0])
@@ -440,8 +336,6 @@ def vc_runtime_problem(system: Path,
 
 
 def check_vc_runtime() -> str | None:
-    """這台電腦的 vc_runtime_problem；Windows 以外的平台不查（只有開發時的測試會在那裡執行）。
-    查的時候出錯（例如沒有權限讀）就不提示：只是提示，不能因此擋住啟動（和啟動器相同）。"""
     if sys.platform != "win32":
         return None
     try:
@@ -461,10 +355,6 @@ def warn_vc_runtime(problem: str) -> None:
 
 
 def stop_with_this_process(pid: int) -> Callable[[], None] | None:
-    """把行程 pid 放進「關閉時結束全部」的 Job Object，和啟動器相同：start.py 被結束（例如在工作
-    管理員只結束它）時系統關掉這個 handle，伺服器跟著結束。否則伺服器留著跑、單一實例卻已讓出，
-    下一個 start.bat 會把它正在轉錄的任務記成失敗（#267 實測）。回傳關閉 handle 的函式；
-    Windows 以外的平台或建立失敗時回傳 None，照樣啟動（啟動器也是）。"""
     if sys.platform != "win32":
         return None
     import ctypes
@@ -483,7 +373,7 @@ def stop_with_this_process(pid: int) -> Callable[[], None] | None:
 
     class ExtendedLimit(ctypes.Structure):
         _fields_ = [("BasicLimitInformation", BasicLimit),
-                    ("IoInfo", ctypes.c_uint64 * 6),  # IO_COUNTERS
+                    ("IoInfo", ctypes.c_uint64 * 6),
                     ("ProcessMemoryLimit", ctypes.c_size_t),
                     ("JobMemoryLimit", ctypes.c_size_t),
                     ("PeakProcessMemoryUsed", ctypes.c_size_t),
@@ -524,7 +414,6 @@ def stop_with_this_process(pid: int) -> Callable[[], None] | None:
 
 
 def run_server(root: Path, port: int) -> int:
-    """啟動伺服器並等它結束；回傳結束代碼。按 Ctrl+C 時伺服器也收到，等它自己收尾，回傳 0。"""
     env = {**os.environ, **server_env(root)}
     proc = subprocess.Popen(server_command(root, port), cwd=root / "backend", env=env)
     close_job = stop_with_this_process(proc.pid)
@@ -538,7 +427,7 @@ def run_server(root: Path, port: int) -> int:
                 interrupted = True
     finally:
         if close_job is not None:
-            close_job()  # 伺服器已經結束；沒結束（start.py 出了例外）時也一併結束它
+            close_job()
     return 0 if interrupted else code
 
 
@@ -574,7 +463,6 @@ def main(argv: Sequence[str], root: Path = ROOT, *,
     try:
         started = _start(root, port, run, serve, vc_problem or check_vc_runtime)
     finally:
-        # 先讓出單一實例再停下來等按鍵：視窗還停著時再雙擊，可以直接重新啟動（和啟動器相同）
         try:
             url_file(root).unlink(missing_ok=True)
         except OSError:
@@ -588,20 +476,17 @@ def main(argv: Sequence[str], root: Path = ROOT, *,
 
 def _start(root: Path, port: int, run: Callable[..., int],
            serve: Callable[[Path, int], int], vc_problem: Callable[[], str | None]) -> bool:
-    """第一次執行時佈建，再啟動伺服器並等它結束；失敗時印出原因，回傳 False。"""
     problem = vc_problem()
     if problem is not None:
         warn_vc_runtime(problem)
     if provisioned_marker(root).exists():
-        remove_downloads(root)  # 上次佈建成功、但刪不掉時再刪一次（和啟動器相同）
-        remove_static_libraries(root)  # 每次啟動補刪，和啟動器相同
-        remove_uv_cache(root, run)  # 上次沒清完時接著清（和啟動器相同）
+        remove_downloads(root)
+        remove_static_libraries(root)
+        remove_uv_cache(root, run)
     else:
         if not provision(root, run):
             return False
         if problem is not None:
-            # 佈建前提示過、佈建完再查一次：還沒裝就再說一次（uv 的輸出把前一次推上去了），
-            # 裝好了就說一聲（和啟動器的 RecheckVcRuntime 相同）
             problem = vc_problem()
             if problem is None:
                 print("已經裝好 Microsoft Visual C++ 可轉散發套件。", flush=True)
@@ -627,7 +512,6 @@ def _start(root: Path, port: int, run: Callable[..., int],
 
 
 def entry(argv: Sequence[str]) -> int:
-    """start.bat 執行的入口：沒料到的例外也印出來並停下來，視窗才不會一閃就關掉。"""
     try:
         return main(argv)
     except Exception:

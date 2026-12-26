@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { downloadProgress, formatWeightsSize } from './weightsDownload.js';
 
-// 預設模型的兩份權重在釘住的版本合計 3,680,402,102 位元組，下載按鈕寫「~3.7 GB」
 const DEFAULT_TOTAL = 3_680_402_102;
 
 describe('formatWeightsSize：和下載按鈕一樣用十進位的 GB', () => {

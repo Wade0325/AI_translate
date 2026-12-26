@@ -1,25 +1,3 @@
-"""比對基準與這個 PR 的轉錄環境（#276）。
-
-同一台電腦、同一套環境重跑本機轉錄，輸出逐位元組相同（#84），所以環境相同時，錯字率的差異才是改動
-造成的；換了顯卡、驅動、套件版本或模型權重，舊的基準就不能用（docs/adr/0009）。``summary`` 用這裡比對
-兩邊的 manifest（``transcribe`` 寫的，環境由 ``backend/app/services/environment_manifest.py`` 記錄），
-有一項不能直接比就不下回歸判定，提醒先重建基準。
-
-逐項比對：模型（供應商與模型）、顯卡（名稱與顯存）、驅動、用 CPU 轉錄時的 CPU（型號、執行緒數、精度與單次長度，
-#406）、套件版本、模型權重的 revision 與設定。manifest 沒有記 CPU（用顯卡，或加上裝置之前的 manifest）時沒有 CPU
-這一項，舊的顯卡基準照樣能比。
-
-- 評測集的每個音檔各有一份 manifest，同一邊的每一份也要相同：基準分兩天跑、中間更新了驅動，一樣不能比。
-- 沒有記錄或讀不到的項目（例如舊的 manifest 沒有驅動）當成不能比：確認不了相同，就不下判定。
-- commit 不比相同：基準是 main 的結果，PR 是自己的 commit。改成檢查兩邊各只有一個 commit、都沒有沒
-  commit 的改動，而且基準的 commit 在這個 PR 的歷史裡；PR 落後 main 時，兩邊的差異就不只這個 PR 的改動。
-- 語言不比：評測集本來就有中文也有日文的音檔，同一個音檔兩邊的語言不同由 summary 另外排除。
-- ``CUDA_VISIBLE_DEVICES`` 不比：它選的是哪一張卡，那張卡的名稱與顯存已經比了。
-
-只輸出版本、名稱、雜湊與設定的數值，可以貼進 PR；從本機檔案安裝的套件只寫檔名，不寫路徑（路徑常帶著
-帳號名稱）。
-"""
-
 from __future__ import annotations
 
 import json
@@ -34,7 +12,6 @@ from .cli import REPO_ROOT
 
 ENVIRONMENT_REMEDY = ("先在目前的環境用 main 重建基準，再重跑評測。差異如果正是這個 PR 的改動（例如升級套件、"
                       "換模型權重的 revision 或改設定的預設值），重建基準也消不掉，交給使用者決定")
-"""環境不同時該怎麼做；commit 的問題各有自己的做法（:attr:`Item.remedy`）。"""
 
 _COMMIT = re.compile(r"[0-9a-f]{7,64}")
 
@@ -43,27 +20,16 @@ IsAncestor = Callable[[str, str], bool | None]
 
 @dataclass(frozen=True)
 class _Value:
-    """一份 manifest 裡的一項：``key`` 拿來比，``text`` 給人看。``key`` 是 None 時確認不了（沒有記錄或讀不到）。"""
-
     key: str | None
     text: str
 
 
 _UNRECORDED = _Value(None, "沒有記錄")
 _ABSENT = _Value("\0absent", "沒有")
-"""manifest 記了這一類（例如設定），但沒有這一項：多半是一邊的程式新增或拿掉了它。"""
 
 
 @dataclass(frozen=True)
 class Item:
-    """環境比對表的一列。
-
-    Attributes:
-        result: 比對欄的文字：相同、不同，或不能比的原因。
-        ok: 這一項可以直接比。
-        remedy: 不能比時該怎麼做；環境的項目共用 :data:`ENVIRONMENT_REMEDY`，這裡是 None。
-    """
-
     name: str
     base: str
     head: str
@@ -87,11 +53,6 @@ class Comparison:
 
 def compare(base: Sequence[dict[str, Any]], head: Sequence[dict[str, Any]], *,
             is_ancestor: IsAncestor | None = None) -> Comparison:
-    """比對基準的 manifest（``base``）與這個 PR 的（``head``），評測集的每個音檔一份，兩邊都至少一份。
-
-    ``is_ancestor(基準的 commit, 這個 PR 的 commit)`` 回答基準在不在這個 PR 的歷史裡，預設問 git
-    （:func:`git_is_ancestor`）。
-    """
     if not base or not head:
         raise ValueError("兩邊都要至少一份 manifest")
     items = [_commit(base, head, is_ancestor or git_is_ancestor)]
@@ -105,8 +66,6 @@ def compare(base: Sequence[dict[str, Any]], head: Sequence[dict[str, Any]], *,
 
 
 def git_is_ancestor(base: str, head: str, repo: Path = REPO_ROOT) -> bool | None:
-    """``base`` 在不在 ``head`` 的歷史裡（同一個 commit 也算）；不像 commit、git 找不到其中一個 commit
-    或執行不了時是 None。"""
     if not (_COMMIT.fullmatch(base) and _COMMIT.fullmatch(head)):
         return None
     try:
@@ -118,7 +77,6 @@ def git_is_ancestor(base: str, head: str, repo: Path = REPO_ROOT) -> bool | None
 
 
 def render(comparison: Comparison) -> str:
-    """環境比對的 Markdown：每一項一列，最後是不能比的項目該怎麼做。"""
     out = ["### 環境比對", "",
            "基準與這個 PR 要在同一台電腦、同一套環境轉錄，錯字率的差異才是改動造成的（docs/adr/0009）；"
            "有一項不能比就不下回歸判定。commit 不比相同，只確認基準在這個 PR 的歷史裡。", "",
@@ -209,7 +167,6 @@ def _commit_text(commit: str | None, dirty: bool | None) -> str:
 
 
 def _leaves(manifest: dict[str, Any]) -> Iterator[tuple[str, _Value]]:
-    """一份 manifest 裡要比的每一項（名稱，值），照表格的順序。"""
     request = manifest.get("request")
     if isinstance(request, dict) and request.get("provider") and request.get("model"):
         provider, model = str(request["provider"]), str(request["model"])
@@ -250,7 +207,6 @@ def _leaves(manifest: dict[str, Any]) -> Iterator[tuple[str, _Value]]:
 
 def _category(environment: dict[str, Any], field: str, label: str,
               value: Callable[[Any], _Value]) -> Iterator[tuple[str, _Value]]:
-    """一類有好幾項的環境（套件、模型權重、設定）：每一項一列；這份 manifest 沒記這一類時只給一列「沒有記錄」。"""
     entries = environment.get(field)
     if not isinstance(entries, dict):
         yield label, _UNRECORDED
@@ -265,7 +221,6 @@ def _package(entry: Any) -> _Value:
     version, source = entry.get("version"), entry.get("source")
     text = str(version) if version else "沒有安裝"
     if source:
-        # 從本機檔案安裝時只寫檔名：路徑常帶著帳號名稱，摘要要貼進 PR
         shown = str(source).rstrip("/").rsplit("/", 1)[-1] if str(source).startswith("file:") else source
         text += f"（{shown}）"
     return _Value(_key({"version": version, "source": source}), text)

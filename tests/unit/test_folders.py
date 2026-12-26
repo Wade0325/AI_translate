@@ -1,9 +1,3 @@
-"""tools/folders.py：資料夾分類。git 的 pre-commit、pre-push 與 CI 照它擋不該上傳的檔案。
-
-最要緊的性質：使用者的音檔、機密、資料庫與只留本機的資料夾，不管放在哪一層、哪一個 commit 加進來
-（後來的 commit 刪掉也算），都擋得下；還沒分類的資料夾也擋。分類直接測 problem()；從 git 取檔案清單
-的部分在暫存的 repo 裡測；pre-push 的 hook 在暫存的 repo 裡真的 push 一次。
-"""
 import io
 import shutil
 import subprocess
@@ -17,9 +11,6 @@ from tools import folders, portable_zip
 
 ROOT = Path(__file__).resolve().parents[2]
 ZERO = "0" * 40
-
-
-# ── 分類 ──────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("path", [
@@ -45,12 +36,10 @@ def test_files_in_upload_folders_pass(path):
 
 
 @pytest.mark.parametrize("path, reason", [
-    # 音檔與影片：放在哪一層都擋，副檔名不分大小寫
     ("tests/audio_input/會議錄音.m4a", "音檔或影片"),
     ("docs/demo.MP4", "音檔或影片"),
     ("backend/app/sample.wav", "音檔或影片"),
     ("pr-assets/screen.webm", "音檔或影片"),
-    # 機密、資料庫、日誌與個人設定
     (".env", "環境變數檔"),
     ("backend/.env", "環境變數檔"),
     ("frontend/.env.local", "環境變數檔"),
@@ -59,7 +48,6 @@ def test_files_in_upload_folders_pass(path):
     ("backend/app.log", "日誌"),
     (".claude/settings.local.json", "個人設定"),
     ("backend/.claude/settings.local.json", "個人設定"),
-    # 只留本機的資料夾
     ("data/settings.json", "data/ 只留本機"),
     ("models/hf_cache/config.json", "models/ 只留本機"),
     ("build/Mimiji-ci-win64.zip", "build/ 只留本機"),
@@ -67,16 +55,14 @@ def test_files_in_upload_folders_pass(path):
     ("tests/audio_input/notes.txt", "tests/audio_input/ 只留本機"),
     ("frontend/dist/index.html", "frontend/dist/ 只留本機"),
     (".claude/worktrees/x/README.md", ".claude/worktrees/ 只留本機"),
-    # 在哪一層都只留本機的資料夾
     ("backend/temp_uploads/x.txt", "temp_uploads/ 只留本機"),
     ("backend/app/__pycache__/x.cpython-311.pyc", "__pycache__/ 只留本機"),
     ("frontend/node_modules/react/index.js", "node_modules/ 只留本機"),
     ("backend/.venv/pyvenv.cfg", ".venv/ 只留本機"),
-    # 還沒分類
     ("scripts/run.py", "scripts/ 還沒分類"),
-    ("Backend/main.py", "Backend/ 還沒分類"),  # 大小寫不同就是另一個資料夾
+    ("Backend/main.py", "Backend/ 還沒分類"),
     ("notes.txt", "根目錄的檔案，還沒分類"),
-    ("01-transcribe.png", "根目錄的檔案，還沒分類"),  # PR 的截圖放在 pr-assets/ 底下
+    ("01-transcribe.png", "根目錄的檔案，還沒分類"),
 ])
 def test_local_and_unclassified_files_are_blocked(path, reason):
     assert reason in (folders.problem(path) or "")
@@ -92,20 +78,15 @@ def test_every_classified_entry_is_where_the_table_says():
 
 
 def test_every_format_the_app_accepts_is_blocked():
-    # 轉錄頁收的音檔與影片（backend/app/core/upload_formats.py）就是使用者的錄音
     missing = [f.extension for f in UPLOAD_FORMATS if f.extension not in folders.MEDIA_SUFFIXES]
     assert missing == [], f"tools/folders.py 的 MEDIA_SUFFIXES 少了轉錄頁收的格式：{missing}"
 
 
 def test_runtime_data_kept_out_of_the_portable_build_is_blocked_too():
-    # 免安裝版不能打包的執行期資料（tools/portable_zip.py），一樣不能上傳
     assert set(portable_zip.RUNTIME_DIRS) <= set(folders.LOCAL_DIR_NAMES)
     assert set(portable_zip.DEV_DIRS) <= set(folders.LOCAL_DIR_NAMES)
     assert set(portable_zip.SQLITE_SUFFIXES) <= set(folders.DATABASE_SUFFIXES)
     assert [p for p in portable_zip.PLANTED if folders.problem(p) is None] == []
-
-
-# ── 從 git 取檔案清單 ────────────────────────────────────────────────────────
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -116,7 +97,6 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _commit(repo: Path, files: dict[str, str] | None = None, *, remove: tuple[str, ...] = ()) -> str:
-    """加進或改寫 files、刪掉 remove 之後 commit，回傳 commit 的 SHA。"""
     files = files or {}
     for path, text in files.items():
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
@@ -131,7 +111,6 @@ def _commit(repo: Path, files: dict[str, str] | None = None, *, remove: tuple[st
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
-    """暫存的 repo，folders 的 ROOT 指向它；main 的第一個 commit 已經推過（在 origin/main）。"""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -142,7 +121,6 @@ def repo(tmp_path, monkeypatch):
 
 
 def _push(*lines: str) -> int:
-    """照 git 給 pre-push 的格式（每行本機 ref、本機 SHA、遠端 ref、遠端 SHA）呼叫 push。"""
     return folders.main(["push"], stdin=io.StringIO("".join(f"{line}\n" for line in lines)))
 
 
@@ -161,12 +139,11 @@ class TestIndex:
         assert "git rm --cached" in out
 
     def test_checks_files_already_in_the_repo_too(self, repo, capsys):
-        # 下一個 commit 的全部檔案都要可以上傳，例如比資料夾分類早加進來、還沒分類的資料夾
         _commit(repo, {"scripts/run.py": "x"})
         assert folders.main([]) == 1
         out = capsys.readouterr().out
         assert "scripts/ 還沒分類" in out
-        assert "UPLOAD_FOLDERS" in out  # 還沒分類時才附上分類的方法
+        assert "UPLOAD_FOLDERS" in out
 
     def test_passes_when_everything_is_classified(self, repo, capsys):
         (repo / "backend").mkdir()
@@ -201,7 +178,6 @@ class TestPush:
         assert _push(f"refs/heads/main {head} refs/heads/main {base}") == 1
 
     def test_skips_commits_a_remote_already_has(self, repo):
-        # 推過的 commit 不再檢查，例如資料夾分類上線前就在 main 上的歷史
         old = _commit(repo, {"lab/notes.md": "x"})
         _git(repo, "update-ref", "refs/remotes/origin/old", old)
         head = _commit(repo, {"backend/main.py": "x"})
@@ -234,7 +210,7 @@ class TestCommits:
         assert folders.main(["commits", base, head]) == 1
         out = capsys.readouterr().out
         assert "tests/audio_input/rec.m4a" in out
-        assert "撤銷" in out  # 已經推上 GitHub：機密要換新的
+        assert "撤銷" in out
 
     def test_passes_when_every_commit_is_clean(self, repo):
         base = _git(repo, "rev-parse", "HEAD")
@@ -250,9 +226,6 @@ def test_unknown_command_is_a_usage_error():
     assert folders.main(["bogus"]) == 2
 
 
-# ── git 的 hook ─────────────────────────────────────────────────────────────
-
-
 def test_every_hook_is_executable_in_git():
     # Linux 與 macOS 上，git 不執行沒有執行權限的 hook，只印一行提示就放行
     listed = subprocess.run(["git", "ls-files", "-s", "--", ".githooks"], cwd=ROOT, check=True,
@@ -263,13 +236,11 @@ def test_every_hook_is_executable_in_git():
 
 
 def _git_push(work: Path) -> tuple[int, str]:
-    """git push origin main 的結束碼與輸出。hook 的輸出用系統碼頁寫，不一定是 UTF-8。"""
     pushed = subprocess.run(["git", "push", "origin", "main"], cwd=work, capture_output=True)
     return pushed.returncode, (pushed.stdout + pushed.stderr).decode("utf-8", errors="replace")
 
 
 def test_pre_push_hook_stops_the_push(tmp_path):
-    """真的 push 一次：hook 接上 tools/folders.py，擋下時遠端收不到任何東西。"""
     remote = tmp_path / "remote.git"
     work = tmp_path / "work"
     _git(tmp_path, "init", "-q", "--bare", str(remote))
@@ -277,8 +248,7 @@ def test_pre_push_hook_stops_the_push(tmp_path):
     for name in (".githooks/pre-push", "tools/folders.py"):
         (work / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, work / name)
-    (work / ".githooks" / "pre-push").chmod(0o755)  # 沒有執行權限的 hook，Linux 上的 git 不執行
-    # hook 用 backend/.venv 裡的直譯器：放一個轉給跑測試的直譯器的 sh 腳本
+    (work / ".githooks" / "pre-push").chmod(0o755)
     python = work / "backend" / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n',

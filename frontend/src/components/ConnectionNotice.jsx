@@ -4,11 +4,6 @@ import { describeConnection } from "@/utils/connectionLoss"
 
 const { Text } = Typography
 
-/**
- * 送出任務之後連線斷了（轉錄頁的檔案卡用）：原因與下一步，連不上伺服器時另附前往查看的連結。
- * connection 是檔案卡記下的連線狀況（utils/connectionLoss.js 的 CONNECTION）。任務可能還在跑，
- * 所以用提醒的顏色，不用失敗的紅色。
- */
 export function ConnectionNotice({ connection }) {
     const shown = describeConnection(connection)
     if (!shown) return null

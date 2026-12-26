@@ -2,7 +2,6 @@ import { Dropdown } from "antd"
 import { ChevronDown } from "lucide-react"
 import { choiceLabel, sentence, speakerChoices, speakerText } from "@/utils/speakers"
 
-/** 說話者編號（S0、S1…）的顏色：照編號輪流用，同一位說話者在整份裡顏色不變。 */
 const SPEAKER_COLORS = ["#2dd4a8", "#d4a72d", "#47b8d4", "#e07a9f", "#8b5cf6", "#e0884f", "#7fc97f", "#c9c95c"]
 
 function speakerColor(speaker) {
@@ -27,8 +26,6 @@ const BUTTON_STYLE = {
 }
 
 /**
- * 說話者那一格的提示：取了名字的說話者另外寫出它的說話者編號。
- *
  * @param {string | null} speaker
  * @param {import("@/utils/speakers").SpeakerNames} names
  */
@@ -38,20 +35,11 @@ function buttonTitle(speaker, names) {
 }
 
 /**
- * 這個任務每位說話者的片段數、新的說話者編號（#354）與說話者名稱（#359）：片段列的說話者選單用。
- *
  * @typedef {{ speakers: string[], counts: Map<string | null, number>, nextSpeaker: string,
  *   names: import("@/utils/speakers").SpeakerNames }} SpeakerInfo
  */
 
 /**
- * 片段列的說話者（#354）：點開是選單，可以把這個片段改成現有的另一位或新的說話者；這位說話者（或沒有說話者）
- * 的片段不只一個時，另外可以把它們全部換成另一位，一次操作，可以整批復原。
- *
- * 取了說話者名稱的說話者寫名稱（#359）。選單最上面是「替 S0 取名字」（取了名字的是「改 S0 的名字」），交給
- * actions.startRenaming 打開取名字的對話框；對話框放在校正頁，不放在這一列：列表只畫看得到的列，這一列被捲走時
- * 對話框才不會跟著不見。沒有說話者的片段不能取名字。
- *
  * @param {{
  *   segKey: string,
  *   speaker: string | null,

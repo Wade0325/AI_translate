@@ -1,13 +1,3 @@
-"""執行模式的行程內轉接器（免安裝模式）。
-
-- 派送：:class:`~app.runtime.executor.LocalExecutor` 的執行緒池取代 Celery worker
-- 狀態廣播：行程內 bus，worker 執行緒的訊息經 ``call_soon_threadsafe`` 丟進
-  每個訂閱者 event loop 的 :class:`asyncio.Queue`，取代 Redis pub/sub
-- 取消旗標：記憶體 + Lock；全部在同一行程內，行程生命週期即旗標生命週期
-
-不 import celery / redis / gevent，免安裝版因此不需要這些套件。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -29,15 +19,12 @@ class InProcessRunMode:
         self._cancel_flags: set[str] = set()
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = []
 
-    # ── 派送與控制 ────────────────────────────────────────────────
     def submit_transcription(self, task_id: str, task_params_dict: dict, queue: str) -> None:
         from app.tasks.transcribe_core import abandon_transcription, run_transcription
 
         def abandoned(revoked: bool) -> None:
-            # 在佇列中被撤銷、或關閉時還在排隊：任務不會執行，照樣收尾
             abandon_transcription(task_params_dict, task_id, cancelled=revoked)
 
-        # 不重試整個任務：暫時錯誤在分段轉錄裡重試出錯的那一段，和 Docker 模式相同
         self._executor.submit(
             run_transcription,
             args=(task_params_dict, task_id),
@@ -52,10 +39,8 @@ class InProcessRunMode:
         task_id = str(uuid.uuid4())
 
         def abandoned(revoked: bool) -> None:
-            # 關閉時還在排隊：批次不會執行，每個檔案照樣收尾。批次沒有撤銷的入口，revoked 一定是 False
             abandon_batch(task_params_dict)
 
-        # 不重試整個批次：暫時錯誤在批次裡重做出錯的那一步，和 Docker 模式相同
         self._executor.submit(
             run_batch,
             args=(task_params_dict, task_id),
@@ -80,7 +65,6 @@ class InProcessRunMode:
                               on_abandoned=lambda _revoked: organizer.abandon(minutes_id))
 
     def revoke(self, task_id: str, terminate: bool = False) -> None:
-        # 執行緒無法強制終止，terminate 不適用
         self._executor.revoke(task_id)
 
     def is_alive(self, task_id: str) -> Optional[bool]:
@@ -88,9 +72,7 @@ class InProcessRunMode:
             return None
         return self._executor.is_alive(task_id)
 
-    # ── 狀態廣播 ──────────────────────────────────────────────────
     def publish(self, message: dict) -> None:
-        # JSON round-trip：與 Redis 路徑相同的序列化語意（datetime 等統一轉字串）
         payload = json.loads(json.dumps(message, default=str, ensure_ascii=False))
         with self._lock:
             subscribers = list(self._subscribers)
@@ -101,7 +83,6 @@ class InProcessRunMode:
             try:
                 loop.call_soon_threadsafe(queue.put_nowait, payload)
             except RuntimeError:
-                # event loop 已關閉（應用程式 shutdown 中）
                 logger.warning("event loop 已關閉，狀態訊息未送出")
 
     async def subscribe(self) -> AsyncIterator[dict]:
@@ -117,7 +98,6 @@ class InProcessRunMode:
             with self._lock:
                 self._subscribers.remove(subscriber)
 
-    # ── 取消旗標 ──────────────────────────────────────────────────
     def request_cancel(self, task_id: str) -> None:
         with self._lock:
             self._cancel_flags.add(task_id)
@@ -130,7 +110,5 @@ class InProcessRunMode:
         with self._lock:
             self._cancel_flags.discard(task_id)
 
-    # ── 生命週期 ──────────────────────────────────────────────────
     def close(self, wait: bool = False) -> None:
-        """``wait=True`` 等執行中的任務結束（測試收尾用）；關閉應用程式時不等。"""
         self._executor.shutdown(wait=wait)

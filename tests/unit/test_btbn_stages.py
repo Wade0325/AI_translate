@@ -1,8 +1,3 @@
-"""tools/btbn_stages.py：照 BtbN 的 generate.sh 算出 win64、lgpl、9.0 這個 build 建了哪些函式庫（#274）。
-
-用自己寫的小 scripts.d 測解析的規則；真的 BtbN 腳本由 python -m tools.third_party_licenses 產生清單時
-解析，並以 THIRD_PARTY_NOTICES.txt 記的 configure 參數交叉檢查。
-"""
 import pytest
 
 from tools import btbn_stages
@@ -23,7 +18,6 @@ def script(*, repo="https://example.com/x.git", commit="c" * 40, enabled="return
 
 
 def tree(**stages: str) -> dict[str, str]:
-    """{"50_aom": 內容} → {"scripts.d/50-aom.sh": 內容}；名稱裡的 __ 是資料夾。"""
     files = {"scripts.d/15-base.sh": 'SCRIPT_SKIP="1"\n\nffbuild_depends() {\n    return 0\n}\n'}
     for key, text in stages.items():
         path = "/".join(part.replace("_", "-", 1) for part in key.split("__"))
@@ -91,7 +85,6 @@ class TestStages:
         assert scripts.stages() == []
 
     def test_folder_stage_needs_its_last_script(self):
-        # 資料夾 stage：最後一個腳本成立才建；裡面每個腳本再各自看 ffbuild_enabled
         scripts = Scripts(tree(
             **{"50_curl__40_psl": script(repo="https://example.com/psl.git"),
                "50_curl__50_curl": script(enabled="(( $(ffbuild_ffver) <= 900 )) && return -1\n    return 0"),
@@ -159,5 +152,4 @@ class TestStages:
 
 
 def test_build_is_win64_lgpl_9_0():
-    # 和 build_release.ps1 的 $FfmpegAsset（…-win64-lgpl-9.0.zip）一致
     assert (btbn_stages.TARGET, btbn_stages.VARIANT, btbn_stages.ADDINS_STR) == ("win64", "lgpl", "9.0")

@@ -18,10 +18,8 @@ import { batchDisplayStatus, isBatchFailed, isBatchInterrupted, isBatchProcessin
 
 const { Text } = Typography
 
-// 批次紀錄本身的狀態，屬於批次的狀態機（backend/app/core/batch_state.py），和任務狀態清單是兩回事（COMPLETED 只是同名）；
-// 取回後逐檔結果的 status 才是任務狀態，用 TASK_STATUS 比對。UPLOADING_DEAD 與 INTERRUPTED 是停住的批次只在畫面上
-// 用的名稱（batchDisplayStatus）。notice 是狀態旁邊的說明；後端給「恢復」的批次（GET /batch/tasks 的 recoverable）
-// 改用 recoverNotice
+// 批次紀錄本身的狀態，屬於批次的狀態機（backend/app/core/batch_state.py），
+// 和任務狀態清單是兩回事（COMPLETED 只是同名）
 const statusConfig = {
     POLLING: { icon: Loader2, color: "#d4a72d", label: "Gemini 處理中", spin: true },
     UPLOADING: { icon: Loader2, color: "#47b8d4", label: "上傳中", spin: true },
@@ -213,7 +211,6 @@ export default function TaskCard({
                                 <Text ellipsis style={{ display: "block", fontSize: 12, color: "#e8e8e8" }}>
                                     {file.original_filename}
                                 </Text>
-                                {/* 完成了，轉錄結果卻可能少了一段（#257）：滑過去看下一步 */}
                                 {file.status === TASK_STATUS.COMPLETED && (
                                     <TailLossSummary
                                         seconds={file.result?.tail_loss_from_seconds}

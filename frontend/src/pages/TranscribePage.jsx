@@ -36,10 +36,8 @@ const selectStyle = {
     fontSize: 12,
 }
 
-// 原生的選單照最長的選項撐寬：裝置選單停用的那幾列接著寫原因（例如 Intel 顯卡，#407），比顯卡的名稱長很多。所以寬度跟著
-// 選著的那一項（field-sizing: content，#402）：沒有顯卡的筆電選著 CPU 時選單很窄，1280 寬時同一列放得下其他選單與按鈕；
-// 打開時每一列照樣寫全。不支援的瀏覽器照最長的選項撐寬，最寬 360 px。視窗窄時跟著所在那一欄縮窄，不超出卡片（那一欄的
-// minWidth）
+// 原生的選單照最長的選項撐寬，所以寬度跟著選著的那一項（field-sizing: content，#402）。
+// 不支援的瀏覽器照最長的選項撐寬，最寬 360 px。
 const deviceSelectStyle = { ...selectStyle, maxWidth: 360, textOverflow: "ellipsis", fieldSizing: "content" }
 
 export default function TranscribePage() {
@@ -85,11 +83,8 @@ export default function TranscribePage() {
 
     const { handleEditProvider, handleEditProviderParams, handleTestProvider } = useModelManager()
     const modeNote = processingModeNote(supports)
-    // 選本機時先問這台電腦能不能轉錄：不能就寫出原因、停用 Start，由使用者自己改用 Gemini（#11）。
-    // 能轉錄時列出裝置選單（#406），顯卡記憶體的提示跟著所選的那張顯卡
     const readiness = readinessView(localReadiness, device)
     const devices = deviceOptions(localReadiness)
-    // 每次進到轉錄頁、換模型時重問：在設定頁下載完模型權重，回來就看得到（答案留在 context，重問的期間照舊顯示）。
     // 開發模式的 StrictMode 把掛載時的 effect 跑兩次，同一次進頁只問一次
     const checkedWith = useRef(null)
     useEffect(() => {
@@ -105,7 +100,6 @@ export default function TranscribePage() {
     const [vadTestingUid, setVadTestingUid] = useState(null)
     const [vadModalOpen, setVadModalOpen] = useState(false)
     const [vadResult, setVadResult] = useState(null)
-    // 去靜音與切點預覽是開發者工具（#13 Q6）：後端設定 DEV_TOOLS 開了才顯示；問不到時當成沒開
     const [vadPreviewEnabled, setVadPreviewEnabled] = useState(false)
     const fileInputRef = useRef(null)
 
@@ -115,7 +109,6 @@ export default function TranscribePage() {
             .catch((err) => console.error("查詢開發者工具是否開啟失敗:", err))
     }, [])
 
-    // 「編輯參數」改的是供應商的提示詞範本，和設定頁同一條規則：供應商的模型都不吃提示詞才停用
     const promptTemplateDisabledReason = providerPromptDisabledReason(providerList, provider)
 
     const [globalConfig, setGlobalConfig] = useState({
@@ -262,7 +255,6 @@ export default function TranscribePage() {
                 styles={{ body: { padding: "12px 16px" } }}
             >
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16 }}>
-                    {/* 先選供應商，模型選單只列這個供應商的模型 */}
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                         <Text style={{ fontSize: 11, color: "#8888a8" }}>供應商</Text>
                         <select
@@ -307,11 +299,9 @@ export default function TranscribePage() {
                             </Space>
                         )}
                     </div>
-                    {/* 本機的裝置（#406）：這台電腦的顯卡與 CPU，用不了的停用並寫原因；Docker 模式不列（#402 Q14） */}
                     {devices.length > 0 && (
                         <>
                             <div style={{ height: 32, width: 1, background: "#3a3a5c" }} />
-                            {/* minWidth 0：視窗窄時這一欄可以比選單本來的寬度窄，選單跟著這一欄縮窄，不超出卡片 */}
                             <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                                 <Text style={{ fontSize: 11, color: "#8888a8" }}>裝置</Text>
                                 <select
@@ -364,7 +354,6 @@ export default function TranscribePage() {
                     </div>
                     <div style={{ flex: 1 }} />
                     <Space size={6}>
-                        {/* 和設定頁的金鑰欄位一樣，只有要金鑰的供應商才有（照供應商清單，本機不用） */}
                         {requiresApiKey(providerList, provider) && (
                             <Button size="small" onClick={() => handleEditProvider(provider)}>
                                 編輯 API
@@ -379,7 +368,6 @@ export default function TranscribePage() {
                                 編輯參數
                             </Button>
                         </ReasonTooltip>
-                        {/* 測模型選單上選的模型：本機要查的是這個模型的權重與選的裝置 */}
                         <Button size="small" disabled={!provider} onClick={() => handleTestProvider(provider, model, device)}>
                             測試 API
                         </Button>
@@ -394,9 +382,7 @@ export default function TranscribePage() {
                         />
                     </div>
                 )}
-                {/* 選 CPU 時說明比顯卡慢很多，正在用電池時建議接上電源（#410） */}
                 <CpuNotice readiness={localReadiness} device={device} />
-                {/* 選了會把音檔送出本機的供應商（Gemini）時，送出前就看得到（#231 Q6） */}
                 {uploadNotice(providerList, provider) && (
                     <div style={{ marginTop: 8 }}>
                         <UploadNotice notice={uploadNotice(providerList, provider)} />
@@ -457,19 +443,14 @@ export default function TranscribePage() {
                         key={file.uid}
                         config={{
                             id: file.uid,
-                            // 按「下載」時照它向下載端點拿轉錄結果（utils/transcriptDownload.js）；批次模式完成的檔案可能沒有
                             task_uuid: file.task_uuid,
                             name: file.name,
                             size: file.size ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : "",
                             language: file.language || globalConfig.language,
                             speakerCount: file.speakerCount ?? globalConfig.speakerCount,
-                            // 這個檔案自己的提示詞（每檔設定裡編輯的就是它）；清空就回到跟著全域
                             prompt: file.prompt ?? "",
                             followsGlobalPrompt: followsGlobalPrompt(file),
-                            // 這個檔案用的提示詞：自己的，沒有就是全域的
                             filePrompt: filePrompt(file, globalConfig.prompt),
-                            // 檔案卡顯示的補充說明：還沒送出的照送出時的規則算，已送出的顯示當初送出的；
-                            // 提示詞範本每次都送，不顯示在卡片上（utils/transcribeRequest.js）
                             promptToSend: promptToSend(file, globalConfig.prompt, supports),
                             sentPrompt: file.sentPrompt ?? null,
                             hasOverride: file.hasOverride || false,
@@ -480,11 +461,8 @@ export default function TranscribePage() {
                             cost: file.cost,
                             result: file.result,
                             failure: file.failure,
-                            // 可能掉尾的起點（utils/tailLoss.js）；沒有掉尾時是 null
                             tailLossFrom: file.tailLossFrom ?? null,
-                            // 送出之後連線斷了時的狀況（utils/connectionLoss.js），接回之後清掉
                             connection: file.connection ?? null,
-                            // 處理中的提示（utils/fileResult.js，例如可用的記憶體不夠時，#409）；沒有時是 null
                             progressNotice: file.progressNotice ?? null,
                             userSuppliedText: file.userSuppliedText,
                         }}
@@ -494,7 +472,6 @@ export default function TranscribePage() {
                         onPreview={handleOpenPreview}
                         onDownload={downloadFile}
                         onReprocess={handleReprocess}
-                        // 會送出使用者文稿時才有入口（#13 Q4）：所選的模型吃使用者文稿，而且不是批次（#66）
                         onAttachText={disabledReasons.userText ? undefined : handleAttachText}
                         onAttachTextFromFile={handleAttachTextFromFile}
                         onVadTest={vadPreviewEnabled && file.originFileObj ? handleVadTest : undefined}

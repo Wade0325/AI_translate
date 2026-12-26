@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { formatTokensTick } from './formatters';
 import { tokenAxisProps, tokenAxisTicks } from './tokenAxis';
 
-// 把 formatTokensTick 的標籤換回數字：「400」→ 400、「3.5k」→ 3,500、「15k」→ 15,000、「1.5M」→ 1,500,000
 function labelToTokens(label) {
   const match = /^(\d+)(?:\.(\d))?([kM]?)$/.exec(label);
   if (!match) throw new Error(`看不懂的標籤 ${label}`);
@@ -11,7 +10,6 @@ function labelToTokens(label) {
   return ((Number(whole) * 10 + Number(tenth)) * unitSize) / 10;
 }
 
-// 0 到 2,000 的每個整數；再往上每次乘 1.01 到 1 兆；加上換間距的邊界（5 格剛好裝滿 5 × 間距、多 1 就要換大一級）
 const SWEEP_MAXIMA = (() => {
   const maxima = [];
   for (let max = 0; max <= 2_000; max++) maxima.push(max);
@@ -42,7 +40,6 @@ describe('tokenAxisTicks：用量圖 Y 軸的 token 刻度', () => {
     expect(tokenAxisTicks(max)).toEqual([0, 1, 2, 3]);
   });
 
-  // Recharts 自己挑刻度時，這幾個最大值會挑出 10,500 → 11k、1,050,000 → 1.1M、1,950,000 → 2.0M（#160）
   it.each([13_500, 1_400_000, 2_600_000])('最大值 %s 的每個刻度，標籤換回數字就是刻度本身', (max) => {
     for (const tick of tokenAxisTicks(max)) {
       expect(labelToTokens(formatTokensTick(tick))).toBe(tick);
@@ -67,7 +64,6 @@ describe('tokenAxisTicks：用量圖 Y 軸的 token 刻度', () => {
       expect(ticks.length, caseLabel).toBeGreaterThanOrEqual(4);
       expect(ticks.length, caseLabel).toBeLessThanOrEqual(6);
       expect(ticks.at(-1), caseLabel).toBeGreaterThanOrEqual(max);
-      // 不多留一格空白；只有最大值小到湊不滿 4 個刻度時（0 到 2）例外
       if (max > 2) expect(ticks.at(-2), caseLabel).toBeLessThan(max);
     }
   });

@@ -1,8 +1,3 @@
-"""前端打包的 npm 套件清單（#274）：tools/npm_licenses.py 從 frontend/package-lock.json 產生。
-
-新增、移除或升級前端依賴而沒有重新產生清單時，這裡紅燈；重新產生要先 npm ci（授權全文從
-node_modules 讀），CI 的 python job 沒有 node_modules，所以這裡只比對清單，不讀 node_modules。
-"""
 import copy
 import json
 import re
@@ -45,8 +40,6 @@ class TestCommittedListing:
 
 
 class TestStaleListing:
-    """新增前端依賴而沒更新清單時變紅（#274 的驗收）。"""
-
     def test_new_dependency_without_regenerating_is_reported(self):
         lock = copy.deepcopy(_lock())
         lock["packages"]["node_modules/left-pad"] = {"version": "1.3.0", "license": "WTFPL"}
@@ -70,7 +63,6 @@ class TestStaleListing:
             "清單多了：jszip 3.10.1 (MIT OR GPL-3.0-or-later)"]
 
     def test_new_dev_dependency_is_not_listed(self):
-        # 開發用的套件不會打包進 dist（建置工具注入的程式碼另外列）
         lock = copy.deepcopy(_lock())
         lock["packages"]["node_modules/some-linter"] = {
             "version": "1.0.0", "license": "MIT", "dev": True}
@@ -93,7 +85,6 @@ class TestPackages:
 
         listed = npm_licenses.listing(npm_licenses.packages(lock))
 
-        # 不同版本各列一次，同一個版本只列一次；巢狀安裝的用路徑最後一段當名稱
         assert listed == [
             "react 18.0.0 MIT",
             "react 19.0.0 MIT",
@@ -120,8 +111,6 @@ class TestPackages:
 
 
 class TestLicenseText:
-    """授權全文的來源：從 tmp_path 做的假 node_modules 讀。"""
-
     def _package(self, root: Path, name: str, files: dict[str, str], **package_json) -> npm_licenses.Package:
         directory = root / "node_modules" / name
         directory.mkdir(parents=True)
@@ -129,7 +118,6 @@ class TestLicenseText:
                                                 encoding="utf-8")
         for rel, text in files.items():
             (directory / rel).parent.mkdir(parents=True, exist_ok=True)
-            # newline=""：照字面寫入，Windows 上不會把 \n 換成 \r\n（測 CRLF 的授權檔要用到）
             (directory / rel).write_text(text, encoding="utf-8", newline="")
         return npm_licenses.Package(name, "1.0.0", "MIT", f"node_modules/{name}")
 
@@ -203,7 +191,6 @@ class TestLicenseText:
 
 
 def _bare_imports(source: str) -> set[str]:
-    """import 的套件名稱（不含相對路徑與 @/ 別名）：@scope/name 或 name。"""
     specifiers = re.findall(
         r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)['"]([^'"]+)['"]""", source)
     names = set()
@@ -216,7 +203,6 @@ def _bare_imports(source: str) -> set[str]:
 
 
 def test_interface_imports_only_runtime_dependencies():
-    """介面的程式只 import dependencies 裡的套件：開發用的套件不在清單裡，被打包進 dist 就漏列了。"""
     package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     runtime = set(package["dependencies"])
     src = ROOT / "frontend" / "src"
@@ -226,7 +212,7 @@ def test_interface_imports_only_runtime_dependencies():
         rel = path.relative_to(src)
         if path.suffix not in {".js", ".jsx", ".ts", ".tsx"} or tests.search(path.name):
             continue
-        if rel.parts[0] == "test":  # vitest 的 setup（frontend/src/test/）
+        if rel.parts[0] == "test":
             continue
         extra = _bare_imports(path.read_text(encoding="utf-8")) - runtime
         if extra:

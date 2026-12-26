@@ -1,10 +1,3 @@
-"""發布包附的授權文件（#274）：NOTICE、tools/portable/THIRD_PARTY_NOTICES.txt 與 tools/portable/licenses/。
-
-THIRD_PARTY_NOTICES.txt 寫明每個隨包元件的版本與來源；元件升版（build_release.ps1 的釘版）而沒有更新
-聲明時，這裡紅燈。licenses/ 的每一個檔案都要在聲明裡指得到、都在 build_release.ps1 第 7 步的清單裡
-（CI 建置免安裝版之後照那份清單檢查 zip，tools/portable_zip.py）。授權文字和下載來的元件是否相同，
-建置時由 build_release.ps1 的 Assert-SameText 檢查，ffmpeg 的部分另外由 tools/ffmpeg_sources.py 檢查。
-"""
 import re
 from pathlib import Path, PureWindowsPath
 
@@ -30,7 +23,6 @@ def _notices() -> str:
 
 
 def _referenced_licenses() -> set[str]:
-    """THIRD_PARTY_NOTICES.txt 指到的 licenses\\ 底下的檔案，用 /、相對於 licenses/。"""
     paths = re.findall(r"licenses\\(\S+\.txt)", _notices())
     return {PureWindowsPath(p).as_posix() for p in paths}
 
@@ -41,7 +33,6 @@ def _license_files() -> set[str]:
 
 class TestPlaceholders:
     def test_only_placeholder_is_version(self):
-        # build_release.ps1 只換 {VERSION}；其他的大括號字樣會原樣出現在使用者看到的檔案裡
         assert set(re.findall(r"\{[A-Z_]+\}", _notices())) == {"{VERSION}"}
 
     def test_source_offer_points_to_this_versions_release(self):
@@ -49,8 +40,6 @@ class TestPlaceholders:
 
 
 class TestComponentsMatchTheBuild:
-    """聲明寫的版本與來源，和 build_release.ps1 實際打包的相同。"""
-
     def test_ffmpeg(self):
         pins = ffmpeg_sources.pins(_script())
         notices = _notices()
@@ -58,19 +47,17 @@ class TestComponentsMatchTheBuild:
         for value in (pins.build.removeprefix("ffmpeg-"), pins.ffmpeg_commit, pins.tag,
                       pins.btbn_commit, pins.sha256):
             assert value in notices, value
-        # 原始碼附件的檔名：發版 workflow（#278）照 tools/ffmpeg_sources.py 產生的檔名上傳
         for asset in pins.release_assets:
             assert f"\n    {asset}\n" in notices, asset
 
     def test_ffmpeg_required_statements(self):
         notices = _notices()
 
-        # ffmpeg.org 的授權檢查清單與 FFmpeg 的 LICENSE.md（#80 的研究 §2.3 d、§2.4）
+        # ffmpeg.org 的授權檢查清單與 FFmpeg 的 LICENSE.md
         assert "This software uses code of FFmpeg" in notices
         assert "This software is based in part on the work of the Independent JPEG Group." in notices
         assert "licenses\\ffmpeg\\COPYING.LGPLv3.txt" in notices
         assert "licenses\\ffmpeg\\COPYING.GPLv3.txt" in notices
-        # 拼法：名稱寫 FFmpeg（兩個大寫 F、小寫 mpeg），全小寫的只有檔名與網址；不出現 FFMPEG、Ffmpeg
         spellings = set(re.findall(r"(?i)ffmpeg", notices))
         assert spellings == {"FFmpeg", "ffmpeg"}
 
@@ -119,5 +106,4 @@ def test_notice_names_the_license_and_the_third_party_notices():
 
     assert "Apache License, Version 2.0" in notice
     assert "THIRD_PARTY_NOTICES.txt" in notice
-    # 發布包裡以 NOTICE.txt 出現，記事本要讀得對：只用 ASCII
     assert notice.isascii()

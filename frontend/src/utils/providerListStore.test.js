@@ -3,7 +3,6 @@ import { createProviderListStore } from './providerListStore.js';
 
 const LIST = [{ provider: 'google', label: 'Gemini', requires_api_key: true, models: [] }];
 
-// 讀清單：照劇本依序回傳結果或拋錯，記下被呼叫幾次
 function scriptedLoad(...outcomes) {
   const load = async () => {
     load.calls += 1;
@@ -15,7 +14,6 @@ function scriptedLoad(...outcomes) {
   return load;
 }
 
-// 自動重試的計時器：不真的等，由測試決定什麼時候到時間
 function manualTimers() {
   const timers = { pending: new Map(), delays: [], nextId: 1 };
   timers.schedule = (fn, ms) => {

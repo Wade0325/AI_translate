@@ -10,7 +10,6 @@ const { Dragger } = Upload
 export function UploadZone({ hasFiles, onFilesAdded }) {
     const [error, setError] = useState(null)
     const inputRef = useRef(null)
-    // 收哪些格式、最大多大由伺服器決定（GET /upload/limits）；檢查的規則在 utils/uploadLimits.js
     const limits = useUploadLimits()
     const accept = acceptAttribute(limits)
 
@@ -23,7 +22,6 @@ export function UploadZone({ hasFiles, onFilesAdded }) {
         [onFilesAdded, limits]
     )
 
-    // 已有檔案時縮成單顆按鈕，避免佔版面
     if (hasFiles) {
         return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

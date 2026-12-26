@@ -4,15 +4,10 @@ import { describeFailure } from "@/utils/failure"
 
 const { Text, Paragraph } = Typography
 
-/** 錯誤碼與細節寫成一行，使用者回報問題時整行複製。 */
 function codeLine({ code, detail }) {
     return [code && `錯誤碼 ${code}`, detail].filter(Boolean).join(" · ")
 }
 
-/**
- * 任務失敗的完整說明（轉錄頁的檔案卡用）：原因、下一步、前往處理的連結，最下面是錯誤碼與細節，
- * 可以一鍵複製去回報。failure 是 { code, detail }（utils/failure.js 的 failureOf）。
- */
 export function FailureNotice({ failure }) {
     const shown = describeFailure(failure)
     const line = codeLine(shown)
@@ -50,9 +45,6 @@ export function FailureNotice({ failure }) {
     )
 }
 
-/**
- * 一行的失敗原因（Tasks、History 用）：原因寫出來，滑過去看下一步、錯誤碼與細節。
- */
 export function FailureSummary({ failure, style }) {
     const shown = describeFailure(failure)
     const line = codeLine(shown)

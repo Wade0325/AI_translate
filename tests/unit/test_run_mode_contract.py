@@ -1,9 +1,3 @@
-"""執行模式的契約測試：同一組測試跑行程內轉接器與 Redis 轉接器（fakeredis）。
-
-涵蓋兩者共有的行為：狀態廣播與訂閱、取消旗標的要求／查詢／清除。
-派送、撤銷與存活查詢各自測：Celery 的見 tests/integration/test_docker_mode_dispatch.py，
-行程內執行緒池的（含重試）見 test_local_executor.py。
-"""
 import asyncio
 from contextlib import aclosing, asynccontextmanager, suppress
 from datetime import datetime
@@ -30,17 +24,13 @@ def mode(request):
     m.close()
 
 
-# ── 取消旗標 ────────────────────────────────────────────────────────────
-
 def test_cancel_flag_lifecycle(mode):
     assert mode.is_cancel_requested("task-a") is False
     mode.request_cancel("task-a")
     assert mode.is_cancel_requested("task-a") is True
-    # 其他任務不受影響
     assert mode.is_cancel_requested("task-b") is False
     mode.clear_cancel("task-a")
     assert mode.is_cancel_requested("task-a") is False
-    # 重複清除不報錯
     mode.clear_cancel("task-a")
 
 
@@ -52,7 +42,6 @@ def test_cancel_request_is_idempotent(mode):
 
 
 def test_an_ended_task_leaves_a_newer_task_of_the_same_file_alone(mode):
-    # 同一個檔案取消之後重新轉錄，新的也取消了，舊的這時才停下、清掉旗標：新的照樣要停下
     mode.request_cancel("task-old")
     mode.request_cancel("task-new")
 
@@ -61,20 +50,13 @@ def test_an_ended_task_leaves_a_newer_task_of_the_same_file_alone(mode):
     assert mode.is_cancel_requested("task-new") is True
 
 
-# ── 存活查詢 ────────────────────────────────────────────────────────────
-
 def test_empty_task_id_liveness_is_unknown(mode):
     assert mode.is_alive("") is None
 
 
-# ── 狀態廣播與訂閱 ──────────────────────────────────────────────────────
-
 @asynccontextmanager
 async def _subscription(mode):
-    """在背景訂閱，把收到的訊息放進佇列；暖身到訂閱生效後才交出佇列。
-
-    對訂閱 generator 套逾時會把它取消掉，所以由背景 task 消費，測試只對佇列設逾時。
-    """
+    """對訂閱 generator 套逾時會把它取消掉，所以由背景 task 消費。"""
     inbox: asyncio.Queue = asyncio.Queue()
 
     async def pump():
@@ -84,7 +66,6 @@ async def _subscription(mode):
 
     task = asyncio.create_task(pump())
     try:
-        # 反覆廣播暖身訊息直到收到：之後廣播的訊息保證送得到
         for _ in range(40):
             await asyncio.to_thread(mode.publish, {"client_id": "warmup"})
             try:
@@ -104,10 +85,9 @@ async def _subscription(mode):
 class _Inbox:
     def __init__(self, queue, task):
         self._queue = queue
-        self.task = task  # 在背景訂閱的 task
+        self.task = task
 
     async def next(self):
-        """下一則非暖身訊息。"""
         while True:
             msg = await asyncio.wait_for(self._queue.get(), 2.0)
             if msg.get("client_id") != "warmup":
@@ -118,7 +98,6 @@ def test_published_messages_arrive_in_order(mode):
     async def main():
         async with _subscription(mode) as inbox:
             def worker():
-                # 從 worker 執行緒廣播，對齊任務端的呼叫方式
                 for i in range(5):
                     mode.publish({"client_id": "c1", "seq": i})
 
@@ -144,7 +123,6 @@ def test_published_message_is_json_roundtripped(mode):
     msg = asyncio.run(main())
     assert msg["status_text"] == "處理中"
     assert msg["result"] == {"segments": [1, 2]}
-    # datetime 經 default=str 轉為字串
     assert msg["ts"] == str(datetime(2026, 1, 1, 12, 0, 0))
 
 
@@ -160,11 +138,10 @@ def test_every_subscriber_receives_each_message(mode):
 
 @pytest.mark.parametrize("steps", range(4))
 def test_cancelling_a_subscription_as_a_message_arrives_ends_it(mode, steps):
-    """關閉 API 就是取消訂閱，任務的狀態可能剛好在那一刻送到：訂閱照樣要停下來，不然 API 關不掉。"""
     async def main():
         async with _subscription(mode) as inbox:
             mode.publish({"client_id": "c1"})
-            for _ in range(steps):  # 訊息送到之後，事件迴圈走幾步才取消
+            for _ in range(steps):
                 await asyncio.sleep(0)
             inbox.task.cancel()
             done, _ = await asyncio.wait([inbox.task], timeout=2)
@@ -174,5 +151,4 @@ def test_cancelling_a_subscription_as_a_message_arrives_ends_it(mode, steps):
 
 
 def test_publish_without_subscriber_is_dropped_silently(mode):
-    # 沒有訂閱端時不拋例外
     mode.publish({"client_id": "nobody"})

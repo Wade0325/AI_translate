@@ -1,18 +1,6 @@
 import { PAGES } from './pages';
 
-/**
- * 錯誤碼 → 顯示給使用者的原因、下一步，以及畫面上要不要放一個前往的連結（#24 門檻 4）。
- *
- * 後端把任務失敗的原因歸類成錯誤碼（backend/app/core/error_codes.py 的 ErrorCode），連同細節記進任務
- * 紀錄（error_code、error_message），也隨失敗的狀態廣播送來；文案只寫在這裡。後端的每個錯誤碼這裡都要有，
- * 由 tests/unit/test_error_codes.py 檢查。UPLOAD_FAILED 只有前端用：上傳失敗時任務還沒有送到後端。
- *
- * action：
- *   - settings：到設定頁就能處理（填金鑰、下載模型權重）
- *   - report：多半是程式的問題，請使用者到設定頁的回報問題入口回報，附上錯誤碼
- */
 export const ERROR_CODES = Object.freeze({
-  // ── Gemini ──
   GEMINI_NO_API_KEY: {
     reason: '還沒有設定 Gemini 的 API 金鑰',
     nextStep: `到${PAGES.settings.zhName}頁的 Gemini 填入 API Key 並儲存，再重新轉錄。`,
@@ -48,9 +36,6 @@ export const ERROR_CODES = Object.freeze({
     reason: '網路連線失敗，連不上 Gemini',
     nextStep: '確認這台電腦可以上網（公司或學校的網路可能擋住 Google 的服務），再重新轉錄。',
   },
-  // ── 本機 ──
-  // 沒有可用的顯卡時本機用 CPU（#406）：任務會因為這個失敗，只在 CPU 也不能用時（免安裝模式多半是記憶體不夠，後端的
-  // 細節寫出來；Docker 模式本來就只用顯卡）
   LOCAL_NO_GPU: {
     reason: '這台電腦沒有可用的 NVIDIA 顯卡，也不能用 CPU 轉錄',
     nextStep: '原因寫在下面的細節。請改用 Gemini 轉錄。',
@@ -68,9 +53,6 @@ export const ERROR_CODES = Object.freeze({
     nextStep: '原因寫在下面的細節。重新開機後再重新轉錄；一直失敗的話，請回報問題並附上錯誤碼，或改用 Gemini 轉錄。',
     action: 'report',
   },
-  // 請求明確選了裝置選單停用的那張顯卡（#407 把它列出來；例如評測的 --device，或 app 重新開啟之前就打開、沒重新整理的
-  // 頁面）時，CPU 可能是能用的；沒選、照預設時，CPU 也不能用才會失敗（#406）。Docker 模式沒有裝置選單（#402 Q14），
-  // 所以下一步不提選單，這幾種情況照著做都對
   LOCAL_UNSUPPORTED_GPU: {
     reason: '目前的版本不支援這張顯卡',
     nextStep: '有別的能用的裝置時可以改選（CPU 比較慢），沒有的話請改用 Gemini 轉錄。',
@@ -92,16 +74,12 @@ export const ERROR_CODES = Object.freeze({
   },
   LOCAL_OUT_OF_MEMORY: {
     reason: '顯卡的記憶體不夠',
-    // 用顯卡轉到一半，顯卡記憶體被別的程式（例如遊戲）佔走：照樣不自動改用 CPU 重新轉錄（#402 Q13、Q18）
     nextStep: '關掉其他正在用顯卡的程式再重新轉錄，或改用 CPU（比較慢）、Gemini。',
   },
-  // 常見的是轉錄途中配置不到這台電腦的記憶體（16 GB 的電腦開著別的程式），用顯卡也會：MOSS 先載入這台電腦的記憶體再搬
-  // 到顯卡。記憶體總量不夠時裝置選單本來就停用 CPU，只有明確選了 CPU 的請求（評測、API）才會碰到（#406）
   LOCAL_NOT_ENOUGH_MEMORY: {
     reason: '這台電腦的記憶體不夠',
     nextStep: '關掉其他程式再重新轉錄。選 CPU 時，這台電腦的記憶體總量不夠的話（細節寫在下面），請改用顯卡或 Gemini。',
   },
-  // ── 語言模型 ──
   LANGUAGE_MODEL_SETTINGS: {
     reason: '語言模型的位址或名稱不對',
     nextStep: '檢查 .env 裡語言模型的位址與名稱，改好之後重新啟動 Mimiji。',
@@ -114,7 +92,6 @@ export const ERROR_CODES = Object.freeze({
     reason: '語言模型沒有回覆完',
     nextStep: '再試一次。',
   },
-  // ── 音檔與轉錄結果 ──
   AUDIO_UNREADABLE: {
     reason: '讀不出這個音檔',
     nextStep: '檔案可能損壞，或是不支援的編碼。用其他播放器確認能播放，或轉成 MP3、WAV 再上傳一次。',
@@ -123,7 +100,6 @@ export const ERROR_CODES = Object.freeze({
     reason: '沒有轉錄出任何內容',
     nextStep: '音檔裡可能沒有說話的聲音，或音量太小。確認語言設定正確，或換一個模型再試。',
   },
-  // ── 送出任務 ──
   UPLOAD_FAILED: {
     reason: '檔案沒有上傳成功',
     nextStep: '原因寫在下面的細節。確認檔案格式與大小，再重新轉錄。',
@@ -141,7 +117,6 @@ export const ERROR_CODES = Object.freeze({
     nextStep: '重新轉錄一次。一直失敗的話，請回報問題並附上錯誤碼。',
     action: 'report',
   },
-  // ── 任務 ──
   INTERRUPTED: {
     reason: '應用程式在處理途中關閉了',
     nextStep: '任務沒有做完，重新轉錄一次即可。',
@@ -162,7 +137,6 @@ export const ERROR_CODES = Object.freeze({
   },
 });
 
-/** action → 連結的文字與目的地。 */
 export const ERROR_ACTIONS = Object.freeze({
   settings: { label: `前往${PAGES.settings.zhName}頁`, to: PAGES.settings.path },
   report: { label: `到${PAGES.settings.zhName}頁回報問題`, to: PAGES.settings.path },

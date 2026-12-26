@@ -25,11 +25,7 @@ const TAG_STYLE = { marginInlineEnd: 0, fontSize: 11, lineHeight: "18px" }
 
 const FIELD_LABELS = { text: "文字", speaker: "說話者" }
 
-/**
- * 一筆校正紀錄的改前與改後：說話者寫在一行（S0 → S1），文字分兩行。
- *
- * @param {{ entry: import("@/utils/correctionHistory").RecordEntry }} props
- */
+/** @param {{ entry: import("@/utils/correctionHistory").RecordEntry }} props */
 function RecordChange({ entry }) {
     const before = valueLabel(entry.field, entry.before)
     const after = valueLabel(entry.field, entry.after)
@@ -49,16 +45,6 @@ function RecordChange({ entry }) {
 }
 
 /**
- * 片段的歷程（#355）：展開「校正過」（或「歷程」）時列出這個片段的每一筆校正紀錄，最上面是最新的一筆，最下面是
- * 原始轉錄，每一版都有「回到這一版」。文字與說話者各自最新的一筆標「現在」；其他和現在的內容相同的版本標
- * 「和現在相同」，按鈕不能按（送出也不會記任何一筆）。
- *
- * - 回到某一版是再記一筆校正紀錄，之前的都留著，所以回去之後還能再回來；存完一樣出現「已存檔，復原」。
- * - 屬於整批操作（全部取代、把這位說話者全部換成另一位）的那一筆標出來，寫明那次一共改了幾個片段，可以整批復原；
- *   之後又改過的片段略過，結果寫在頁面上方。
- * - 片段的內容一變（存了一次校正、復原、整批復原）就重新讀一次，新的一筆馬上出現在最上面。
- * - 整份當成同一位說話者時（#354）不列說話者的校正，寫出有幾筆沒列。
- *
  * @param {{
  *   segment: import("@/utils/segmentCorrections").Segment,
  *   saving: boolean,
@@ -78,7 +64,6 @@ export function SegmentHistory({ segment, saving, singleSpeaker = false, actions
         let current = true
         actions.correctionRecords(segment.seg_key)
             .then((history) => current && setLoaded({ history, error: null }))
-            // 讀不到時留著上一次讀到的，另外寫原因
             .catch((error) => current && setLoaded((last) => ({ history: last.history, error })))
         return () => {
             current = false
@@ -141,7 +126,6 @@ export function SegmentHistory({ segment, saving, singleSpeaker = false, actions
                                 </div>
                                 {entry.kind === "original" ? (
                                     <div style={VALUE_STYLE}>
-                                        {/* 沒有說話者的任務不寫；現在有說話者、原始轉錄沒有時才寫出來。整份當成同一位時不寫 */}
                                         {!singleSpeaker && (entry.speaker || segment.speaker) && (
                                             <span style={{ marginRight: 8, fontWeight: 600 }}>{valueLabel("speaker", entry.speaker)}</span>
                                         )}

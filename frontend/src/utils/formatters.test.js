@@ -9,8 +9,6 @@ import {
   localDateKey,
 } from './formatters';
 
-// 日期與時間的結果依時區而定：vite.config.js 把測試固定在台北時間，本機與 CI（UTC）結果一樣
-
 describe('formatElapsed：經過的秒數顯示成多久以前', () => {
   it.each([
     [59, '剛剛'],
@@ -79,7 +77,6 @@ describe('formatDateTime：任務的時間顯示成月/日與 12 小時制的時
 
 describe('localDateKey：對齊後端每日用量的本地日期', () => {
   it('用台北的日期，不是 UTC 的日期', () => {
-    // 台北的 2026-01-01 00:00，UTC 還是 2025-12-31
     expect(localDateKey(new Date('2025-12-31T16:00:00Z'))).toBe('2026-01-01');
   });
 

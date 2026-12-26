@@ -1,9 +1,3 @@
-"""評測工具（tools/eval）讀標準答案與轉錄結果。
-
-標準答案是人工聽打的一段連續音訊：表頭寫名稱與時間範圍，每行一句「代號: 文字」。轉錄結果
-讀的是 LRC，依標準答案的時間範圍裁切。沒有說話者標記的行（例如 Gemini 的轉錄結果）以前會被
-默默丟掉，讓錯字率看起來像整段漏字；現在讀進來，算同一位說話者。
-"""
 import textwrap
 
 import pytest
@@ -56,7 +50,6 @@ def test_refuses_draft_marks_unless_allowed(tmp_path):
 
 
 def test_reads_cpmer_skip_with_its_reason(tmp_path):
-    # 說話者的安排量不到說話者分離的片段（例如幾位唸同一份台本、依序接成區塊）只算錯字率（ADR 0009）
     path = _write(tmp_path / "demo_J.txt", """
         # demo_J  00:00.00-00:30.00
         # cpMER 不計：兩位說話者唸同一份台本、依序接成區塊
@@ -79,7 +72,6 @@ def test_refuses_cpmer_skip_without_a_reason(tmp_path, line):
 
 @pytest.mark.parametrize("line", ["# 不公開", "# 不公開：只限個人研究使用", "#不公開: 理由"])
 def test_reads_the_private_mark(tmp_path, line):
-    # 名稱與數字不能出現在 GitHub 上的片段（ADR 0009）：理由可寫可不寫，只留在這個檔案裡
     path = _write(tmp_path / "demo_P.txt", f"# demo_P  00:00.00-00:30.00\n{line}\nA: 好\n")
 
     assert read_reference(path).private is True

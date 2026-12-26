@@ -1,4 +1,3 @@
-# Python
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -7,14 +6,12 @@ __pycache__/
 .coverage
 htmlcov/
 
-# 虛擬環境
 .venv/
 venv/
 env/
 backend/venv/
 backend/.venv/
 
-# 環境變數與本機設定
 .env
 .env.*
 !.env.example
@@ -22,22 +19,18 @@ backend/config.json
 backend/setting.json
 backend/*.db
 
-# Node.js / React
 frontend/node_modules/
 frontend/dist/
 frontend/build/
 frontend/coverage/
-# Playwright 的瀏覽器測試留下的結果（失敗時的 trace，#51）
 frontend/test-results/
 frontend/npm-debug.log*
 frontend/yarn-debug.log*
 frontend/yarn-error.log*
 
-# Celery
 celerybeat-schedule
 celerybeat.pid
 
-# 暫存與產物目錄
 /temp_uploads/
 /backend/temp_uploads/
 /vad_artifacts/
@@ -46,32 +39,24 @@ celerybeat.pid
 /backend/audio_store/
 /backend/app/celery/results/
 
-# standalone 模式的可寫資料目錄與發布包建置產物
 /data/
 /build/
 
-# 獨立測試 pipeline 的音檔（tests/vad_pipeline.py、tests/diarization_pipeline.py）
 /tests/audio_input/
 /tests/audio_output/
 
-# 本機模型快取（HF_HOME）
 /models/
 
-# 測試用假 Gemini server（本機實驗，不進版控）
 backend/fake_gemini/
 tests/test_fake_server.py
 tests/test_gemini_integration.py
 
-# 編輯器 / 工具
 .idea/
 .cursor/
 .DS_Store
 
-# Claude Code：settings.json 進版控；個人設定與 worktree 不進。
-# 從子目錄啟動的 session 會把個人設定寫在那個目錄的 .claude/，一起忽略
 .claude/settings.local.json
 .claude/worktrees/
 **/.claude/settings.local.json
 
-# 研究區已搬到 repo 外（見 CLAUDE.md）；舊位置 lab/ 仍然忽略，免得誤加進版控
 /lab/

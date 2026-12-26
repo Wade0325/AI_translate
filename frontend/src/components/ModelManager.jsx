@@ -21,12 +21,7 @@ function purgeLegacyStoredConfigs() {
     }
 }
 
-/**
- * 存檔時送出的金鑰清單。金鑰只有一個欄位（#19）：field 是欄位上的值，清空代表刪掉金鑰；
- * 沒帶（undefined，轉錄頁「編輯參數」只存提示詞範本）就照舊送回存的金鑰。沒改到的金鑰是
- * 遮罩值，後端換回資料庫中原有的金鑰。資料庫裡舊版存的第二把以後的金鑰從來沒被用過，從有
- * 金鑰欄位的地方（設定頁的 Save、「編輯 API」的保存）存檔時一併拿掉。
- */
+/** 清空代表刪掉金鑰；沒帶（undefined，轉錄頁「編輯參數」只存提示詞範本）就照舊送回存的金鑰。 */
 function apiKeysToSave(field, storedKeys) {
     if (field === undefined) return storedKeys || [''];
     return field.trim() ? [field] : [];
@@ -50,12 +45,8 @@ const ModelManagerProvider = ({ children }) => {
     const [editingParamsProvider, setEditingParamsProvider] = useState('');
     const [promptText, setPromptText] = useState('');
 
-    // provider 是供應商清單（GET /providers）的名稱；畫面上顯示它的 label
     const { providerList } = useProviderList();
     const labelOf = useCallback((provider) => providerLabel(providerList, provider), [providerList]);
-    // 存回設定的模型：畫面上已經沒有 Default Model（#19），這個值沒有功能讀它，只因為
-    // 後端的設定 API 要這個欄位而照舊存回，資料庫欄位保留、不遷移。存的模型屬於這個供應商就
-    // 照舊，對不上（舊版的值、已經不在清單上）就改存預設模型；清單還沒載入時照舊
     const modelToStore = useCallback(
         (provider, storedModel) => modelForProvider(providerList, provider, storedModel) ?? storedModel ?? '',
         [providerList],
@@ -65,9 +56,6 @@ const ModelManagerProvider = ({ children }) => {
         purgeLegacyStoredConfigs();
     }, []);
 
-    // 設定查找順序：記憶體快取 → 後端 API（避免每次都打後端）。
-    // 後端只回遮罩後的金鑰（前後 4 碼），前端不保存明文；任務與 Test Connection
-    // 需要的金鑰由後端從資料庫取用
     const getProviderConfig = useCallback(async (provider) => {
         if (providerConfigs[provider]) {
             return providerConfigs[provider];
@@ -111,7 +99,6 @@ const ModelManagerProvider = ({ children }) => {
             return false;
         }
 
-        // 重新讀回後端的遮罩版本：剛輸入的明文金鑰不留在前端狀態裡
         let savedConfig = null;
         try {
             savedConfig = await api.settings.getProvider(provider);
@@ -128,7 +115,6 @@ const ModelManagerProvider = ({ children }) => {
             return next;
         });
         message.success({ content: '設定保存成功！', key: 'saveConfig' });
-        // 回傳遮罩後的設定（讀回失敗時回傳 true），失敗時回傳 false
         return savedConfig || true;
     }, [getProviderConfig, modelToStore, labelOf]);
 
@@ -152,7 +138,6 @@ const ModelManagerProvider = ({ children }) => {
         setIsModalOpen(false);
     };
 
-    // 未存過 prompt 時改抓後端預設範本（prompt 的 single source of truth 在後端）
     const handleEditProviderParams = useCallback(async (provider) => {
         setEditingParamsProvider(provider);
         const config = await getProviderConfig(provider);
@@ -182,14 +167,10 @@ const ModelManagerProvider = ({ children }) => {
         setIsParamsModalOpen(false);
     };
 
-    // 按「測試」：要不要金鑰照供應商清單（本機不用，測的是裝置（顯卡或 CPU）與模型權重）。model 是轉錄頁
-    // 模型選單上選的模型；設定頁沒有模型選單，傳 null 測這個供應商的預設模型
-    // device：轉錄頁裝置選單上選的本機裝置（#406）；設定頁不帶
     const handleTestProvider = useCallback(async (provider, model, device = null) => {
         message.loading({ content: `正在測試 ${labelOf(provider)}...`, key: 'testInterface' });
 
         const config = await getProviderConfig(provider);
-        // 設定裡只有遮罩值，只用來確認已設定金鑰；後端會換回資料庫中的實際金鑰再測試
         if (missingApiKey(providerList, provider, config)) {
             message.error({ content: '沒有可用的 API 金鑰來進行測試。', key: 'testInterface' });
             return;

@@ -4,31 +4,19 @@ import { MEETING, correctionsBackend, openCorrection, rowAt } from './support/co
 import { AUDIO, addAudio, correctionPage, openPage, showTab } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
-/** 伺服器換了版本，這一頁還是原本那一版的畫面：頁首底下的提示（#379）。 */
 const notice = (page) => page.getByText('版本已變更')
 const refreshButton = (page) => page.getByRole('button', { name: '重新整理' })
 
 const homepage = (url) => url.pathname === '/'
-/**
- * 伺服器換成某一個版本：首頁用到的建置產物是那一版的。這裡跑的是 Vite 的開發模式，頁面本身沒有建置產物，重新整理拿到的
- * 畫面也不會真的換，所以只換首頁。
- */
 const serveVersion = (page, hash) => page.route(homepage, (route) => route.fulfill({
     contentType: 'text/html',
     body: `<!DOCTYPE html><script type="module" crossorigin src="/assets/index-${hash}.js"></script><div id="root"></div>`,
 }))
 const anotherVersion = (page) => serveVersion(page, 'BBBBBBBB')
-/** 伺服器關著：連不上。 */
 const closeServer = (page) => page.route(homepage, (route) => route.abort('connectionrefused'))
 
-/** 從別的程式回到瀏覽器：視窗重新得到焦點。 */
 const focusWindow = (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')))
 
-/**
- * 打開一頁（open），等它問過伺服器現在是哪一版：還沒回答之前，切回來不會再問一次。
- *
- * 回傳的物件一直記著問了幾次（sent）、回答或連不上幾次（answered）：在頁面上抓首頁才算，打開頁面的那一次不算。
- */
 async function openAndAsk(page, open) {
     const asks = { sent: 0, answered: 0 }
     const isAsk = (request) => request.resourceType() === 'fetch' && homepage(new URL(request.url()))
@@ -40,7 +28,6 @@ async function openAndAsk(page, open) {
     await expect.poll(() => asks.answered).toBe(1)
     return asks
 }
-/** 等第 count 次回答，再等畫面照它更新完。 */
 async function waitForAnswer(page, asks, count) {
     await expect.poll(() => asks.answered).toBe(count)
     await page.waitForTimeout(100)
@@ -57,7 +44,7 @@ test('分頁開著的時候伺服器換了版本：切回來就提示，選好�
     await showTab(page, true)
 
     await expect(notice(page)).toBeVisible()
-    expect(asks.sent).toBe(2) // 打開時、切回來時；看不見的時候不問
+    expect(asks.sent).toBe(2)
     await expect(page.getByText(AUDIO.name)).toBeVisible()
     expect(await page.evaluate(() => window.sameLoad)).toBe(true)
 
@@ -110,7 +97,6 @@ test('提示在頁首底下自己佔一條，不蓋住內容；捲到下面時�
     await anotherVersion(page)
     await focusWindow(page)
     await expect(notice(page)).toBeInViewport()
-    // 內容往下讓出提示的高度，不是被蓋住
     const strip = await page.getByRole('status').boundingBox()
     expect(strip.y).toBe(contentTop)
     expect((await content.boundingBox()).y).toBe(contentTop + strip.height)
@@ -151,7 +137,6 @@ test('捲到下面時才出現：內容照樣往下讓出一條，原本看得�
 test('伺服器還是同一個版本：不提示', async ({ page, mockBackend }) => {
     await mockBackend()
     const asks = await openAndAsk(page, () => openPage(page, PAGES.history))
-    // 這一頁載入過 AAAAAAAA 那一版的程式
     await page.route('**/assets/index-AAAAAAAA.js', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
     await page.addScriptTag({ url: '/assets/index-AAAAAAAA.js' })
     await serveVersion(page, 'AAAAAAAA')
@@ -182,12 +167,10 @@ test('伺服器關著，問不到：當沒事，下次再問；提示已經出�
 
 const PATCH = 'PATCH /transcripts/task-1/segments/:seg_key'
 const editor = (page) => page.getByLabel('片段的文字')
-/** 校正頁：改第一句，字打好了還沒存。 */
 async function typeInFirstSegment(page, text) {
     await rowAt(page, 0).locator('.correction-text').click()
     await editor(page).fill(text)
 }
-/** 按「重新整理」；瀏覽器問要不要離開（beforeunload）時照 answer 回答：'accept' 離開，'dismiss' 留下。沒有問就算失敗。 */
 async function refreshAndAnswer(page, answer) {
     const asked = page.waitForEvent('dialog').then(async (question) => {
         await question[answer]()

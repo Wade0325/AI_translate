@@ -1,15 +1,10 @@
-"""本機的任務開始之前，請語言模型讓出顯示卡（#442、ADR 0016）：透過 API 跑任務，供應商與語言模型都是假的。
-
-其他都走真的：TestClient、sqlite、行程內執行模式與 WebSocket 狀態廣播。Strata 的請求長什麼樣子、等多久，見
-tests/unit/test_strata.py。
-"""
 import threading
 import time
 from dataclasses import replace
 
 import pytest
 
-import app.tasks.transcribe_core  # noqa: F401  app_log 只接得到 fixture 啟動前已經建立的 logger
+import app.tasks.transcribe_core  # noqa: F401
 from app import language_model
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
@@ -26,12 +21,10 @@ SCRIPT = [[(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")
 ENDED = (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
 
 SECRET = "王小明說預算改成八十萬"
-"""認得出來的一段會議內容。"""
 
 
 @pytest.fixture
 def loaded(fake_language_model, fake):
-    """語言模型開著、佔著顯示卡；假供應商收到音檔時記下那時它還在不在。"""
     fake_language_model.loaded = True
     fake.script = list(SCRIPT)
     fake.examine = lambda _audio: "語言模型還在顯示卡上" if fake_language_model.loaded else "顯示卡空出來了"
@@ -44,7 +37,6 @@ def submit(ws, filename: str, **fields) -> None:
 
 
 def run(api, uid: str, **fields) -> dict:
-    """用假供應商（本機的佇列）跑完一個單檔任務，回傳最後一則廣播。"""
     filename = upload(api)
     with api.websocket_connect(f"/api/v1/ws/{uid}") as ws:
         submit(ws, filename, **fields)
@@ -87,7 +79,6 @@ def test_nothing_changes_while_meetings_are_off(api, fake, loaded, monkeypatch, 
 
 def test_a_language_model_that_is_not_open_changes_nothing(
         api, fake, monkeypatch, app_log, no_real_language_model):
-    # 不換上假的語言模型：從設定一路走到真的轉接器，連線由 no_real_language_model 擋下
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
     monkeypatch.setattr(get_settings(), "language_model_url", "http://localhost:8080/v1")
     fake.script = list(SCRIPT)
@@ -134,7 +125,6 @@ def test_a_task_cancelled_while_waiting_for_the_card_never_starts(api, fake, loa
         submit(ws, filename)
         assert loaded.waiting.wait(TIMEOUT)
         task_uuid = dispatched(ws)
-        # 還沒開始轉錄：等的時候紀錄是排隊中（#426）
         assert task_record(db_session, task_uuid).status == TaskStatus.QUEUED
         assert cancel_when_dispatched(api, "uid-release-cancelled")["cancelled"]
         wait_until(lambda: not run_mode.get().is_alive(task_uuid))
@@ -182,7 +172,6 @@ def test_closing_the_app_while_waiting_ends_the_task_like_one_still_in_the_queue
         assert loaded.waiting.wait(TIMEOUT)
         task_uuid = dispatched(ws)
         run_mode.close()
-        # 行程要等這個任務結束才關得掉
         started = time.monotonic()
         in_process_run_mode.close(wait=True)
         waited = time.monotonic() - started
@@ -190,7 +179,6 @@ def test_closing_the_app_while_waiting_ends_the_task_like_one_still_in_the_queue
     record = task_record(db_session, task_uuid)
     assert (record.status, record.error_code) == (TaskStatus.FAILED, ErrorCode.INTERRUPTED)
     assert "沒有開始轉錄" in record.error_message
-    # 上傳檔搬進了保留區，之後可以重新轉錄
     assert leftovers(data_dir) == []
     assert api.get(f"/api/v1/transcripts/{task_uuid}/audio").content == synthetic_audio()
     assert waited < 5

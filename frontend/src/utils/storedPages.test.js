@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { refreshStoredPages } from './storedPages.js';
 
-/** 瀏覽器收到的請求：[網址, 選項]。 */
 function recordRequests(answer = async () => new Response('')) {
   const requests = [];
   vi.stubGlobal('fetch', (url, options) => {

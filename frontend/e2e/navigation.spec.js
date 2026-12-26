@@ -39,13 +39,13 @@ test('用啟動器打開的網址，把瀏覽器存著的 v0.1.0 的每一頁重
     })
     await openPage(page, PAGES.history)
     await expect(page.getByRole('heading', { name: PAGES.history.title })).toBeVisible()
-    await expect.poll(() => fetched).toEqual(['/']) // 只問現在是哪一版（e2e/version-notice.spec.js）
+    await expect.poll(() => fetched).toEqual(['/'])
 
     fetched.length = 0
     await page.goto('/?v=v0.2.1.400')
 
     await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
-    await expect.poll(() => fetched.length).toBeGreaterThan(1) // 抓哪幾頁見 src/utils/storedPages.test.js
+    await expect.poll(() => fetched.length).toBeGreaterThan(1)
 })
 
 test('Usage & Billing 頁拿掉入口後仍能直接開，頁首不提訂閱（#18）', async ({ page, mockBackend }) => {
@@ -63,14 +63,11 @@ test('Usage & Billing 頁與只有它用到的圖表套件 recharts，開那一�
     const billingModules = () => requested.filter((path) => /BillingPage|recharts/.test(path))
 
     await openPage(page, PAGES.transcribe)
-    // 畫面出來時，這一頁要用的模組都已經載入完
     await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
     expect(billingModules()).toEqual([])
 
     await openPage(page, PAGES.billing)
-    // 「Current Month Cost」是頁面自己的內容；頁首的標題是版面畫的，證明不了這一頁的模組載入了
     await expect(page.getByText('Current Month Cost')).toBeVisible()
-    // 同一個比對規則這時抓得到這兩個模組：上面的「沒有載入」不是規則沒對上檔名
     expect(billingModules()).toEqual(expect.arrayContaining([
         expect.stringContaining('BillingPage'), expect.stringContaining('recharts'),
     ]))
@@ -83,7 +80,6 @@ test('直接開 Usage & Billing 頁，等這一頁載入完才一次畫出整個
         const { pathname } = new URL(request.url())
         if (pathname.startsWith('/api/')) apiRequests.push(pathname)
     })
-    // 這一頁的模組晚半秒才到：畫面要是不等它就先畫，這半秒裡看得到沒有內容的畫面
     let apiRequestsBeforePageLoaded = null
     await page.route((url) => url.pathname.endsWith('/BillingPage.jsx'), async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 500))
@@ -93,12 +89,10 @@ test('直接開 Usage & Billing 頁，等這一頁載入完才一次畫出整個
     await openPage(page, PAGES.billing)
 
     await expect(page.getByRole('heading', { name: PAGES.billing.title })).toBeVisible()
-    // isVisible() 不等待：看的是頁首出現的這一刻，頁面內容是不是也已經在畫面上
+    // isVisible() 不等待：看的是頁首出現的這一刻
     expect(await page.getByText('Current Month Cost').isVisible()).toBe(true)
-    // <Suspense> 包在版面外層時頁首和內容也同時出現，上面那一行分不出來，內容卻一樣晚約 0.2 秒。
-    // 分得出來的是：React 先畫了載入中的畫面，app 就會在這一頁的模組到之前向後端要資料
+    // <Suspense> 包在版面外層時頁首和內容也同時出現，上面那一行分不出來
     expect(apiRequestsBeforePageLoaded).toEqual([])
-    // 同一份記錄這時有東西：上面的「沒有」不是沒記到
     await expect.poll(() => apiRequests).not.toEqual([])
 })
 

@@ -25,10 +25,6 @@ AUDIO_MIME_MAP = {
 
 
 def get_audio_duration(file_path: Path) -> Optional[float]:
-    """
-    使用 ffprobe 取得音訊檔案時長（秒）。
-    支援所有 ffmpeg 可解碼的格式，包括 M4A、MP3、WAV、FLAC 等。
-    """
     try:
         result = subprocess.run(
             [
@@ -67,10 +63,6 @@ def get_audio_duration(file_path: Path) -> Optional[float]:
 
 
 def get_mime_type(file_path: Path) -> Optional[str]:
-    """
-    取得音訊檔案的 MIME 類型。
-    優先使用內建對照表，再 fallback 到 mimetypes 模組。
-    """
     suffix = file_path.suffix.lower()
     mime = AUDIO_MIME_MAP.get(suffix)
     if mime:
@@ -80,35 +72,24 @@ def get_mime_type(file_path: Path) -> Optional[str]:
 
 
 FFMPEG_ERRORS_ONLY = ("-hide_banner", "-loglevel", "error")
-"""ffmpeg 的 stderr 只輸出錯誤：失敗時 stderr 會寫進 log 與任務的錯誤訊息，預設還會列出音檔的標籤
-（標題、作者等，常有人名或地點），日誌檔不能有這些（#231 Q5、#234）。只影響 ffmpeg 輸出的訊息，
-不影響轉出的音訊。每個呼叫 ffmpeg 的地方都要加（本機的 asr._to_mono 也用）。"""
+"""ffmpeg 的 stderr 預設還會列出音檔的標籤（標題、作者等，常有人名或地點），日誌檔不能有這些（#231 Q5、#234）。
+每個呼叫 ffmpeg 的地方都要加。
+"""
 
 
 EXTRACTED_AUDIO_SUFFIX = ".flac"
-"""從影片抽出的音訊存成的格式：無損，Gemini 與本機都收，大小約是 WAV 的一半。"""
 
 EXTRACT_TIMEOUT_SECONDS = 1800
-"""抽音訊最多等多久（秒）：2 GB 的影片要讀完整個檔案，在慢的硬碟上也要留足時間。"""
 
 
 class AudioExtraction(Enum):
-    """從影片抽音訊的結果。"""
-
     EXTRACTED = "extracted"
     NO_AUDIO = "no_audio"
-    """影片裡沒有音軌。"""
     FAILED = "failed"
-    """ffprobe 或 ffmpeg 讀不了這個檔案（損壞、不支援的編碼、逾時）；原因只記在 log。"""
 
 
 def has_video(path: Path) -> bool:
-    """檔案裡有沒有影像（封面圖不算）：副檔名是音檔、裡面卻是影片時（例如把 .mp4 改成 .m4a），
-    上傳時一樣先抽出音訊（#258）。
-
-    MP3、M4A 常附專輯封面，那是 ffprobe 標成 attached_pic 的一張圖，不是影片。ffprobe 讀不了這個檔案
-    時當成沒有影像：照原檔留著，轉錄時再以讀不出音檔回報。
-    """
+    """MP3、M4A 常附專輯封面，那是 ffprobe 標成 attached_pic 的一張圖，不是影片。"""
     out = _run(
         [ffprobe_bin(), "-v", "error", "-select_streams", "v",
          "-show_entries", "stream=index:stream_disposition=attached_pic", "-of", "json", str(path)],
@@ -123,13 +104,10 @@ def has_video(path: Path) -> bool:
 
 
 def read_tags(path: Path, names: Sequence[str]) -> Dict[str, List[str]]:
-    """檔案裡指定的這幾個標籤（``names``，小寫）寫了哪些值，照檔案裡的順序；沒寫或讀不了檔案時是空的清單。
+    """同一個標籤可以寫好幾次：WAV 的 ffprobe 每個值各一行（FFmpeg 7 以前只給最後一個），MOV 與 FLAC 的用「;」
+    接成一行。FLAC 的標籤名稱不分大小寫。
 
-    同一個標籤可以寫好幾次：WAV 的 ffprobe 每個值各一行（FFmpeg 7 以前只給最後一個），MOV 與 FLAC 的用「;」接成
-    一行，這裡都拆開。FLAC 的標籤名稱不分大小寫。
-
-    標籤常有人名、地點：ffprobe 只輸出指定的，``-v quiet`` 讓它不印任何訊息，所以讀不了檔案時 log 只有檔名與
-    步驟，沒有原因（ADR 0005）。
+    標籤常有人名、地點：ffprobe 只輸出指定的（ADR 0005）。
     """
     out = _run(
         [ffprobe_bin(), "-v", "quiet", "-show_entries", f"format_tags={','.join(names)}",
@@ -144,17 +122,9 @@ def read_tags(path: Path, names: Sequence[str]) -> Dict[str, List[str]]:
 
 
 def extract_audio(video: Path, output: Path) -> AudioExtraction:
-    """從影片抽出第一條音軌，存成 FLAC（``output``，副檔名用 :data:`EXTRACTED_AUDIO_SUFFIX`）。
-
-    上傳影片時在本機做，之後只有抽出的音訊會被轉錄或送到供應商（#258）。
-
-    - 不帶影片的標籤與章節（``-map_metadata -1``）：手機拍的影片常把拍攝地點、標題寫在標籤裡，
-      沒有去靜音時抽出的音訊會原檔送到 Gemini。
+    """- 不帶影片的標籤與章節（``-map_metadata -1``）：手機拍的影片常把拍攝地點、標題寫在標籤裡。
     - 音訊的時間和影片一致（``aresample=async=1:first_pts=0``）：音軌比畫面晚開始時，前面補靜音；
       中間缺的地方也補靜音。不這樣做的話音訊會整段往前移，字幕疊回影片時就對不上。
-    - 16-bit：轉錄用不到更高的位元深度，檔案也比較小。
-
-    失敗時刪掉寫了一半的 ``output``；``video`` 由呼叫端處理。
     """
     streams = _run(
         [ffprobe_bin(), "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
@@ -180,7 +150,6 @@ def extract_audio(video: Path, output: Path) -> AudioExtraction:
 
 
 def _run(cmd: list, source: Path, step: str, *, timeout: float) -> Optional[str]:
-    """執行 ffmpeg 或 ffprobe，成功時回傳 stdout；失敗時把原因記進 log、回傳 None。"""
     try:
         result = subprocess.run(
             cmd,

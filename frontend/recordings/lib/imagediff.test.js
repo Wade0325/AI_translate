@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { compareImages, renderDiff } from './imagediff.js'
 
-/** width×height 的單色 RGBA 影像。 */
 function image(width, height, rgba = [20, 20, 30, 255]) {
     const data = new Uint8ClampedArray(width * height * 4)
     for (let i = 0; i < width * height; i++) data.set(rgba, i * 4)
     return data
 }
 
-/** 把 (x, y) 起、w×h 的方塊塗成 rgba。 */
 function paint(data, width, x, y, w, h, rgba = [250, 250, 250, 255]) {
     for (let row = y; row < y + h; row++) {
         for (let col = x; col < x + w; col++) data.set(rgba, (row * width + col) * 4)
@@ -36,9 +34,9 @@ describe('compareImages：每一步結束時的截圖逐像素比對', () => {
 
     it('離得遠的兩處分成兩個框，靠在一起的（相鄰的格子）算同一處', () => {
         const after = image(200, 100)
-        paint(after, 200, 2, 2, 3, 3) // 左上
-        paint(after, 200, 150, 80, 4, 4) // 右下，離左上很遠
-        paint(after, 200, 20, 2, 2, 2) // 和左上那處在相鄰的格子（每格 16 像素）
+        paint(after, 200, 2, 2, 3, 3)
+        paint(after, 200, 150, 80, 4, 4)
+        paint(after, 200, 20, 2, 2, 2)
 
         const result = compareImages(image(200, 100), after, 200, 100)
 
@@ -74,7 +72,6 @@ describe('renderDiff：標出差異的圖', () => {
         const out = renderDiff(after, mask)
 
         expect([...out.slice(0, 4)]).toEqual([230, 0, 60, 255])
-        // 黑色的底淡成 204 的灰；白色的地方最亮（255）
         expect([...out.slice(4, 8)]).toEqual([204, 204, 204, 255])
         expect([...out.slice(12, 16)]).toEqual([254, 254, 254, 255])
     })

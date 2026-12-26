@@ -8,7 +8,6 @@ import { PAGES } from "@/constants/pages"
 const { Content, Header } = Layout
 const { Title, Text } = Typography
 
-/** 網址是哪一頁：校正頁與會議頁的網址帶 id（例如 /correction/<task_uuid>），其他頁的網址是固定的。沒有這一頁時是 undefined */
 function pageAt(pathname) {
     return Object.values(PAGES).find((page) => matchPath(page.path, pathname))
 }

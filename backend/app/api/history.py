@@ -46,7 +46,7 @@ DOWNLOAD_MIME_TYPES = {
 def _log_to_response(log: TranscriptionLog, *, correctable: bool, has_corrections: bool) -> HistoryLogResponse:
     return HistoryLogResponse(
         task_uuid=str(log.task_uuid),
-        # isoformat（'T' 分隔）才能被所有瀏覽器的 new Date() 解析；str() 的空格分隔在 Safari 會變 Invalid Date
+        # str() 的空格分隔在 Safari 會變 Invalid Date
         request_timestamp=log.request_timestamp.isoformat() if log.request_timestamp else None,
         completed_at=log.completed_at.isoformat() if log.completed_at else None,
         status=log.status,
@@ -69,8 +69,6 @@ def _log_to_response(log: TranscriptionLog, *, correctable: bool, has_correction
 
 
 def _with_correction_state(db: Session, logs: list[TranscriptionLog]) -> list[HistoryLogResponse]:
-    """任務紀錄的回應，各帶能不能校正（app.services.correctability）與有沒有校正紀錄；有沒有片段、
-    有沒有校正紀錄各一次查完。"""
     task_uuids = [log.task_uuid for log in logs]
     with_segments = segment_repo.tasks_with_segments(db, task_uuids)
     with_records = CorrectionRepository.tasks_with_records(db, task_uuids)
@@ -85,8 +83,6 @@ def _with_correction_state(db: Session, logs: list[TranscriptionLog]) -> list[Hi
 
 
 def _download_filename(original_filename: Optional[str], fmt: str, version: Version) -> str:
-    """下載的檔名：音檔的主檔名換上輸出格式的副檔名。原始轉錄多一段 ``.original``（#346），例如
-    ``會議.srt`` 是校正後版本、``會議.original.srt`` 是原始轉錄，放在同一個資料夾不會搞混。"""
     stem = Path(original_filename or "transcript").stem
     marker = ".original" if version == Version.ORIGINAL else ""
     return f"{stem}{marker}.{fmt}"
@@ -240,8 +236,6 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     audio_filename = log.audio_filename
     CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
     segment_repo.delete_for_task(db, task_uuid, commit=False)
-    # 會議的內容都來自它的逐字稿，一起刪（#421 決定 3、55）：會議的功能後來關掉了也一樣。
-    # 上面開始寫之後才找，同時加成的會議才不會漏掉
     meeting_id = MeetingRepository.of_task(db, cast(UUID, log.task_uuid))
     organizing = MeetingRepository.delete(db, meeting_id) if meeting_id is not None else []
     if not history_repo.delete_log(db, task_uuid):

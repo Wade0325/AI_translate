@@ -1,5 +1,3 @@
-"""會議（#421）：整理成會議紀錄與提問。設定好語言模型才有這個功能（:func:`app.language_model.current`）。"""
-
 import uuid
 from datetime import datetime
 from pathlib import PurePath
@@ -27,10 +25,8 @@ def _require_language_model() -> None:
 
 
 status_router = APIRouter()
-"""只有「有沒有開」：沒有開時也答得出來。"""
 
 router = APIRouter(dependencies=[Depends(_require_language_model)])
-"""會議的端點都加在這裡：功能沒有開時一律 404。"""
 
 
 @status_router.get("/enabled")
@@ -44,7 +40,6 @@ _CANNOT_BE_A_MEETING = {
     Uncorrectable.WITH_TRANSLATION: "轉錄並翻譯的檔案不能加成會議",
     Uncorrectable.NO_SEGMENTS: "這個檔案是舊版轉錄的，沒有可以引用的片段，不能加成會議；重新轉錄之後就可以",
 }
-"""能加成會議的任務和能校正的相同（:mod:`app.services.correctability`）：都要有片段，而且片段是原話。"""
 
 
 @router.post("", response_model=MeetingResponse)
@@ -93,11 +88,9 @@ _EXTENSIONS = {upload_format.extension for upload_format in UPLOAD_FORMATS}
 
 
 def _title(log: TranscriptionLog) -> str:
-    """檔名，去掉音檔的副檔名。"""
     name = PurePath(cast(Optional[str], log.original_filename) or "會議")
     return name.stem if name.suffix.lower() in _EXTENSIONS else name.name
 
 
 def _held_at(log: TranscriptionLog) -> datetime:
-    """開會的時間：檔案裡記的錄音時間，沒有就用檔案的修改時間、送出的時間。"""
     return cast(datetime, log.recorded_at or log.file_modified_at or log.request_timestamp)

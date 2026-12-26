@@ -1,25 +1,15 @@
-/**
- * 兩邊的步驟對齊成同一條時間軸：比對頁的播放與並排影片都照它走。
- *
- * 第 i 段是兩邊的第 i 步，長度取較慢的一邊；較快的一邊播完這一步就停在最後一格，等慢的一邊。
- * 一邊沒有錄到這一步（只有另一邊有這一步，或前一步失敗後沒有執行）時，那一邊在這一段顯示說明卡。
- */
-
-/** 兩邊都沒有錄到的一步（例如兩邊都失敗在前面）也給說明卡這麼多秒，看得到它存在。 */
 export const CARD_SECONDS = 2
 
-/** 兩邊在畫面上的名稱。 */
 export const SIDE_LABELS = /** @type {const} */ ({ before: '改前', after: '改後' })
 
-/** 兩邊標籤的顏色：琥珀和藍色，色盲也分得出來。 */
 export const SIDE_COLORS = /** @type {const} */ ({ before: '#b45309', after: '#1d4ed8' })
 
 /**
  * @typedef {{ index: number, title: string, only: 'before' | 'after' | null,
  *   status: 'passed' | 'failed' | 'skipped' | 'notRun', start: number | null, end: number | null,
- *   error: string | null }} StepRecord 一邊的一步（recorder.js 記的）；start、end 是在這一邊影片裡的秒數
+ *   error: string | null }} StepRecord
  * @typedef {{ kind: 'video', from: number, to: number }
- *   | { kind: 'card', reason: 'skipped' | 'notRun', text: string }} Clip 說明卡的 text 是卡上的字
+ *   | { kind: 'card', reason: 'skipped' | 'notRun', text: string }} Clip
  * @typedef {{ index: number, title: string, start: number, duration: number, before: Clip, after: Clip }} Segment
  * @typedef {{ duration: number, segments: Segment[] }} Timeline
  */

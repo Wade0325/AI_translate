@@ -20,11 +20,8 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
     rules: {
-      // 以下兩條是 HMR／效能建議而非 bug：保留可見度，但不擋閘門
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
       'react-hooks/set-state-in-effect': 'warn',
-      // API 金鑰只存在後端；舊版曾把含明文金鑰的設定寫進 localStorage（#44）。
-      // 擋 localStorage.setItem，也擋經 window.、globalThis. 的寫法
       'no-restricted-syntax': ['error', {
         selector: "MemberExpression[property.name='setItem']"
           + ":matches([object.name='localStorage'], [object.property.name='localStorage'])",
@@ -36,12 +33,11 @@ export default defineConfig([
     },
   },
   {
-    // 在 Node 上執行的設定檔與 Playwright 的瀏覽器測試
     files: ['vite.config.js', 'playwright.config.js', 'e2e/**/*.js'],
     languageOptions: { globals: globals.node },
   },
   {
-    // 瀏覽器測試不是 React 程式：Playwright 的 fixture 用 use(...) 交出值，不是 React 的 use hook
+    // Playwright 的 fixture 用 use(...) 交出值，不是 React 的 use hook
     files: ['e2e/**/*.js'],
     rules: { 'react-hooks/rules-of-hooks': 'off' },
   },

@@ -1,4 +1,3 @@
-"""LocalExecutor（免安裝模式的行程內任務執行器）單元測試。"""
 import threading
 import time
 
@@ -29,7 +28,6 @@ def test_submit_runs_and_reports_success(executor):
 
     executor.submit(work, args=("ok",), task_id="t1")
     assert done.wait(5)
-    # 等 wrapper 寫入結束狀態
     for _ in range(50):
         if executor.state("t1") == SUCCESS:
             break
@@ -40,7 +38,6 @@ def test_submit_runs_and_reports_success(executor):
 
 
 def test_local_asr_queue_is_serialized(executor):
-    """local_asr 佇列 max_workers=1：任務不可並發（對齊 GPU worker solo -c 1）。"""
     running = []
     max_parallel = []
     lock = threading.Lock()
@@ -75,7 +72,6 @@ def test_revoke_before_start_skips_execution(executor):
     def victim():
         ran.append(1)
 
-    # local_asr 只有一個 worker：blocker 佔住後 victim 停在佇列中
     executor.submit(blocker, task_id="blocker", queue="local_asr")
     executor.submit(victim, task_id="victim", queue="local_asr", on_abandoned=abandoned.append)
     executor.revoke("victim")
@@ -88,20 +84,17 @@ def test_revoke_before_start_skips_execution(executor):
     assert ran == []
     assert executor.state("victim") == REVOKED
     assert executor.is_alive("victim") is False
-    # 不執行的任務照樣收尾：被撤銷的收尾只呼叫一次
     assert abandoned == [True]
 
 
 @pytest.mark.parametrize("ends_with", [RuntimeError("503"), None],
                          ids=["ended-with-an-error", "stopped-by-itself"])
 def test_revoking_a_started_task_lets_it_finish(executor, ends_with):
-    """開始之後才撤銷：執行緒不可 kill，照常跑完（任務自己看取消旗標停下、收尾），不另外收尾；
-    結束得了錯也不重試。"""
     attempts, alive, abandoned = [], [], []
 
     def cancelled_while_running():
         attempts.append(1)
-        executor.revoke("t-started")  # 使用者在執行途中取消
+        executor.revoke("t-started")
         alive.append(executor.is_alive("t-started"))
         if ends_with is not None:
             raise ends_with
@@ -113,7 +106,7 @@ def test_revoking_a_started_task_lets_it_finish(executor, ends_with):
     while time.time() < deadline and executor.is_alive("t-started"):
         time.sleep(0.05)
     assert len(attempts) == 1
-    assert alive == [True]  # 跑完之前都還算存活
+    assert alive == [True]
     assert abandoned == []
     assert executor.is_alive("t-started") is False
 
@@ -133,7 +126,6 @@ def test_shutdown_abandons_tasks_still_queued():
     executor.shutdown()
     release.set()
 
-    # 還在排隊的任務不再執行，以「不是被撤銷」收尾；執行中的照常跑完
     assert abandoned == [False]
     assert executor.is_alive("queued") is False
 

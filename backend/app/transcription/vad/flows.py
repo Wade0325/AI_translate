@@ -15,15 +15,13 @@ SAMPLING_RATE = 16000
 
 
 def split_audio_on_silence(request: AudioSplitRequest, vad_service) -> AudioSplitResult:
-    """用 Silero VAD 找出最接近中點的靜音間隙，將音訊分割為兩個 wav。"""
     logger.info(f"開始分割音訊: {Path(request.audio_path).name}")
 
     try:
         model, utils = vad_service.get_model_and_utils()
         get_speech_timestamps, _, read_audio, _, _ = utils
 
-        # 呼叫端保證已轉為 WAV。silero 的 read_audio 內部使用 torchaudio
-        # 已棄用的 I/O API（load / sox_effects，依安裝來源而異），僅在此局部抑制棄用警告
+        # silero 的 read_audio 內部使用 torchaudio 已棄用的 I/O API（load / sox_effects，依安裝來源而異）
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             wav = read_audio(request.audio_path, sampling_rate=SAMPLING_RATE)
@@ -39,7 +37,6 @@ def split_audio_on_silence(request: AudioSplitRequest, vad_service) -> AudioSpli
                 error_message="未檢測到語音片段"
             )
 
-        # 在所有夠長的靜音間隙中，挑最接近音檔中點者作為分割點
         best_split_point = None
         max_silence_duration = 0
 

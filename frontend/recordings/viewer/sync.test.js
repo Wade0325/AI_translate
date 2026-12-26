@@ -4,7 +4,6 @@ import { clock, segmentStart, sideStateAt } from './sync.js'
 
 const step = (index, title, start, end, status = 'passed') => ({ index, title, only: null, status, start, end, error: null })
 
-// 第 1 步：改前 2 秒、改後 3 秒；第 2 步：改前沒有（只有改後）、改後 2 秒
 const timeline = buildTimeline(
     [step(0, '打開', 0.5, 2.5), { ...step(1, '新功能', null, null, 'skipped'), only: 'after' }],
     [step(0, '打開', 0.4, 3.4), { ...step(1, '新功能', 3.4, 5.4), only: 'after' }],

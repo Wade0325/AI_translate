@@ -1,13 +1,3 @@
-"""basedpyright 閘門：只擋錯誤清單（.basedpyright/baseline.json）以外的新錯誤，並確認真的分析到檔案。
-
-由 tools/check.py 的 basedpyright 項目呼叫；用執行這支腳本的直譯器跑 basedpyright，
-也拿它當分析時的 Python 環境（``--pythonpath``）。設定在 repo 根目錄的 pyrightconfig.json。
-
-錯誤數是 0 還不夠：pyrightconfig.json 的 include 對不上時，pyright 回報 0 個錯誤，
-其實一個檔案也沒分析，所以分析到 0 個檔案也算失敗。清單裡的錯誤修掉時，basedpyright
-會自己把它們從清單拿掉；重產清單（--writebaseline）等於放寬閘門，tools/ratchet.py 會擋。
-"""
-
 from __future__ import annotations
 
 import json
@@ -16,11 +6,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SHOWN = 30  # 一次最多印幾則錯誤
+SHOWN = 30
 
 
 def verdict(report: dict) -> tuple[list[str], str | None]:
-    """basedpyright --outputjson 的報告 → (要印的錯誤, 失敗原因)；通過時失敗原因是 None。"""
     errors = [d for d in report.get("generalDiagnostics", []) if d.get("severity") == "error"]
     lines = []
     for d in errors[:SHOWN]:

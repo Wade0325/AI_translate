@@ -2,10 +2,6 @@ import { test, expect } from './support/test.js'
 import { reply } from './support/backend.js'
 import { LONG_RECORDING, audioState, currentRow, highlight, openCorrection, playerTime, row } from './support/correction.js'
 
-/**
- * 校正頁從給的位置開始（#425）：網址帶哪個片段、哪一秒，打開就停在那裡；沒有給、給的不對時和平常一樣。
- */
-
 test('網址帶哪個片段、哪一秒：打開就停在那裡，列表捲到那個片段，不自己開始播', async ({ page, mockBackend }) => {
     await openCorrection(page, mockBackend, { ...LONG_RECORDING, query: '?segment=0.0149&t=74.8' })
 
@@ -16,7 +12,6 @@ test('網址帶哪個片段、哪一秒：打開就停在那裡，列表捲到�
     await expect.poll(() => playerTime(page)).toBe(74.8)
     expect((await audioState(page)).paused).toBe(true)
 
-    // 按播放就從那一秒接著播，列表跟著走
     await page.getByRole('button', { name: '播放' }).click()
     await expect.poll(() => playerTime(page)).toBeGreaterThan(75.5)
     await expect(page.locator('[data-active]')).toBeInViewport()
@@ -59,7 +54,6 @@ test('播放停在別的地方時，停在給的片段，不跟著播放；按�
     await openCorrection(page, mockBackend, { ...LONG_RECORDING, query: '?segment=0.0149&t=20.2' })
 
     await expect(currentRow(page)).toContainText('第 150 句')
-    // 捲到列表中間，前後的片段也看得到
     for (const text of ['第 149 句', '第 150 句', '第 151 句']) await expect(row(page, text)).toBeInViewport({ ratio: 1 })
     await expect.poll(() => playerTime(page)).toBe(20.2)
     await page.getByRole('button', { name: '回到正在播放的片段' }).click()
@@ -72,7 +66,6 @@ test('離開時正跟著播放的，停在正在唸的片段；目前這個片�
     await expect(highlight(page, '第 150 句')).toBeInViewport()
     await expect.poll(() => playerTime(page)).toBe(74.8)
     await expect(page.getByRole('button', { name: '回到正在播放的片段' })).toHaveCount(0)
-    // 目前這個片段在前面，按 ↓ 從它的下一個開始
     await page.keyboard.press('ArrowDown')
     await expect(currentRow(page)).toContainText('第 3 句')
 })

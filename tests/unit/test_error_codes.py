@@ -1,8 +1,3 @@
-"""錯誤碼：例外對應成哪個錯誤碼與細節，以及前端每個錯誤碼都有中文文案（#24 門檻 4）。
-
-只從 :func:`app.core.error_codes.describe` 的輸出觀察。google-genai 的錯誤用 tests/support/fake_genai.py
-造，和 Gemini 真的回報的錯誤同一個類別與內容格式。
-"""
 import re
 from pathlib import Path
 
@@ -32,7 +27,7 @@ FRONTEND_CONSTANTS = (
 
 
 def _genai_error(code: int, status: str, message: str, details=None) -> genai_errors.APIError:
-    """Gemini 回報的錯誤，內容格式見 https://ai.google.dev/gemini-api/docs/api-errors 。"""
+    """內容格式見 https://ai.google.dev/gemini-api/docs/api-errors"""
     error = {"code": code, "message": message, "status": status}
     if details is not None:
         error["details"] = details
@@ -41,14 +36,10 @@ def _genai_error(code: int, status: str, message: str, details=None) -> genai_er
 
 
 def _wrapped(cause: BaseException, outer: BaseException) -> BaseException:
-    """``raise outer from cause``，和 Gemini 轉接器包裝 google-genai 錯誤的方式一樣。"""
     try:
         raise outer from cause
-    except BaseException as e:  # noqa: BLE001 - 只是為了接上 __cause__
+    except BaseException as e:
         return e
-
-
-# ── Gemini 回報的錯誤 ──
 
 
 @pytest.mark.parametrize("error, code", [
@@ -83,7 +74,6 @@ def test_gemini_api_errors_by_http_status(error, code):
 
 
 def test_failed_precondition_without_billing_is_not_a_billing_problem():
-    # 音檔還沒處理好時 Gemini 也回 FAILED_PRECONDITION，說成計費問題會誤導
     error = _genai_error(400, "FAILED_PRECONDITION", "The File files/abc is not in an ACTIVE state.")
     assert describe(error).code == ErrorCode.GEMINI_REQUEST_FAILED
 
@@ -102,7 +92,6 @@ def test_gemini_detail_is_the_status_and_message():
      ErrorCode.GEMINI_KEY_REJECTED),
 ])
 def test_wrapped_gemini_errors_are_classified_by_the_cause(cause, outer, code):
-    # Gemini 轉接器 raise _classify(e) from e：錯誤碼看裡面 google-genai 的狀態碼
     assert describe(_wrapped(cause, outer)).code == code
 
 
@@ -126,9 +115,6 @@ def test_missing_api_key():
     assert describe(ApiKeyMissingError("沒有設定 Gemini 的 API 金鑰")).code == ErrorCode.GEMINI_NO_API_KEY
 
 
-# ── 網路、本機 ──
-
-
 @pytest.mark.parametrize("error", [
     httpx.ConnectError("[Errno -3] Temporary failure in name resolution"),
     httpx.ReadTimeout("The read operation timed out"),
@@ -149,9 +135,7 @@ def test_network_errors(error):
     ("missing_weights", ErrorCode.LOCAL_MISSING_WEIGHTS),
     ("missing_package", ErrorCode.LOCAL_PACKAGE_MISSING),
     ("package_load_failed", ErrorCode.LOCAL_PACKAGE_LOAD_FAILED),
-    # 選了 CPU、記憶體總量不夠（#406）
     ("not_enough_memory", ErrorCode.LOCAL_NOT_ENOUGH_MEMORY),
-    # 選的裝置這個請求用不了：隱藏的模型只能用顯卡、這台電腦沒有那個裝置（#406）
     ("unsupported_device", ErrorCode.UNSUPPORTED_REQUEST),
 ])
 def test_local_not_ready(reason, code):
@@ -159,28 +143,22 @@ def test_local_not_ready(reason, code):
 
 
 def test_gpu_out_of_memory():
-    class OutOfMemoryError(RuntimeError):  # 和 torch.cuda.OutOfMemoryError 同名
+    class OutOfMemoryError(RuntimeError):
         pass
 
     assert describe(OutOfMemoryError("CUDA out of memory.")).code == ErrorCode.LOCAL_OUT_OF_MEMORY
-    # 舊版 torch：訊息寫著 out of memory 的 RuntimeError
     old = RuntimeError("CUDA error: out of memory")
     assert describe(old).code == ErrorCode.LOCAL_OUT_OF_MEMORY
 
 
 @pytest.mark.parametrize("error", [
-    # torch 2.8 配置不到這台電腦的記憶體時的原文（c10/core/impl/alloc_cpu.cpp），不含 out of memory。用顯卡時也會：MOSS
-    # 先載入這台電腦的記憶體，再搬到顯卡
+    # torch 2.8 配置不到這台電腦的記憶體時的原文（c10/core/impl/alloc_cpu.cpp），不含 out of memory
     RuntimeError("[enforce fail at alloc_cpu.cpp:121] data. DefaultCPUAllocator: not enough memory: "
                  "you tried to allocate 1073741824 bytes."),
-    MemoryError(),  # Python 自己配置不到記憶體
+    MemoryError(),
 ], ids=["torch", "python"])
 def test_running_out_of_the_computers_memory_is_not_an_internal_error(error):
-    # 程式地圖的陷阱 7：以前落到 INTERNAL（「發生了非預期的錯誤」）。寫的是這台電腦的記憶體，不是顯卡記憶體
     assert describe(error).code == ErrorCode.LOCAL_NOT_ENOUGH_MEMORY
-
-
-# ── 送出任務、任務 ──
 
 
 @pytest.mark.parametrize("error, code", [
@@ -202,7 +180,6 @@ def test_refused_requests(error, code):
     OperationalError("INSERT INTO transcription_logs VALUES (?)", ("祕密的檔名.mp3",), Exception("locked")),
 ])
 def test_database_errors_have_no_detail(error):
-    # SQL 原文與資料列不能上畫面：細節留空，原因只記在 log
     assert describe(error) == Failure(ErrorCode.DATABASE)
 
 
@@ -229,7 +206,6 @@ def test_because_with_a_database_error_names_only_the_step():
 
 def test_unknown_errors_are_internal():
     assert describe(KeyError("segments")) == Failure(ErrorCode.INTERNAL, "'segments'")
-    # 沒有訊息時至少寫出例外的類型
     assert describe(RuntimeError()) == Failure(ErrorCode.INTERNAL, "RuntimeError")
 
 
@@ -239,11 +215,7 @@ def test_detail_is_trimmed():
     assert describe(RuntimeError("  [[分段 1 失敗]]  ")).detail == "分段 1 失敗"
 
 
-# ── 錯誤碼本身 ──
-
-
 def test_error_code_values_are_unchanged():
-    # 存在資料庫裡、送到前端的字串，改了舊紀錄就對不上前端的文案
     assert {c.value for c in ErrorCode} == {
         "GEMINI_NO_API_KEY", "GEMINI_KEY_REJECTED", "GEMINI_BILLING", "GEMINI_QUOTA",
         "GEMINI_UNAVAILABLE", "GEMINI_BLOCKED", "GEMINI_REQUEST_FAILED", "NETWORK",
@@ -265,6 +237,5 @@ def _frontend_error_codes(source: str) -> set[str]:
 
 
 def test_every_error_code_has_frontend_copy():
-    # 後端映像的 build context 只有 backend/，兩邊各自宣告一份，由這個測試對齊
     frontend = _frontend_error_codes(FRONTEND_CONSTANTS.read_text(encoding="utf-8"))
     assert {c.value for c in ErrorCode} <= frontend

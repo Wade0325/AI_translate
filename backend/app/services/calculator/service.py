@@ -7,11 +7,6 @@ logger = setup_logger(__name__)
 
 
 class CalculatorService:
-    """
-    提供價格估算和性能度量的服務窗口。
-    此服務的職責是根據傳入的數據計算費用和匯總性能指標。
-    """
-
     def calculate_metrics(
         self,
         items: List[CalculationItem],
@@ -19,18 +14,6 @@ class CalculatorService:
         processing_time_seconds: Optional[float] = None,
         audio_duration_seconds: Optional[float] = None
     ) -> PriceCalculationResponse:
-        """
-        根據計費項目、模型名稱和性能數據計算所有指標。
-
-        Args:
-            items: 計費項目的列表。
-            model: 使用的模型名稱。
-            processing_time_seconds: 任務總處理時間（秒）。
-            audio_duration_seconds: 原始音訊總時長（秒）。
-
-        Returns:
-            包含成本、token、性能指標和詳細細目的回應物件。
-        """
         total_input_tokens = sum(item.input_tokens for item in items)
         total_output_tokens = sum(item.output_tokens for item in items)
         logger.info(f"執行計算指標，模型: {model}")

@@ -1,23 +1,8 @@
-"""免安裝版 SQLite 的升級測試（#48）。
+"""每次發布免安裝版之前另存一份：在 repo 根目錄把環境變數 PYTHONPATH 設成 backend，
+用裝了 backend/requirements-dev.txt 的 python 執行 ``python tests/unit/test_sqlite_upgrade.py <名稱> <commit>``，
+寫進 tests/fixtures/sqlite_schema/<名稱>.sql；檔名依發布順序排序。
 
-免安裝版的 app.db 會跨版本保留，新版程式要接手舊版建立的資料庫，而 init_db() 的自動
-遷移只會補缺少的欄位（不帶 NOT NULL 與預設值）與索引（不帶 UNIQUE）。這裡對
-tests/fixtures/sqlite_schema/ 的每一份凍結 schema，在暫存資料夾建 SQLite、跑
-init_db()，再和用目前 models.py 新建的資料庫比對欄位、型別、可空性與唯一約束。
-
-凍結檔：
-  * 每一份是某一版 models.py 在 SQLite 建出的 DDL，檔頭註明來源 commit。還沒發布過
-    免安裝版，第一份取自 #48 開工時的 main。
-  * 每次發布免安裝版之前另存一份：在 repo 根目錄把環境變數 PYTHONPATH 設成 backend，用
-    裝了 backend/requirements-dev.txt 的 python 執行
-    ``python tests/unit/test_sqlite_upgrade.py <名稱> <commit>``，寫進
-    tests/fixtures/sqlite_schema/<名稱>.sql；檔名依發布順序排序。
-  * 既有的凍結檔一律不改。之後的 PR 改到資料表結構、讓這個測試變紅時，要把 SQLite 的
-    升級步驟做進程式，不能靠改寫凍結檔讓它變綠（docs/agents/merging.md 的資料表結構
-    例外）。代理在 check 綠燈後就自己合併，這條規則沒有人工把關，所以寫在這裡。
-
-測試把 session.py 模組層級的 engine 與 SessionLocal 換成暫存資料夾裡的 SQLite，不碰
-資料目錄的 app.db 或任何既有的資料庫。
+既有的凍結檔一律不改。
 """
 
 import sys
@@ -35,7 +20,6 @@ FROZEN_SCHEMAS = sorted(FROZEN_DIR.glob("*.sql"))
 
 
 def _snapshot(engine) -> dict:
-    """{表名: {"columns": {欄名: (型別, 可空)}, "unique": {(欄名, ...)}}}"""
     inspector = inspect(engine)
     snapshot = {}
     for table in inspector.get_table_names():
@@ -55,7 +39,6 @@ def _snapshot(engine) -> dict:
 
 
 def _schema_diff(upgraded_engine, fresh_engine) -> list[str]:
-    """升級後與新建的資料庫逐項比對，回傳差異；一致時回傳空清單。"""
     upgraded, fresh = _snapshot(upgraded_engine), _snapshot(fresh_engine)
     diff = []
     for table in sorted(fresh.keys() - upgraded.keys()):
@@ -89,7 +72,6 @@ def _nullable(value: bool) -> str:
 
 @pytest.fixture
 def sqlite_engine(tmp_path):
-    """在 tmp_path 建 SQLite 檔的 engine（和免安裝模式同一個工廠）；測試結束時釋放檔案。"""
     engines = []
 
     def make(name: str):
@@ -103,7 +85,6 @@ def sqlite_engine(tmp_path):
 
 
 def _upgrade(engine, monkeypatch, build_old):
-    """build_old 在 engine 建出舊版資料庫，換掉 session 的 engine 後跑 init_db()。"""
     build_old(engine)
     monkeypatch.setattr(session, "engine", engine)
     monkeypatch.setattr(session, "SessionLocal", session.sessionmaker(bind=engine))
@@ -156,7 +137,6 @@ def test_upgraded_database_matches_fresh_one(frozen, sqlite_engine, monkeypatch)
 
 @pytest.mark.parametrize("frozen", FROZEN_SCHEMAS, ids=lambda path: path.stem)
 def test_tasks_from_before_the_upgrade_have_no_recorded_time(frozen, sqlite_engine, monkeypatch):
-    """升級之後，之前的任務照樣讀得到、錄音時間與檔案修改時間是空的，新的任務記得進去（#441）。"""
     old, new = uuid.uuid4(), uuid.uuid4()
 
     def build(engine):
@@ -179,11 +159,6 @@ def test_tasks_from_before_the_upgrade_have_no_recorded_time(frozen, sqlite_engi
 
 
 def _legacy_metadata(*, omit=(), retype=None, extra=(), unique=True) -> MetaData:
-    """模擬舊版：目前的 models.py，只有 transcript_segments 照參數改過。
-
-    omit 是舊版還沒有的欄位、retype 是舊版的型別、extra 是舊版有而現在刪掉的欄位、
-    unique=False 是舊版還沒有 (task_uuid, seg_key) 的唯一約束。
-    """
     retype = retype or {}
     metadata = MetaData()
     for table in models.Base.metadata.sorted_tables:
@@ -210,7 +185,6 @@ def test_dropped_column_is_reported(sqlite_engine, monkeypatch):
 
 
 def test_new_not_null_column_is_reported(sqlite_engine, monkeypatch):
-    # 舊版還沒有 seg_key：自動遷移補上的欄位不帶 NOT NULL
     legacy = _legacy_metadata(omit={"seg_key"}, unique=False)
     old = _upgrade(sqlite_engine("old.db"), monkeypatch, legacy.create_all)
 
@@ -238,7 +212,6 @@ def test_new_unique_constraint_is_reported(sqlite_engine, monkeypatch):
 
 
 if __name__ == "__main__":
-    # 凍結目前 models.py 的 SQLite schema；用法見檔頭
     name, commit = sys.argv[1:3]
     engine = session._create_engine("sqlite://")
     models.Base.metadata.create_all(engine)

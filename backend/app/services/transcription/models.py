@@ -7,9 +7,6 @@ from app.core.speaker_count import SpeakerCount
 
 
 class TranscriptionTaskResult(BaseModel):
-    """
-    單次轉錄任務的結果
-    """
     success: bool = Field(..., description="轉錄是否成功")
     text: str = Field(
         default="",
@@ -22,7 +19,6 @@ class TranscriptionTaskResult(BaseModel):
         description="失敗、或沒有片段時的錯誤碼（app.core.error_codes），由寫下 text 的地方一起寫；"
                     "沒寫時任務生命週期把失敗當成 INTERNAL、沒有片段當成 NO_TRANSCRIPT。",
     )
-    # 預設值寫成 default=：寫成第一個位置參數時，型別檢查看不出欄位有預設值
     input_tokens: int = Field(default=0, description="輸入 token 數量")
     output_tokens: int = Field(default=0, description="輸出 token 數量")
     total_tokens: int = Field(default=0, description="使用的 token 總數")
@@ -66,11 +62,6 @@ class TranscriptionTaskResult(BaseModel):
 
 
 class TranscriptionResponse(BaseModel):
-    """
-    完整轉錄結果（任務完成時 WS 推送的 payload；批次取回結果時從任務紀錄與片段重新產生，
-    見 app.tasks.lifecycle.completed_result）。
-    僅保留前端實際消費的欄位；細部費用/耗時另存於 transcription_logs。
-    """
     task_uuid: uuid.UUID = Field(..., description="此次轉錄任務的唯一標識符")
     transcripts: Dict[str, Any] = Field(..., description="各種格式的轉錄結果")
     tokens_used: int = Field(..., description="使用的 token 總數")

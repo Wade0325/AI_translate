@@ -11,7 +11,6 @@ const noteStyle = { color: "#8888a8", fontSize: 12 }
 /** @type {import("react").CSSProperties} */
 const pathStyle = { color: "#e8e8e8", fontSize: 12, fontFamily: "monospace", wordBreak: "break-all" }
 
-/** 免安裝版 data 資料夾裡的項目：哪些是個人資料，哪些只是模型權重。 */
 const DATA_ITEMS = [
     ["app.db", "任務紀錄、轉錄結果、Gemini 任務送出的提示詞（不含使用者文稿）與 API 金鑰"],
     ["audio_store", "保留音檔"],
@@ -21,10 +20,6 @@ const DATA_ITEMS = [
     ["models", "本機模型的權重"],
 ]
 
-/**
- * 設定頁「資料與隱私」（#231 Q1、Q7）：保留音檔留在哪、留多久、目前留了多少，可以一次刪掉；
- * 免安裝版另外說明 data 資料夾裡哪些是個人資料。app 裡的「清除所有資料」與匯出延後（Q7）。
- */
 export function LocalDataCard() {
     const [data, setData] = useState(null)
     const [failed, setFailed] = useState(false)

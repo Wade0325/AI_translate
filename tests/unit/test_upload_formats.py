@@ -1,9 +1,3 @@
-"""上傳驗證（#258）：輸入檔名與大小，輸出收（連同格式），或不收的原因。
-
-瀏覽器給的 MIME 類型不參與判斷（見 app/core/upload_formats.py）；經上傳端點、帶各種 MIME 的情況在
-tests/integration/test_upload_api.py。
-"""
-
 import pytest
 
 from app.core.upload_formats import (
@@ -18,7 +12,6 @@ from app.core.upload_formats import (
 MB = 1024 ** 2
 
 TWO_HOUR_WAV_BYTES = {
-    # 2 小時 × 取樣率 × 聲道 × 每個樣本的位元組，加上 44 位元組的檔頭
     "44.1 kHz 立體聲 16-bit": 7200 * 44100 * 2 * 2 + 44,
     "48 kHz 立體聲 16-bit": 7200 * 48000 * 2 * 2 + 44,
     "48 kHz 立體聲 24-bit": 7200 * 48000 * 2 * 3 + 44,

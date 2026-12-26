@@ -1,10 +1,3 @@
-"""tools/release_assets.py：發版的附件、標題與 release notes（#278、ADR 0012）。
-
-真的建置、抓 FFmpeg 原始碼與上傳 GitHub Release 要在 Windows 與 GitHub 上跑：prepare 與 check 由 CI 的
-portable job 每個 PR 跑一次，上傳、公開與轉正式版要按「發測試版」「轉正式版」才跑得到。這裡測判斷本身：
-附件缺一個、多一個、雜湊不符，或草稿上的附件和建置的不同時，都要擋下來；三個階段（測試中、正式版、未通過）
-的標題與說明各自正確，「已知限制」與連結都指向這個 tag；轉正式版前後是同一個 release、附件完全不變。
-"""
 import hashlib
 import json
 import re
@@ -19,7 +12,6 @@ REPO = "Wade0325/AI_translate"
 TAG = "v0.2.1.315"
 PINS = ffmpeg_sources.pins((ROOT / "build_release.ps1").read_text(encoding="utf-8-sig"))
 EXPECTED = release_assets.expected_assets(TAG, PINS)
-# Markdown 連結的目標不是網址（沒有 scheme）
 RELATIVE_LINK = re.compile(r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)[^)]*\)")
 
 
@@ -28,7 +20,6 @@ def _sha256(data: bytes) -> str:
 
 
 def _assets(directory: Path, expected=EXPECTED) -> Path:
-    """每個附件都放一點內容，SHA256SUMS 列出其他每一個。"""
     directory.mkdir(parents=True, exist_ok=True)
     names = [name for name in expected if name != release_assets.SUMS]
     for name in names:
@@ -44,7 +35,6 @@ class TestTitle:
         assert release_assets.title(TAG, release_assets.FAILED) == "Mimiji v0.2.1.315（未通過，請勿使用）"
 
     def test_official_title_has_no_beta(self):
-        # ADR 0012：正式版不寫 beta（改了 #24「標示 beta」的共識）
         assert "beta" not in release_assets.title(TAG, release_assets.OFFICIAL)
 
     @pytest.mark.parametrize("tag", ["vfoo", "v1", "v1.2", "v0.1.0", "v0.1.0-rc.1", "0.2.1.315", "v0.2.1.315-rc.1",
@@ -80,7 +70,6 @@ class TestPrepare:
         package.write_bytes(b"PK zip")
 
         def fake_fetch(outdir: Path, script: str) -> list[Path]:
-            # ffmpeg_sources.fetch 的行為：三個附件加上只列它們的 SHA256SUMS
             assert "$FfmpegCommit" in script
             outdir.mkdir(parents=True, exist_ok=True)
             names = list(PINS.release_assets[:-1])
@@ -137,7 +126,7 @@ class TestCheck:
     def test_sums_must_list_every_asset_and_nothing_else(self, tmp_path):
         directory = _assets(tmp_path / "a")
         names = [EXPECTED[1], EXPECTED[2], EXPECTED[3]]
-        ffmpeg_sources.write_sums(directory, names)  # 只有 FFmpeg 的那一份
+        ffmpeg_sources.write_sums(directory, names)
         with (directory / "SHA256SUMS").open("a", encoding="ascii", newline="\n") as f:
             f.write(f"{'0' * 64}  other.zip\n")
         assert release_assets.check(directory, EXPECTED) == [
@@ -203,7 +192,6 @@ class TestKnownLimitations:
             release_assets.known_limitations("## 🚧 已知限制\n\n---\n", REPO, TAG)
 
     def test_the_real_readme_has_the_section(self):
-        # 改 README 的標題或刪掉這一節時在這裡紅燈，不要等到發測試版才失敗
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         text = release_assets.known_limitations(readme, REPO, TAG)
         assert "說話者編號" in text
@@ -290,7 +278,6 @@ def _body(stage: str) -> str:
 
 
 def _release(directory: Path, *, draft: bool = True, stage: str = release_assets.PRERELEASE, **overrides) -> dict:
-    """GitHub API 回傳的 release：附件都上傳完成，大小與 digest 和 directory 裡的相同。"""
     assets = [{"id": number, "name": name, "state": "uploaded", "size": (directory / name).stat().st_size,
                "digest": f"sha256:{_sha256((directory / name).read_bytes())}"}
               for number, name in enumerate(EXPECTED, 100)]
@@ -365,7 +352,7 @@ def _published(tag: str, *, prerelease: bool, draft: bool = False, name: str = "
 
 
 RELEASES = [
-    _published("v0.1.0", prerelease=True),  # 改版前的三段版本，以 Pre-release 發布
+    _published("v0.1.0", prerelease=True),
     _published("v0.2.1.315", prerelease=True),
     _published("v0.2.2.320", prerelease=False),
     _published("v0.2.3.330", prerelease=True),
@@ -378,14 +365,14 @@ class TestPreviousRelease:
     @pytest.mark.parametrize(("tag", "previous"), [
         ("v0.2.1.315", "v0.1.0"),
         ("v0.2.2.320", "v0.2.1.315"),
-        ("v0.2.4.340", "v0.2.3.330"),  # 草稿不算
+        ("v0.2.4.340", "v0.2.3.330"),
         ("v0.3.1.400", "v0.2.3.330"),
     ])
     def test_testing_versions_start_from_the_last_published_release(self, tag, previous):
         assert release_assets.previous_release(tag, RELEASES) == previous
 
     @pytest.mark.parametrize(("tag", "previous"), [
-        ("v0.2.1.315", "v0.1.0"),  # 還沒有正式版：從改版前的 v0.1.0 算起
+        ("v0.2.1.315", "v0.1.0"),
         ("v0.2.2.320", "v0.1.0"),
         ("v0.2.4.340", "v0.2.2.320"),
     ])
@@ -434,7 +421,6 @@ class TestPromotion:
         before = self._before(tmp_path)
         assert release_assets.promotion_problems(TAG, before, RELEASES, release_assets.OFFICIAL) == [
             f"已經有比 {TAG} 新的正式版：v0.2.2.320"]
-        # 標成未通過不受影響
         assert release_assets.promotion_problems(TAG, before, RELEASES, release_assets.FAILED) == []
 
     def test_promoted_release_keeps_the_same_assets(self, tmp_path):
@@ -497,7 +483,7 @@ class TestCli:
         assert release_assets.main(args) == 0
         text = out.read_text(encoding="utf-8")
         assert text.startswith("## 下載") and text.endswith(CHANGES)
-        assert "目前是測試版：" in text  # 測試用的 README，不是 repo 的
+        assert "目前是測試版：" in text
 
     def test_title_stage(self, capsys):
         assert release_assets.main(["title", TAG, "--stage", "failed"]) == 0
@@ -509,7 +495,7 @@ class TestCli:
 
     def test_previous_reads_paginated_releases(self, tmp_path, capsys):
         response = tmp_path / "releases.json"
-        response.write_text(json.dumps([RELEASES[:3], RELEASES[3:]]), encoding="utf-8")  # gh api --paginate --slurp
+        response.write_text(json.dumps([RELEASES[:3], RELEASES[3:]]), encoding="utf-8")
         assert release_assets.main(["previous", "v0.2.4.340", str(response)]) == 0
         assert capsys.readouterr().out == "v0.2.3.330\n"
         assert release_assets.main(["previous", "v0.0.1.1", str(response)]) == 0
@@ -530,7 +516,6 @@ class TestCli:
         args = ["verify-promotion", TAG, str(before), str(after), "--stage", "official", "--latest", str(latest)]
         assert release_assets.main(args) == 0
         assert "是現在的 Latest" in capsys.readouterr().out
-        # 轉過之後不能再轉一次
         assert release_assets.main(["check-promotion", TAG, str(after), str(releases), "--stage", "official"]) == 1
         assert "只有還在測試中的版本" in capsys.readouterr().err
 

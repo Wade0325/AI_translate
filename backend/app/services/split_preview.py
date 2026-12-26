@@ -1,5 +1,3 @@
-"""去靜音與切點預覽（開發者工具，#13 Q6）— 只做轉錄前的處理，不轉錄。"""
-
 from __future__ import annotations
 
 import uuid
@@ -33,13 +31,6 @@ def run_vad_test(
     original_filename: str,
     include_split: bool = True,
 ) -> dict[str, Any]:
-    """
-    預覽單一音檔的去靜音與切點：
-      1. 去靜音 → speech_only.wav（只看音量，不需要 Silero）
-      2. （可選）找切點 → part1.wav / part2.wav（Silero）
-
-    產物一律保存到 vad_artifacts/（不受 VAD_KEEP_ARTIFACTS 開關限制）。
-    """
     temp_dir = file_path.parent
     task_id = uuid.uuid4().hex[:12]
     to_cleanup: list[Path] = []
@@ -49,7 +40,6 @@ def run_vad_test(
     split_payload: Optional[dict[str, Any]] = None
     artifact_dir: Optional[str] = None
 
-    # --- 1. 去靜音 ---
     extract_result = remove_silence(file_path, temp_dir)
     to_cleanup.extend(extract_result.cleanup_files)
 
@@ -76,7 +66,7 @@ def run_vad_test(
             "total_duration_seconds": round(total_duration, 2),
             "segment_count": len(extract_result.segments),
             "would_use_speech_only": used,
-            "segments": extract_result.segments[:20],  # UI 預覽上限
+            "segments": extract_result.segments[:20],
             "segments_truncated": len(extract_result.segments) > 20,
         }
     else:
@@ -85,7 +75,6 @@ def run_vad_test(
             "error": "無法提取語音片段（可能全段靜音或格式不支援）",
         }
 
-    # --- 2. 找切點（模擬轉錄失敗後的切段重試）---
     if include_split:
         wav_path = convert_to_wav(file_path, temp_dir)
         if wav_path is None:

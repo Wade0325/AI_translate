@@ -16,9 +16,6 @@ const BAR_STYLE = {
 const RATE_OPTIONS = PLAYBACK_RATES.map((rate) => ({ value: rate, label: `${rate} 倍` }))
 
 /**
- * 校正頁上方固定的播放列（#347）：播放與暫停、進度條、目前時間與總長、播放速度。保留音檔不能播放時
- * 整列換成 notice 那一句。
- *
  * @param {{
  *   playing: boolean,
  *   time: number,

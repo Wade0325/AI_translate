@@ -18,7 +18,6 @@ const BAR_STYLE = {
 /** @type {import("react").CSSProperties} */
 const COUNT_STYLE = { minWidth: 96, color: "#8888a8", fontSize: 12, whiteSpace: "nowrap" }
 
-/** 符合的片段數，例如「2／5 個片段」；沒有要找的字時不寫。 */
 function countText(query, total, current) {
     if (!query) return ""
     if (!total) return "沒有符合的片段"
@@ -26,12 +25,6 @@ function countText(query, total, current) {
 }
 
 /**
- * 校正頁的尋找與全部取代（#356）。在校正頁按 Ctrl+F 打開（片段列表只畫看得到的那幾列，瀏覽器內建的尋找找不到
- * 沒畫出來的片段）。
- *
- * - 尋找框裡 Enter 下一個、Shift+Enter 上一個、Esc 收起來；寫出符合的片段數與現在是第幾個。
- * - 全部取代之前先寫明會改到幾個片段、一共幾處，確認之後才做；取代之後內容都和現在相同時不能按。
- *
  * @param {{
  *   search: ReturnType<typeof import("@/hooks/useSegmentSearch").useSegmentSearch>,
  *   onReplaceAll: (find: string, replacement: string) => Promise<unknown>,
@@ -43,12 +36,10 @@ export function FindBar({ search, onReplaceAll, onClose }) {
     const inputRef = useRef(/** @type {import("antd").InputRef | null} */ (null))
     const [replacing, setReplacing] = useState(false)
 
-    // 打開時與再按一次 Ctrl+F 時，焦點放進尋找框並選起原本的字，直接打就是新的要找的字
     useEffect(() => {
         inputRef.current?.focus({ cursor: "all" })
     }, [focusRequest])
 
-    /** 尋找框：Enter 下一個、Shift+Enter 上一個、Esc 收起來。「取代為」框只收 Esc。 */
     const onKeyDown = (event, { navigate }) => {
         const action = findKeyAction({
             key: event.key,

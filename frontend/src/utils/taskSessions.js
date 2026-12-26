@@ -1,7 +1,3 @@
-/**
- * 將 Task 頁的批次與單檔任務依 session_id 分組（同一次 Start = 同一組）。
- */
-
 import { resolveSessionIdFromStorage } from './transcribeSessions'
 import { TASK_STATUS } from '../constants/taskStatus'
 
@@ -20,7 +16,7 @@ function countSessionFiles(items) {
   }, 0)
 }
 
-const CLUSTER_WINDOW_MS = 10 * 60 * 1000 // 同一次 Start 的檔案通常在 10 分鐘內建立
+const CLUSTER_WINDOW_MS = 10 * 60 * 1000
 
 function resolveSingleSessionId(task) {
   if (task.session_id) return task.session_id
@@ -29,7 +25,6 @@ function resolveSingleSessionId(task) {
   return null
 }
 
-/** 無 session_id 的單檔任務：依建立時間與模型合併為同一組 */
 function clusterSinglesWithoutSession(tasks) {
   const orphans = tasks.filter((t) => !resolveSingleSessionId(t))
   const withSession = tasks.filter((t) => resolveSingleSessionId(t))
@@ -66,8 +61,8 @@ function clusterSinglesWithoutSession(tasks) {
 }
 
 /**
- * @param {Array} batchTasks  GET /batch/tasks
- * @param {Array} singleTasks GET /history/active
+ * @param {Array} batchTasks
+ * @param {Array} singleTasks
  * @returns {Array<{ sessionId: string, startedAt: string|null, items: Array }>}
  */
 export function buildTaskSessions(batchTasks = [], singleTasks = []) {
@@ -119,23 +114,17 @@ export function buildTaskSessions(batchTasks = [], singleTasks = []) {
     .sort((a, b) => parseTime(b.startedAt) - parseTime(a.startedAt))
 }
 
-// 批次還在進行的狀態（backend/app/core/batch_state.py 的 IN_PROGRESS）：應該有任務看著它
+// backend/app/core/batch_state.py 的 IN_PROGRESS
 const BATCH_IN_PROGRESS = ["POLLING", "UPLOADING", "RECOVERING"]
 
-/** 批次還在處理：在進行中的狀態，而且沒有查到看著它的任務已經不在。 */
 export function isBatchProcessing(task) {
   return BATCH_IN_PROGRESS.includes(task.status) && task.is_alive !== false
 }
 
-/** 批次停住了：在進行中的狀態，看著它的任務卻已經不在（例如應用程式重啟了）。 */
 export function isBatchInterrupted(task) {
   return BATCH_IN_PROGRESS.includes(task.status) && task.is_alive === false
 }
 
-/**
- * 任務卡片顯示的狀態：批次的狀態；停住的批次改用只在畫面上用的名稱，上傳中停住的是
- * UPLOADING_DEAD，輪詢中、復原中停住的是 INTERRUPTED。
- */
 export function batchDisplayStatus(task) {
   if (!isBatchInterrupted(task)) return task.status
   return task.status === "UPLOADING" ? "UPLOADING_DEAD" : "INTERRUPTED"
@@ -149,7 +138,6 @@ export function isBatchFailed(task) {
   return task.status === "FAILED"
 }
 
-/** 單檔任務還沒結束：排隊中，或輪到它了、正在處理。 */
 export function isSingleUnfinished(task) {
   return [TASK_STATUS.QUEUED, TASK_STATUS.PROCESSING].includes(task.status)
 }

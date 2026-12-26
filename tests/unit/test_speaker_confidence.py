@@ -1,7 +1,3 @@
-"""說話者機率跟著說話者編號換，合併完成時只留下片段的說話者的機率（app.transcription.speaker_confidence）。
-
-分段轉錄、接續與收斂實際換編號的流程見 tests/integration/test_provider_seam.py 的 TestSpeakerConfidence。
-"""
 import pytest
 
 from app.transcription import speaker_confidence
@@ -20,18 +16,15 @@ class TestRenamed:
         assert renamed == {"S2": 0.7, "S0": 0.3}
 
     def test_numbers_merged_into_one_add_up(self):
-        # 照所選人數收斂把 S3 併進 S1：模型在兩個都是同一位的編號之間猶豫，換完就不算不確定
         renamed = speaker_confidence.renamed(segment("S3", {"S3": 0.55, "S1": 0.4, "S2": 0.05}),
                                              {"S3": "S1", "S1": "S1", "S2": "S2"})
         assert renamed == pytest.approx({"S1": 0.95, "S2": 0.05})
 
     def test_own_speaker_missing_from_the_mapping_keeps_its_number(self):
-        # 和換說話者編號的規則相同：對照裡沒有的照舊
         assert speaker_confidence.renamed(segment("S4", {"S4": 0.8, "S0": 0.2}), {"S0": "S1"}) == {
             "S4": 0.8, "S1": 0.2}
 
     def test_other_numbers_missing_from_the_mapping_are_dropped(self):
-        # 模型考慮過、這一段卻沒有人用的編號：不知道換完是誰（可能撞到別人的新編號），丟掉
         assert speaker_confidence.renamed(segment("S0", {"S0": 0.6, "S5": 0.4}), {"S0": "S1"}) == {"S1": 0.6}
 
     def test_segment_without_probabilities(self):
@@ -49,7 +42,6 @@ class TestSettled:
         assert speaker_confidence.settled(segment(speaker, probs))["speaker_confidence"] is None
 
     def test_segment_without_probabilities_is_left_as_it_is(self):
-        # Gemini、VibeVoice 的片段不加這一欄
         original = {"seg_key": "0000", "speaker": "S0", "text": "好"}
         settled = speaker_confidence.settled(original)
         assert settled == original

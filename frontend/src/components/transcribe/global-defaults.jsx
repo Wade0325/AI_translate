@@ -10,9 +10,6 @@ import { SPEAKER_MENU_HEIGHT, speakerCountOptions } from "@/utils/speakerCount"
 const { Text } = Typography
 const { TextArea } = Input
 
-/**
- * promptDisabledReason：所選的模型不支援提示詞時的原因；有值時提示詞欄位停用並顯示它。
- */
 export function GlobalDefaults({ config, onChange, onApplyAll, fileCount = 0, promptDisabledReason = null }) {
     const [promptOpen, setPromptOpen] = useState(false)
     const [applyFlash, setApplyFlash] = useState(false)
@@ -23,9 +20,7 @@ export function GlobalDefaults({ config, onChange, onApplyAll, fileCount = 0, pr
 
     return (
         <div style={{ borderRadius: 8, border: '1px solid #3a3a5c', background: '#1e1e3a' }}>
-            {/* Primary controls row - always visible */}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '12px 16px', padding: 12 }}>
-                {/* Language */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <Text style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#8888a8' }}>
                         <Languages size={12} /> Language
@@ -41,10 +36,8 @@ export function GlobalDefaults({ config, onChange, onApplyAll, fileCount = 0, pr
                     />
                 </div>
 
-                {/* Divider */}
                 <div style={{ height: 32, width: 1, background: '#3a3a5c', alignSelf: 'flex-end' }} />
 
-                {/* 說話者人數（#351）：Auto 照模型判斷，或 1 到 8 人；超過 8 人選 Auto */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <Text style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#8888a8' }}>
                         <Users size={12} /> Speakers
@@ -60,10 +53,8 @@ export function GlobalDefaults({ config, onChange, onApplyAll, fileCount = 0, pr
                     />
                 </div>
 
-                {/* Divider */}
                 <div style={{ height: 32, width: 1, background: '#3a3a5c', alignSelf: 'flex-end' }} />
 
-                {/* Prompt toggle：所選的模型不支援提示詞時仍可展開，看得到停用的欄位與原因 */}
                 <div style={{ alignSelf: 'flex-end' }}>
                     <Tooltip title={promptDisabledReason}>
                         <button
@@ -103,10 +94,8 @@ export function GlobalDefaults({ config, onChange, onApplyAll, fileCount = 0, pr
                     </Tooltip>
                 </div>
 
-                {/* Spacer */}
                 <div style={{ flex: 1 }} />
 
-                {/* Apply All button */}
                 {fileCount > 0 && onApplyAll && (
                     <div style={{ alignSelf: 'flex-end' }}>
                         <button
@@ -139,7 +128,6 @@ export function GlobalDefaults({ config, onChange, onApplyAll, fileCount = 0, pr
                 )}
             </div>
 
-            {/* Prompt area - toggled below the row */}
             {promptOpen && (
                 <div style={{ borderTop: '1px solid #3a3a5c', padding: '8px 12px 12px' }}>
                     <TextArea

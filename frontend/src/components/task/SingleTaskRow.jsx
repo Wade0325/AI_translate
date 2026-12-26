@@ -92,14 +92,12 @@ export default function SingleTaskRow({ task }) {
                                 · ${task.cost.toFixed(4)}
                             </Text>
                         )}
-                        {/* 原因照錯誤碼寫出來，滑過去看下一步、錯誤碼與細節 */}
                         {task.status === TASK_STATUS.FAILED && (task.error_code || task.error_message) && (
                             <>
                                 <Text style={{ fontSize: 11, color: "#e05252" }}>·</Text>
                                 <FailureSummary failure={failureOf(task)} style={{ maxWidth: 360 }} />
                             </>
                         )}
-                        {/* 完成了，轉錄結果卻可能少了一段（#257）：滑過去看下一步 */}
                         {task.status === TASK_STATUS.COMPLETED && describeTailLoss(task.tail_loss_from_seconds) && (
                             <>
                                 <Text style={{ fontSize: 11, color: "#e0b84a" }}>·</Text>

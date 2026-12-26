@@ -31,7 +31,6 @@ const { Text } = Typography
 // 6 個日曆月最長 184 天，190 天留緩衝，避免最舊月份的頭幾天被截掉
 const USAGE_WINDOW_DAYS = 190
 
-// 後端 daily 的 date 是伺服器本地日期字串，月份切齊也用本地時間（見 localDateKey 說明）
 const monthKeyOf = (date) => localDateKey(date).slice(0, 7)
 
 function sumUsage(rows) {
@@ -45,7 +44,6 @@ function sumUsage(rows) {
     )
 }
 
-/** 當月 1 日～今日逐日補 0，讓圖表 x 軸連續 */
 function buildDailyChartData(daily, monthKey, now) {
     const byDate = new Map(daily.map((d) => [d.date, d]))
     const today = now.getDate()
@@ -61,7 +59,6 @@ function buildDailyChartData(daily, monthKey, now) {
     })
 }
 
-/** 最近 6 個月（含當月）逐月彙總，無資料的月份補 0 */
 function buildMonthlyChartData(daily, now) {
     const months = []
     for (let i = 5; i >= 0; i--) {
@@ -96,7 +93,6 @@ export default function BillingPage() {
             })
     }, [])
 
-    // 同一個 now 供本頁所有日期推導使用，避免跨午夜時月份/日期不一致
     const now = new Date()
     const monthKey = monthKeyOf(now)
     const monthLabel = now.toLocaleString("en", { month: "long", year: "numeric" })

@@ -1,19 +1,11 @@
 import { clock, segmentStart, sideStateAt } from './sync.js'
 
-/**
- * 比對頁的互動：兩支影片照時間軸同步播放、時間軸與步驟清單跳到某一步、那一步結束時的截圖與差異。
- *
- * lib/viewer.js 把 sync.js 與這個檔案去掉 import、export 之後寫進頁面（比對頁可能從 file:// 打開，
- * 瀏覽器不讓它載入別的檔案裡的模組）。頁面裡的資料是 report.json 的內容，所有字都用 textContent 放進頁面。
- */
-
 const report = JSON.parse(document.getElementById('report-data').textContent)
 const timeline = report.timeline
 const SIDES = /** @type {const} */ (['before', 'after'])
 const SPEEDS = [0.5, 1, 2]
 
 const $ = (id) => document.getElementById(id)
-/** 建一個元素：屬性照 props 設，文字一律是 textContent。 */
 function el(tag, props = {}, ...children) {
     const node = document.createElement(tag)
     for (const [key, value] of Object.entries(props)) {
@@ -37,7 +29,6 @@ let rate = 1
 let lastFrame = null
 let selected = 0
 
-// ── 頁首 ─────────────────────────────────────────────
 function renderHeader() {
     $('eyebrow').textContent = `錄影比對 · 操作腳本 ${report.flow.name} · ${report.flow.title}`
     const conclusion = $('conclusion')
@@ -82,7 +73,6 @@ function renderHeader() {
     })
 }
 
-// ── 時間軸與播放 ──────────────────────────────────────
 function renderTrack() {
     const track = $('track')
     for (const segment of timeline.segments) {
@@ -134,7 +124,6 @@ function seek(seconds) {
     render()
 }
 
-/** 有一邊正在播、卻還沒載入到能播的資料時，時間軸先不往前走，兩邊才不會越差越多。 */
 function buffering() {
     return SIDES.some((side) => {
         const state = sideStateAt(timeline, position, side)
@@ -151,7 +140,6 @@ function tick(now) {
     else requestAnimationFrame(tick)
 }
 
-/** 兩邊照時間軸顯示：該播的播、播完這一步的停在最後一格、沒錄到的顯示說明卡。 */
 function render() {
     for (const side of SIDES) {
         const state = sideStateAt(timeline, position, side)
@@ -184,7 +172,6 @@ function render() {
     if (current !== selected && playing) select(current, { seek: false })
 }
 
-/** 影片底下的「現在是第幾步」：錄影裡沒有步驟字幕（見 lib/recorder.js），由這裡寫出來。 */
 function renderNow(index) {
     const step = report.steps[index]
     const now = $('now')
@@ -197,7 +184,6 @@ function renderNow(index) {
     )
 }
 
-// ── 步驟清單與截圖 ────────────────────────────────────
 function renderSteps() {
     const body = $('steps')
     for (const step of report.steps) {
@@ -220,7 +206,6 @@ function select(index, { seek: jump }) {
     $('steps').querySelectorAll('tr').forEach((row, i) => row.setAttribute('aria-selected', String(i === index)))
     renderDetail(report.steps[index])
     if (jump) {
-        // 停在這一步的開頭；按播放就從這一步開始看
         seek(segmentStart(timeline, index) + 0.01)
     }
 }
@@ -236,7 +221,6 @@ function shot(caption, src, boxes, emptyText) {
             svg.setAttribute('preserveAspectRatio', 'xMidYMid meet')
             for (const box of boxes) {
                 const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-                // 框往外留幾個像素，不要壓在不同的地方上
                 rect.setAttribute('x', String(box.x - 4))
                 rect.setAttribute('y', String(box.y - 4))
                 rect.setAttribute('width', String(box.width + 8))
@@ -267,7 +251,6 @@ function renderDetail(step) {
             shot('改後', step.after.screenshot, boxes, why('after')),
             step.diff && step.diff.image ? shot('差異（紅色是不同的像素）', step.diff.image, null, '') : null),
     )
-    // 有不同的步驟才需要疊在同一處切換著比
     if (step.diff && step.diff.changed) {
         let showing = 'after'
         const view = el('div', { className: 'shot flipview' })
@@ -285,7 +268,6 @@ function renderDetail(step) {
     }
 }
 
-// ── 鍵盤 ─────────────────────────────────────────────
 document.addEventListener('keydown', (event) => {
     if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return
     if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
@@ -303,7 +285,6 @@ renderHeader()
 renderTrack()
 renderSteps()
 if (report.steps.length) {
-    // 一打開就停在第一個不相同的步驟，沒有的話停在第一步
     const first = report.steps.findIndex((step) => step.verdict !== 'same')
     select(first < 0 ? 0 : first, { seek: true })
 }

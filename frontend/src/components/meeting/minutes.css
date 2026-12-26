@@ -1,5 +1,3 @@
-/* 會議紀錄（components/meeting/minutes.jsx） */
-
 .minutes-section {
   margin-top: 24px;
 }
@@ -80,7 +78,6 @@ button.minutes-point[aria-expanded='true'] {
   align-self: flex-start;
   color: #2dd4a8;
 }
-/* 窄的時候換到下一行，不擠成一行一個字 */
 .minutes-quote > .minutes-text {
   flex-basis: 10em;
 }

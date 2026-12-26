@@ -1,25 +1,18 @@
 import { Buffer } from 'node:buffer'
 
 /**
- * 每一步結束時的截圖逐像素比對：哪些像素不同、不同的地方圈成幾個框，以及一張標出差異的圖。
- *
- * compareImages 與 renderDiff 是純函式，在 Node（vitest）與瀏覽器裡都會跑：瀏覽器裡用的是它們的原始碼
- * （Function.prototype.toString），所以函式裡不能用到函式外的任何東西，連這個檔案裡的常數也不行。
+ * 瀏覽器裡用的是它們的原始碼（Function.prototype.toString），
+ * 所以函式裡不能用到函式外的任何東西，連這個檔案裡的常數也不行。
  */
 
 /**
- * 比較兩張一樣大的 RGBA 影像。
- *
- * 任一色版（含透明度）差超過 threshold 的像素算不同。不同的像素照所在的 cell×cell 格子分群：相鄰（含斜角）
- * 的格子算同一處，每一處給一個剛好框住那些像素的框。
- *
- * @param {ArrayLike<number>} a 改前的 RGBA，長度 width*height*4
- * @param {ArrayLike<number>} b 改後的 RGBA
+ * @param {ArrayLike<number>} a
+ * @param {ArrayLike<number>} b
  * @param {number} width
  * @param {number} height
  * @param {{ threshold?: number, cell?: number }} [options]
  * @returns {{ changed: number, total: number, boxes: Array<{ x: number, y: number, width: number, height: number }>,
- *   mask: Uint8Array }} mask 的每個元素是一個像素，不同的是 1
+ *   mask: Uint8Array }}
  */
 export function compareImages(a, b, width, height, options) {
     const threshold = options && options.threshold !== undefined ? options.threshold : 24
@@ -28,7 +21,7 @@ export function compareImages(a, b, width, height, options) {
     const mask = new Uint8Array(total)
     const cols = Math.ceil(width / cell)
     const rows = Math.ceil(height / cell)
-    const cells = new Int32Array(cols * rows) // 0：沒有不同；-1：有不同、還沒分群；>0：第幾處
+    const cells = new Int32Array(cols * rows)
     let changed = 0
     for (let i = 0; i < total; i++) {
         const o = i * 4
@@ -41,7 +34,6 @@ export function compareImages(a, b, width, height, options) {
             cells[Math.floor(y / cell) * cols + Math.floor(x / cell)] = -1
         }
     }
-    // 相鄰的格子分成同一處（深度優先）
     let regions = 0
     for (let start = 0; start < cells.length; start++) {
         if (cells[start] !== -1) continue
@@ -66,7 +58,6 @@ export function compareImages(a, b, width, height, options) {
             }
         }
     }
-    // 每一處剛好框住它的像素
     const bounds = []
     for (let r = 0; r < regions; r++) bounds.push([Infinity, Infinity, -1, -1])
     for (let i = 0; i < total; i++) {
@@ -84,11 +75,9 @@ export function compareImages(a, b, width, height, options) {
 }
 
 /**
- * 標出差異的圖：改後的畫面淡成淺灰當底，不同的像素塗成紅色。
- *
- * @param {ArrayLike<number>} b 改後的 RGBA
- * @param {Uint8Array} mask compareImages 的 mask
- * @returns {Uint8ClampedArray} RGBA，和 b 一樣大
+ * @param {ArrayLike<number>} b
+ * @param {Uint8Array} mask
+ * @returns {Uint8ClampedArray}
  */
 export function renderDiff(b, mask) {
     const out = new Uint8ClampedArray(mask.length * 4)
@@ -99,7 +88,6 @@ export function renderDiff(b, mask) {
             out[o + 1] = 0
             out[o + 2] = 60
         } else {
-            // 亮度壓到 80%～100% 之間：看得出版面，又不會和紅色搶
             const gray = 204 + Math.round((0.299 * b[o] + 0.587 * b[o + 1] + 0.114 * b[o + 2]) * 0.2)
             out[o] = gray
             out[o + 1] = gray
@@ -111,9 +99,7 @@ export function renderDiff(b, mask) {
 }
 
 /**
- * 在瀏覽器裡比對兩張 PNG（Node 沒有內建的 PNG 解碼，借用頁面的 canvas）。
- *
- * @param {import('@playwright/test').Page} page 空白的頁面；這裡會蓋掉它的內容
+ * @param {import('@playwright/test').Page} page
  * @param {Buffer} beforePng
  * @param {Buffer} afterPng
  * @returns {Promise<{ changed: number, total: number, ratio: number,

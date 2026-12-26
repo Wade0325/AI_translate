@@ -1,7 +1,6 @@
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 
-/** 命令列的說明：README 的「用法」一節照這裡寫，改了要一起改。 */
 export const USAGE = `用法：node recordings/compare.js --flow <操作腳本> [選項]
 
 把改前、改後兩個版本照同一份操作腳本各錄一次，照步驟對齊成一頁比對頁。
@@ -14,14 +13,11 @@ export const USAGE = `用法：node recordings/compare.js --flow <操作腳本> 
   --keep               留下暫存的 worktree、建置結果與 app 的資料，除錯用
   -h, --help           顯示這段說明`
 
-/** 命令列寫錯：印出原因與用法，不印堆疊。 */
 export class UsageError extends Error {}
 
 /**
- * 解析命令列。只檢查寫法，不碰檔案系統：路徑一律照 cwd 轉成絕對路徑。
- *
- * @param {string[]} argv 不含 node 與腳本本身
- * @param {{ cwd: string, flowsDir: string }} where cwd 是相對路徑的基準，flowsDir 是內建操作腳本的資料夾
+ * @param {string[]} argv
+ * @param {{ cwd: string, flowsDir: string }} where
  * @returns {{ help: boolean, flow: string | null, base: string | null, head: string | null,
  *   out: string | null, python: string | null, keep: boolean }}
  */
@@ -63,8 +59,6 @@ export function parseOptions(argv, { cwd, flowsDir }) {
 }
 
 /**
- * 操作腳本的路徑：只寫名稱（沒有路徑分隔、不以 .js 結尾）是 flowsDir 裡的 <名稱>.flow.js，否則照 cwd 解析。
- *
  * @param {string} value
  * @param {{ cwd: string, flowsDir: string }} where
  */

@@ -1,7 +1,3 @@
-"""
-單元測試：Pydantic Schemas 驗證
-測試範圍：schemas/schemas.py 中的所有模型
-"""
 import pytest
 from pydantic import ValidationError
 from app.schemas.schemas import (
@@ -18,8 +14,6 @@ from app.schemas.schemas import (
     HistoryStatsResponse,
 )
 
-
-# ─── ProviderConfigRequest ───────────────────────────────────────────────────
 
 class TestProviderConfigRequest:
     def test_valid_request(self):
@@ -66,13 +60,10 @@ class TestProviderConfigRequest:
         assert req.api_keys == []
 
     def test_api_keys_alias(self):
-        """apiKeys 應該對應 api_keys 欄位"""
         data = {"provider": "Google", "apiKeys": ["k"], "model": "m"}
         req = ProviderConfigRequest.model_validate(data)
         assert req.api_keys == ["k"]
 
-
-# ─── ProviderConfigResponse ──────────────────────────────────────────────────
 
 class TestProviderConfigResponse:
     def test_serialization_uses_alias(self):
@@ -90,8 +81,6 @@ class TestProviderConfigResponse:
         assert resp.model is None
 
 
-# ─── ProviderTestRequest ────────────────────────────────────────────────────
-
 class TestProviderRequestSchema:
     def test_valid_test_provider_request(self):
         req = ProviderTestRequest(
@@ -103,8 +92,6 @@ class TestProviderRequestSchema:
         assert req.api_keys == ["key1"]
 
 
-# ─── ProviderTestResponse ───────────────────────────────────────────────────
-
 class TestProviderResponseSchema:
     def test_valid_success_response(self):
         resp = ProviderTestResponse(success=True, message="連線成功")
@@ -114,8 +101,6 @@ class TestProviderResponseSchema:
         resp = ProviderTestResponse(success=False, message="連線失敗")
         assert resp.success is False
 
-
-# ─── ServiceStatus ───────────────────────────────────────────────────────────
 
 class TestServiceStatus:
     def test_success_true(self):
@@ -130,8 +115,6 @@ class TestServiceStatus:
         s = ServiceStatus(success=True)
         assert s.message is None
 
-
-# ─── WebSocketTranscriptionRequest ──────────────────────────────────────────
 
 class TestWebSocketTranscriptionRequest:
     def _valid_payload(self):
@@ -154,7 +137,6 @@ class TestWebSocketTranscriptionRequest:
         assert req.target_lang is None
 
     def test_speaker_count_defaults_to_auto(self):
-        # 說話者人數預設照模型判斷（#351 第 1 點）
         req = WebSocketTranscriptionRequest(**self._valid_payload())
         assert req.speaker_count == "auto"
 
@@ -167,12 +149,10 @@ class TestWebSocketTranscriptionRequest:
                              ids=["zero", "nine", "negative", "string", "capitalized", "bool",
                                   "fraction", "null"])
     def test_other_speaker_counts_are_rejected(self, speaker_count):
-        # 字串的數字與 true 都不收：true 會被當成 1 人，整份當成同一位說話者
         with pytest.raises(ValidationError):
             WebSocketTranscriptionRequest(**self._valid_payload(), speaker_count=speaker_count)
 
     def test_old_multi_speaker_field_is_ignored(self):
-        # 本機 API 沒有對外承諾，舊欄位直接拿掉：舊的請求照預設的照模型判斷
         req = WebSocketTranscriptionRequest(**self._valid_payload(), multi_speaker=False)
         assert req.speaker_count == "auto"
         assert not hasattr(req, "multi_speaker")
@@ -191,8 +171,6 @@ class TestWebSocketTranscriptionRequest:
         with pytest.raises(ValidationError):
             WebSocketTranscriptionRequest(**payload)
 
-
-# ─── WebSocketBatchRequest ───────────────────────────────────────────────────
 
 class TestWebSocketBatchRequest:
     def _valid_payload(self):
@@ -223,7 +201,6 @@ class TestWebSocketBatchRequest:
         assert req.target_lang is None
 
     def test_speaker_count_defaults_to_auto_and_files_follow_it(self):
-        # 批次層級預設照模型判斷；沒帶自己人數的檔案是 None，派送時補上批次層級的
         req = WebSocketBatchRequest(**self._valid_payload())
         assert req.speaker_count == "auto"
         assert [f.speaker_count for f in req.files] == [None, None]
@@ -242,8 +219,6 @@ class TestWebSocketBatchRequest:
             WebSocketBatchRequest(**payload)
 
 
-# ─── BatchFileItem ───────────────────────────────────────────────────────────
-
 class TestBatchFileItem:
     def test_valid_item(self):
         item = BatchFileItem(
@@ -257,8 +232,6 @@ class TestBatchFileItem:
         with pytest.raises(ValidationError):
             BatchFileItem(filename="a.m4a", original_filename="a.m4a")
 
-
-# ─── HistoryLogResponse ──────────────────────────────────────────────────────
 
 class TestHistoryLogResponse:
     def test_minimal_valid_response(self):
@@ -283,8 +256,6 @@ class TestHistoryLogResponse:
         assert resp.audio_duration_seconds == 120.5
 
 
-# ─── HistoryStatsResponse ────────────────────────────────────────────────────
-
 class TestHistoryStatsResponse:
     def test_valid_stats(self):
         stats = HistoryStatsResponse(
@@ -304,11 +275,8 @@ class TestHistoryStatsResponse:
         with pytest.raises(ValidationError):
             HistoryStatsResponse(
                 total_tasks=100,
-                # completed_tasks 缺失
             )
 
-
-# ─── HistoryListResponse ─────────────────────────────────────────────────────
 
 class TestHistoryListResponse:
     def test_valid_list_response(self):

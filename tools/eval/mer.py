@@ -1,36 +1,18 @@
-"""錯字率（MER，混合錯誤率）、說話者歸屬與錯誤預算：所有品質比較的計分核心。
+"""正規化兩邊同時做，照這個順序：
+  NFKC（全形→半形）→ [聽不清] 轉 wildcard → 去草稿標記 → 刪括號標註的非語言聲 → 繁簡統一（t2s，再把「着」
+  併成「著」）→ 小寫 → 只保留漢字、假名與英數 token → 去語助詞 → 逐字母縮寫合併（S Q L → sql）
+  → 個位數字轉中文（9 ↔ 九）
 
-**為什麼不用 CER**：主要錯誤是英文術語（Docker→doctor、Zoom→祖母），以字元計算會低估
-嚴重度（doctor 對 Docker 只差兩個字元）。改成「漢字、平假名、片假名每字 1 個 token，英文詞
-1 個 token」的混合錯誤率，一個術語錯就是一個錯。日文和中文用同一套算法（ADR 0009），不斷詞、
-不維護日文的附和詞表；漢字與假名的寫法不同（ありがとう／有難う）照算錯，錯字率的絕對值因此
-偏高，但基準和 PR 對的是同一份標準答案，不影響判定（#15 Q2c）。
+非語言聲只看括號，不看裡面寫什麼，所以真的說出口、卻被寫在括號裡的話也會被刪。
 
-**正規化兩邊同時做**，避免把聽打規範的差異算成模型的錯：
-  NFKC（全形→半形）→ [聽不清] 轉 wildcard → 去草稿標記 → 刪括號標註的非語言聲 → 繁簡統一
-  （t2s，再把「着」併成「著」）→ 小寫 → 只保留漢字、假名與英數 token → 去語助詞 → 逐字母
-  縮寫合併（S Q L → sql）→ 個位數字轉中文（9 ↔ 九）
-
-**非語言聲不計分**（#15 Q2c）：標準答案不寫笑聲、啜泣這類聲音；轉錄結果用括號標註的
-（「（笑）」「[拍手]」「【笑い】」）連同括號整段刪掉，中文的「[掌聲]」也一樣。判斷只看括號，不看
-裡面寫什麼，所以真的說出口、卻被寫在括號裡的話也會被刪；目前看到的轉錄結果拿括號標的都是
-非語音的聲音（MOSS 的「[笑]」，Gemini 的提示詞範本要求的「[耳語]」），所以沒有另外處理。「」『』《》〈〉裡是說出口的
-話或書名，照算。[聽不清] 也是方括號，要在這一步之前換成 wildcard。
-
-繁簡統一用 ``t2s`` 而非 ``tw2sp``：前者只合併字形（檔/档、裡/里），後者會做詞彙替換
-（程式→程序），那會把真正的辨識錯誤洗掉。``opencc`` 來自 ``opencc-python-reimplemented``
-（純 Python），不是 PyPI 上叫 ``opencc`` 的官方原生綁定；兩者的字典不同，換掉要另外驗證
-錯字率不變。
+繁簡統一用 ``t2s`` 而非 ``tw2sp``：前者只合併字形（檔/档、裡/里），後者會做詞彙替換（程式→程序），
+那會把真正的辨識錯誤洗掉。
 
 ``t2s`` 之後要另外把「着」併成「著」（#243）：「著」在簡體裡也是合法的字（著作、显著），
-``t2s`` 不會把繁體的「看著」換成「看着」。不併的話，標準答案寫繁體、轉錄結果寫簡體時，
-每個「着」都算一個錯，錯字率就看標準答案用繁體還是簡體而定。併向「著」，所以著作、显著
-這類兩邊都寫「著」的詞不受影響。其他 ``t2s`` 換不回去的字（揹/背、簷/檐、暱/昵）在 #242
-量到的書面句子裡各只有 1～5 處，沒有處理；要處理時用同樣的辦法加。
+``t2s`` 不會把繁體的「看著」換成「看着」。其他 ``t2s`` 換不回去的字（揹/背、簷/檐、暱/昵）沒有處理。
 
-**[聽不清] 的處理有近似**：該位置的替換／刪除不計分，緊鄰的插入也不計分，但若
-不清楚的區間對應到轉錄結果的多個 token，較遠的那幾個仍會被算成插入。報告會印出 unk
-數量，數字很小才能安心使用。cpMER 用同一套規則，在每位說話者的 token 上算（#273）。
+**[聽不清] 的處理有近似**：該位置的替換／刪除不計分，緊鄰的插入也不計分，
+但若不清楚的區間對應到轉錄結果的多個 token，較遠的那幾個仍會被算成插入。
 """
 
 from __future__ import annotations
@@ -50,18 +32,14 @@ from .reference_set import DOUBT_RE, UNCLEAR, Excerpt, Utterance
 
 _T2S = opencc.OpenCC("t2s")
 
-# [聽不清] 換成這個私用區字元，對齊時當成 wildcard
 UNK = ""
-# 每字 1 個 token 的字（ADR 0009）：漢字加上「々」，平假名與片假名加上長音「ー」與疊字符號
-# （ゝゞヽヾ）。片假名區塊裡的中黑「・」（U+30FB）與單獨的濁點「゛゜」是標點，和其他標點一樣
-# 不收：中文的人名也用「・」，收進來中文的分數就會變
+# 片假名區塊裡的中黑「・」（U+30FB）與單獨的濁點「゛゜」是標點，
+# 不收
 _HAN = "一-鿿々"
 _HIRAGANA = "ぁ-ゖゝ-ゟ"
 _KATAKANA = "ァ-ヺー-ヿㇰ-ㇿ"
 TOKEN_RE = re.compile(rf"{UNK}|[{_HAN}{_HIRAGANA}{_KATAKANA}]|[A-Za-z0-9]+")
-# 括號標註的非語言聲：（笑）、[拍手]、【笑】。NFKC 之後全形括號都成了半形，所以只列半形與【】
 NON_SPEECH_RE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]|【[^【】]*】")
-# 只放純語助詞。兩邊同時刪除，所以寫不寫「嗯」不影響分數
 FILLERS = set("嗯呃啊喔哦欸誒唉呀哎唔")
 DIGIT_ZH = {"0": "零", "1": "一", "2": "二", "3": "三", "4": "四",
             "5": "五", "6": "六", "7": "七", "8": "八", "9": "九"}
@@ -71,7 +49,6 @@ BUCKETS = ("跨語言術語", "術語拼寫", "中文術語", "口音同音", "�
 Span = tuple[int, int, int, int]
 
 
-# ----------------------------------------------------------------- 正規化
 def tokenize(text: str, drop_fillers: bool = True) -> list[str]:
     s = unicodedata.normalize("NFKC", text)
     s = s.replace(UNCLEAR, UNK)
@@ -86,7 +63,6 @@ def tokenize(text: str, drop_fillers: bool = True) -> list[str]:
 
 
 def _collapse_spelled_letters(tokens: Sequence[str]) -> list[str]:
-    """逐字母唸出的縮寫（S Q L）併成一個 token，避免與 SQL 重複計錯。"""
     out: list[str] = []
     run: list[str] = []
 
@@ -108,16 +84,12 @@ def _collapse_spelled_letters(tokens: Sequence[str]) -> list[str]:
 
 
 def _vocabulary_tokens(terms: Iterable[str]) -> set[str]:
-    """術語斷成 token 後的中文 token；錯誤分類「中文術語」用它判斷。"""
     return {t for term in terms for t in tokenize(term, drop_fillers=False)
             if not t.isascii()}
 
 
-# ------------------------------------------------------------------- 對齊
 @dataclass
 class Block:
-    """一段連續的差異。ref（標準答案）／hyp（轉錄結果）其中一邊可能是空的（漏字／插入）。"""
-
     ref: list[str]
     hyp: list[str]
     src_start: int
@@ -129,7 +101,6 @@ class Block:
 
 
 def _join(tokens: Sequence[str]) -> str:
-    """英文 token 之間補空白，否則 ['open','source'] 會印成 opensource。"""
     if not tokens:
         return "∅"
     out = ""
@@ -141,20 +112,18 @@ def _join(tokens: Sequence[str]) -> str:
 
 
 def _op_spans(ops) -> list[Span]:
-    """把 editops 轉成 (src_start, src_end, dest_start, dest_end)。"""
     spans = []
     for op in ops:
         if op.tag == "replace":
             spans.append((op.src_pos, op.src_pos + 1, op.dest_pos, op.dest_pos + 1))
         elif op.tag == "delete":
             spans.append((op.src_pos, op.src_pos + 1, op.dest_pos, op.dest_pos))
-        else:  # insert
+        else:
             spans.append((op.src_pos, op.src_pos, op.dest_pos, op.dest_pos + 1))
     return spans
 
 
 def _scored_spans(spans: Sequence[Span], ref: Sequence[str]) -> list[Span]:
-    """去掉 [聽不清] 位置的替換／刪除，以及緊鄰它的插入。"""
     unk_pos = {i for i, t in enumerate(ref) if t == UNK}
 
     def ignored(s0: int, s1: int) -> bool:
@@ -181,7 +150,6 @@ def group_blocks(ref: Sequence[str], hyp: Sequence[str], spans) -> list[Block]:
             for a, b, c, d, n in blocks]
 
 
-# --------------------------------------------------------------- 錯誤分類
 def _has_ascii(tokens: Sequence[str]) -> bool:
     return any(t.isascii() and t[0].isalpha() for t in tokens)
 
@@ -206,7 +174,6 @@ def classify(block: Block, zh_terms: set[str]) -> str:
     return "其他"
 
 
-# ------------------------------------------------------------------- 單句
 @dataclass
 class SentenceScore:
     errors: int
@@ -214,10 +181,6 @@ class SentenceScore:
 
 
 def score_text(reference: str, transcript: str, zh_terms: Iterable[str] = ()) -> SentenceScore:
-    """單句比對：錯誤數與每段差異的分類；與 :func:`evaluate` 走同一套規則。
-
-    zh_terms 是術語表的術語（原文，不必先斷詞）。
-    """
     ref, hyp_tokens = tokenize(reference), tokenize(transcript)
     kept = _scored_spans(_op_spans(Levenshtein.editops(ref, hyp_tokens)), ref)
     blocks = group_blocks(ref, hyp_tokens, kept)
@@ -228,13 +191,7 @@ def score_text(reference: str, transcript: str, zh_terms: Iterable[str] = ()) ->
                          buckets=[b.bucket for b in blocks])
 
 
-# ----------------------------------------------------------------- 說話者
 def _by_speaker(utts: Sequence[Utterance], keep_unclear: bool = False) -> dict[str, list[str]]:
-    """每位說話者（或每個說話者標記）的 token。
-
-    標準答案要 ``keep_unclear``：留著 [聽不清]（UNK），cpMER 才能和錯字率一樣不計那個位置；
-    不留的話，轉錄結果在那裡轉出的字全部算成插入。轉錄結果照舊丟掉。
-    """
     out: dict[str, list[str]] = {}
     for u in utts:
         out.setdefault(u.speaker, []).extend(t for t in tokenize(u.text) if keep_unclear or t != UNK)
@@ -242,12 +199,10 @@ def _by_speaker(utts: Sequence[Utterance], keep_unclear: bool = False) -> dict[s
 
 
 def _scored_len(tokens: Sequence[str]) -> int:
-    """不含 [聽不清] 的 token 數：cpMER 的分母，也是這位說話者整個配不到時的刪除數。"""
     return sum(1 for t in tokens if t != UNK)
 
 
 def _scored_distance(ref: Sequence[str], hyp: Sequence[str]) -> int:
-    """編輯距離，但和錯字率一樣不計 [聽不清] 位置的替換／刪除與緊鄰它的插入。"""
     if UNK not in ref:
         return Levenshtein.distance(ref, hyp)
     return len(_scored_spans(_op_spans(Levenshtein.editops(ref, hyp)), ref))
@@ -255,10 +210,6 @@ def _scored_distance(ref: Sequence[str], hyp: Sequence[str]) -> int:
 
 def speaker_distances(ref_spk: dict[str, list[str]],
                       hyp_spk: dict[str, list[str]]) -> dict[tuple[str, str], int]:
-    """所有 (標準答案的說話者, 轉錄結果的說話者標記) 組合的編輯距離，含「對應到空」的成本。
-
-    標準答案的 [聽不清] 不計分（見 :func:`_scored_distance`）。
-    """
     d: dict[tuple[str, str], int] = {}
     for rk, rv in ref_spk.items():
         d[(rk, "")] = _scored_len(rv)
@@ -270,15 +221,11 @@ def speaker_distances(ref_spk: dict[str, list[str]],
 
 
 def _cheapest_assignment(cost: Sequence[Sequence[int]]) -> list[int]:
-    """方陣的最小成本指派（匈牙利演算法，O(n³)）：回傳每一列配到的欄。
-
-    說話者對應原本列舉全排列，20 位說話者就是 20!，永遠算不完（JVS 耳語，#273）。
-    """
     n = len(cost)
     inf = float("inf")
     u = [0.0] * (n + 1)
     v = [0.0] * (n + 1)
-    row_of = [0] * (n + 1)  # 第 j 欄配到的列（1 起算，0 表示還沒配）
+    row_of = [0] * (n + 1)
     way = [0] * (n + 1)
     for i in range(1, n + 1):
         row_of[0] = i
@@ -315,11 +262,6 @@ def _cheapest_assignment(cost: Sequence[Sequence[int]]) -> list[int]:
 
 
 def best_mapping(ref_spk, hyp_spk, dist=None) -> tuple[int, dict[str, str]]:
-    """一對一對應裡總編輯距離最小的一組（cpWER 的標準做法）。
-
-    配不到的說話者算全部刪除、配不到的標記算全部插入（對到空字串）。用指派問題的解法，不列舉全排列；
-    幾組對應平手時取哪一組沒有保證，總編輯距離（cpMER）相同。
-    """
     dist = dist or speaker_distances(ref_spk, hyp_spk)
     rk = sorted(ref_spk)
     hk = sorted(hyp_spk)
@@ -333,7 +275,6 @@ def best_mapping(ref_spk, hyp_spk, dist=None) -> tuple[int, dict[str, str]]:
 
 
 def mapping_cost(ref_spk, hyp_spk, mapping: dict[str, str], dist=None) -> int:
-    """指定對應下的總編輯距離（用來算全域對應的成本）。"""
     dist = dist or speaker_distances(ref_spk, hyp_spk)
     total = 0
     used = set()
@@ -348,7 +289,6 @@ def mapping_cost(ref_spk, hyp_spk, mapping: dict[str, str], dist=None) -> int:
     return total
 
 
-# ------------------------------------------------------------------- 計分
 @dataclass
 class Result:
     name: str
@@ -366,8 +306,8 @@ class Result:
     cp_mer_local: float = 0.0
     mapping_local: dict[str, str] = field(default_factory=dict)
     cp_mer_global: float = 0.0
-    cp_mer_skip: str | None = None  # 標準答案註明不算 cpMER 的理由（reference_set.Excerpt）
-    private: bool = False  # 標準答案註明「不公開」（reference_set.Excerpt）：summary 預設不印它
+    cp_mer_skip: str | None = None
+    private: bool = False
     budget: dict[str, int] = field(default_factory=dict)
     examples: dict[str, list[str]] = field(default_factory=dict)
     term_total: int = 0
@@ -387,7 +327,6 @@ class Result:
         return self.term_hit / self.term_total if self.term_total else 0.0
 
     def to_dict(self) -> dict:
-        """寫進 --json 的數字（比率取到小數第四位）。"""
         return {
             "name": self.name, "window": self.window, "utts": self.n_utts,
             "ref_len": self.ref_len, "transcript_len": self.transcript_len, "unk": self.unk,
@@ -458,7 +397,6 @@ def evaluate(excerpt: Excerpt, transcript: Sequence[Utterance], vocabulary: Cust
 
     res.mer = res.errors / res.ref_len if res.ref_len else (1.0 if hyp_tokens else 0.0)
 
-    # 排除「對方講話時插進來的附和」：從分子分母同時扣掉那幾行
     ov = {i for i, u in enumerate(excerpt.utterances) if u.overlap}
     if ov:
         e = res.errors - sum(res.line_errors[i] for i in ov)
@@ -467,7 +405,6 @@ def evaluate(excerpt: Excerpt, transcript: Sequence[Utterance], vocabulary: Cust
     else:
         res.mer_no_overlap = res.mer
 
-    # 錯誤預算
     zh_terms = _vocabulary_tokens(vocabulary.all_terms)
     blocks = group_blocks(ref, hyp_tokens, kept)
     res.budget = {b: 0 for b in BUCKETS}
@@ -478,7 +415,6 @@ def evaluate(excerpt: Excerpt, transcript: Sequence[Utterance], vocabulary: Cust
         if len(res.examples[b.bucket]) < 4:
             res.examples[b.bucket].append(b.as_example())
 
-    # 術語召回與誤插入
     matched_ref = set(range(len(ref)))
     matched_hyp = set(range(len(hyp_tokens)))
     for s0, s1, d0, d1 in spans:
@@ -493,7 +429,6 @@ def evaluate(excerpt: Excerpt, transcript: Sequence[Utterance], vocabulary: Cust
             if not any(p in matched_hyp for p in range(j, j + len(pat))):
                 res.term_false_ins += 1
 
-    # 說話者歸屬
     res.ref_spk = _by_speaker(excerpt.utterances, keep_unclear=True)
     res.transcript_spk = _by_speaker(transcript)
     cost, mapping = best_mapping(res.ref_spk, res.transcript_spk)
@@ -507,7 +442,6 @@ def evaluate(excerpt: Excerpt, transcript: Sequence[Utterance], vocabulary: Cust
 
 def bootstrap_ci(errors: Sequence[int], lens: Sequence[int],
                  n: int = 1000, seed: int = 20260920) -> tuple[float, float]:
-    """對「行」重抽樣，回傳 MER 的 95% 信賴區間。改善要大於這個區間才算真的。"""
     if not errors or n <= 0:
         return (0.0, 0.0)
     rng = random.Random(seed)
@@ -524,7 +458,6 @@ def bootstrap_ci(errors: Sequence[int], lens: Sequence[int],
 
 def paired_delta_ci(a: Sequence[int], b: Sequence[int], lens: Sequence[int],
                     n: int = 1000, seed: int = 20260920) -> tuple[float, float, float]:
-    """兩個轉錄結果的 MER 差（b − a）與其 95% 區間；同一組重抽樣索引（成對）。"""
     rng = random.Random(seed)
     k = len(lens)
     vals = []
@@ -537,20 +470,8 @@ def paired_delta_ci(a: Sequence[int], b: Sequence[int], lens: Sequence[int],
     return (mean, vals[int(0.025 * n)], vals[min(n - 1, int(0.975 * n))])
 
 
-# ----------------------------------------------------------------- 全域對應
 def global_mapping(results: Sequence[Result]) -> tuple[dict[str, str], float | None]:
-    """同一份轉錄結果的幾段標準答案共用同一組說話者對應時的最佳解與 cpMER。
-
-    ``eval`` 一次只拿一份轉錄結果（一個音檔）去比幾段標準答案。轉錄結果的說話者標記在整個音檔裡
-    代表同一個人，所以這幾段共用一組對應；與每段各自最佳（cp_mer_local）的差距，就是說話者標記在
-    同一個音檔的幾段之間不一致的代價。這幾段的標準答案也要用同一套代號。
-
-    只能給同一份轉錄結果的結果（#298）：不同音檔裡同名的標記（S0、S1）不是同一個人，一起配對會把
-    cpMER 灌高。一種語言的 cpMER 由 summary 把每個音檔各自配對的錯誤數加起來（照 token 數加權）。
-
-    標準答案註明「cpMER 不計」的片段不參與對應，它的 cp_mer_global 只列出局部對應的值；
-    每一段都不計時，cpMER 是 None。
-    """
+    """只能給同一份轉錄結果的結果（#298）：不同音檔裡同名的標記（S0、S1）不是同一個人，一起配對會把 cpMER 灌高。"""
     for r in results:
         if r.cp_mer_skip is not None:
             r.cp_mer_global = r.cp_mer_local
@@ -566,8 +487,6 @@ def global_mapping(results: Sequence[Result]) -> tuple[dict[str, str], float | N
     denom = sum(sum(_scored_len(v) for v in r.ref_spk.values()) for r in results) or 1
 
     def pair_cost(rk: str, hk: str) -> int:
-        # 和 mapping_cost 同一套算法，拆成每一對的成本：標記配到這一段沒有的代號（或空字串）算全部
-        # 插入；這一段的代號沒有被這一段出現的標記配到，算全部刪除
         total = 0
         for r, d in zip(results, dists, strict=True):
             in_ref, in_hyp = rk in r.ref_spk, hk in r.transcript_spk
@@ -589,7 +508,6 @@ def global_mapping(results: Sequence[Result]) -> tuple[dict[str, str], float | N
     return best[1], best[0] / denom
 
 
-# ------------------------------------------------------------------- 報告
 def format_report(results: Sequence[Result], transcript_label: str,
                   global_map: dict[str, str], cp_global: float | None) -> str:
     out: list[str] = [f"轉錄結果：{transcript_label}", ""]

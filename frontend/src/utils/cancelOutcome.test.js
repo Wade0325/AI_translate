@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { PAGES } from '../constants/pages.js';
 import { cancelFile } from './cancelOutcome.js';
 
-// 假的後端 API：取消端點回 cancelled；任務紀錄與轉錄結果只回給的那些，其他的像後端一樣丟錯（404）
 function fakeApi({ cancelled, records = [], transcripts = {} }) {
   const notFound = () => {
     throw new Error('找不到此任務紀錄');
@@ -16,20 +15,14 @@ function fakeApi({ cancelled, records = [], transcripts = {} }) {
   };
 }
 
-// 取消端點沒有取消時的回應：只留測試用得到的欄位
 const notCancelled = (reason) => ({ cancelled: false, reason });
 
-// 還在上傳、還沒收到任何狀態訊息的檔案卡
 const uploading = { name: 'a.wav', status: 'processing', statusText: '取消中' };
 
-// 停在處理中的檔案卡：這次送出的任務已經廣播過狀態，檔案記下了它的 task_uuid，結果卻沒送到畫面
-// （例如 WebSocket 斷了）
 const stuck = { ...uploading, task_uuid: 'task-2', model: 'gemini-3.5-flash' };
 
-// 任務紀錄（GET /history/{task_uuid}）：只留用得到的欄位
 const recordOf = (status, fields = {}) => ({ task_uuid: 'task-2', status, ...fields });
 
-// 按取消之後，檔案卡變成什麼樣子；card 是回應回來時的檔案卡，沒給就是按取消時的那一張。照舊等後端宣告時是 null
 async function afterCancel(file, api, card = file) {
   const { notice, apply } = await cancelFile(file, api);
   return { notice, card: apply ? apply(card) : null };

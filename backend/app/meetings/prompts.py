@@ -1,7 +1,4 @@
-"""每一步怎麼問語言模型，以及它要照著寫的格式。
-
-改了提示詞或格式就改 :data:`PROMPT_VERSION`：每一版會議紀錄都記著它是用哪一版問的。
-"""
+"""改了提示詞或格式就改 :data:`PROMPT_VERSION`：每一版會議紀錄都記著它是用哪一版問的。"""
 
 from __future__ import annotations
 
@@ -17,15 +14,11 @@ from app.meetings.transcript import Language, Segment, Transcript
 PROMPT_VERSION = "1"
 
 SUMMARY_SENTENCES = 3
-"""摘要最多幾句。"""
-
-# ── 要它照著寫的格式 ──────────────────────────────────────────────────────
 
 E = TypeVar("E", bound=StrEnum)
 
 
 def _or_none(choices: type[E]) -> BeforeValidator:
-    """不在選項裡的當成沒寫：這些欄位寫錯，不值得丟掉整塊的回覆。"""
     def known(value: Any) -> Any:
         return value if value in list(choices) else None
 
@@ -75,8 +68,6 @@ class SummarySentence(BaseModel):
 class Summary(BaseModel):
     sentences: List[SummarySentence]
 
-
-# ── 怎麼問 ────────────────────────────────────────────────────────────────
 
 _WRITE_IN = {
     Language.JAPANESE: "用日文寫，人名以外不要夾中文。",
@@ -130,7 +121,6 @@ _KIND_NAMES = {
 
 
 def extraction(transcript: Transcript, chunk: Sequence[Segment], language: Language) -> List[Message]:
-    """第一遍：從一塊逐字稿抽出項目。"""
     people = "\n".join(f"{person.code} {person.name or '（還沒取名）'}" for person in transcript.participants)
     several_files = len(transcript.task_uuids) > 1
     words = "\n".join(_segment(segment, several_files) for segment in chunk)
@@ -142,7 +132,6 @@ def extraction(transcript: Transcript, chunk: Sequence[Segment], language: Langu
 
 
 def summary(items: Sequence[Item], language: Language) -> List[Message]:
-    """最後的摘要：只看整理出的項目，編號從 1 開始。"""
     return [
         Message("system", f"{_SUMMARY}\n{_WRITE_IN[language]}"),
         Message("user", "\n".join(_item(number, item) for number, item in enumerate(items, start=1))),

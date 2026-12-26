@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createWeightsDownloadStore } from './weightsDownloadStore.js';
 
-/** 後端的狀態（GET /setting/local-models/status），只留下載進度用到的欄位。 */
 const status = (state, downloaded = null) => ({
   standalone: true,
   all_downloaded: state === 'completed',
@@ -9,8 +8,6 @@ const status = (state, downloaded = null) => ({
 });
 
 /**
- * 假的後端：machine.status 是現在的狀態，按下載之後照 onStart 變。
- *
  * @param {any} initial
  * @param {{ onStart?: (machine: any) => void }} [options]
  */
@@ -27,7 +24,6 @@ function fakeMachine(initial, { onStart = () => {} } = {}) {
   return machine;
 }
 
-// 下載中多久再問一次：不真的等，由測試決定什麼時候到時間
 function manualTimers() {
   const pending = new Map();
   let nextId = 1;
@@ -57,7 +53,6 @@ function storeWith(machine, timers = manualTimers()) {
   });
 }
 
-/** 一處用到下載進度的畫面：shown 是它現在看到的；leave 是離開那一頁。 */
 function watch(store) {
   const view = { shown: store.getSnapshot(), leave: null };
   view.leave = store.subscribe(() => { view.shown = store.getSnapshot(); });
@@ -101,7 +96,6 @@ describe('模型權重的下載：整個 app 是同一個', () => {
     expect(settings.shown.status.download.downloaded_bytes).toBe(1_400_000_000);
     expect(transcribe.shown).toBe(settings.shown);
 
-    // 其中一頁關掉，另一頁照樣自己更新
     settings.leave();
     expect(store.getSnapshot()).toBe(transcribe.shown);
     machine.status = status('completed');
@@ -184,7 +178,6 @@ describe('模型權重的下載：整個 app 是同一個', () => {
     machine.load = () => new Promise((resolve) => { answers.push(resolve); });
     const store = storeWith(machine);
     const page = watch(store);
-    // 按下載：開始之後另外問一次。打開頁面時問的那一次還沒回來，回來時說的是下載之前的事
     const downloading = store.download();
     await settle();
     expect(answers).toHaveLength(2);

@@ -2,15 +2,8 @@
 chcp 65001 > nul
 set PYTHONIOENCODING=utf-8
 set HF_HOME=D:\AI_translate\models\hf_cache
-REM Host-side GPU Celery worker for the "local" provider (default model moss-align:
-REM MOSS-Transcribe-Diarize + Qwen3-ForcedAligner). No auto-reload: after editing
-REM backend code, close this window and start it again.
-REM Consumes only the local_asr queue; the Docker celery-worker keeps the default queue.
-REM Requires the Docker stack running (dc.bat start) so Redis/Postgres ports are up.
-REM Connection settings come from backend\.env (localhost URLs).
-REM NOTE: duplicate-run protection is handled by visibility_timeout=12h in celery.py.
 REM Do NOT add --prefetch-multiplier=1 here: combined with the solo pool it makes
-REM the worker stop consuming the queue (verified 2026-07-11).
+REM the worker stop consuming the queue
 
 set "PYTHON=%~dp0backend\.venv\Scripts\python.exe"
 if not exist "%PYTHON%" (

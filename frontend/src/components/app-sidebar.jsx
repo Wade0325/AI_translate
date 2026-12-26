@@ -18,7 +18,6 @@ import { PAGES } from "@/constants/pages"
 const { Sider } = Layout
 const { Text } = Typography
 
-// 沒有 Dashboard 與 Usage & Billing：這兩頁的數字只對 Gemini 有意義，本機下一直是 0（#18）
 const mainNav = [
     { title: PAGES.transcribe.name, icon: Upload, href: PAGES.transcribe.path },
     { title: PAGES.result.name, icon: FileText, href: PAGES.result.path },
@@ -93,7 +92,6 @@ export function AppSidebar({ collapsed, onCollapse, sidebarWidth = 240, onSideba
                 left: 0,
             }}
         >
-            {/* Resize handle */}
             {!collapsed && (
                 <div
                     ref={handleRef}
@@ -101,7 +99,6 @@ export function AppSidebar({ collapsed, onCollapse, sidebarWidth = 240, onSideba
                     onMouseDown={handleMouseDown}
                 />
             )}
-            {/* Logo area */}
             <div style={{
                 padding: collapsed ? '16px 12px' : '16px 20px',
                 display: 'flex',
@@ -123,7 +120,6 @@ export function AppSidebar({ collapsed, onCollapse, sidebarWidth = 240, onSideba
                     <AudioWaveform size={16} color="#141428" />
                 </div>
                 {!collapsed && (
-                    // 產品名稱與副標（#26）：副標和 README、分頁標題（index.html）是同一句。側欄拉到最窄時副標換行
                     <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2, minWidth: 0 }}>
                         <Text strong style={{ color: '#e8e8e8', fontSize: 14 }}>Mimiji</Text>
                         <Text style={{ color: '#8888a8', fontSize: 11 }}>日文、中文語音轉錄與字幕</Text>
@@ -131,7 +127,6 @@ export function AppSidebar({ collapsed, onCollapse, sidebarWidth = 240, onSideba
                 )}
             </div>
 
-            {/* Main nav */}
             <div style={{ flex: 1, overflow: 'auto', paddingTop: 8 }}>
                 <div style={{ padding: collapsed ? '4px 0' : '4px 12px 4px 20px' }}>
                     {!collapsed && (
@@ -164,8 +159,6 @@ export function AppSidebar({ collapsed, onCollapse, sidebarWidth = 240, onSideba
                 />
             </div>
 
-            {/* 沒有帳號與付費方案（單機 app），底部不放使用者資訊（#18） */}
-            {/* Collapse trigger */}
             <div
                 style={{
                     borderTop: '1px solid #2a2a48',

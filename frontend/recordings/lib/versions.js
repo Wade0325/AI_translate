@@ -6,26 +6,16 @@ import { UsageError } from './options.js'
 import { SIDE_LABELS } from './timeline.js'
 
 /**
- * 改前、改後兩個版本：各自的原始碼（工作目錄或 git worktree）與建置好的前端。
- *
- * 改前預設是 HEAD 與 origin/main 的分岔點，不是現在的 origin/main：main 在分支開出來之後又合併的 PR
- * 不該算成這次的改動。改後預設是這份工作目錄，含還沒 commit 的改動。
- */
-
-/**
  * @typedef {{ side: 'before' | 'after', label: string, commit: string, short: string, subject: string,
  *   name: string, dirty: boolean, repoDir: string | null, description: string, badge: string }} Version
- *   repoDir 是這個版本的原始碼；要另外取出（git worktree）的版本在 checkout 之前是 null
  */
 
-/** git 指令的輸出（去掉頭尾空白）。 @param {string} cwd @param {string[]} args */
+/** @param {string} cwd @param {string[]} args */
 export function git(cwd, args) {
     return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
 /**
- * 決定兩邊各是哪個 commit。
- *
  * @param {{ repoRoot: string, base: string | null, head: string | null }} options
  * @returns {{ before: Version, after: Version }}
  */
@@ -57,7 +47,7 @@ function commitOf(repoRoot, ref, option) {
     }
 }
 
-/** 工作目錄有沒有還沒 commit 的改動（含沒追蹤的新檔）。 @param {string} repoRoot */
+/** @param {string} repoRoot */
 function isDirty(repoRoot) {
     return git(repoRoot, ['status', '--porcelain']) !== ''
 }
@@ -66,14 +56,13 @@ function isDirty(repoRoot) {
  * @param {string} repoRoot
  * @param {'before' | 'after'} side
  * @param {string} commit
- * @param {string} name 使用者給的 ref 或它的說明
+ * @param {string} name
  * @param {boolean} [dirty]
  * @returns {Version}
  */
 function versionOf(repoRoot, side, commit, name, dirty = false) {
     const short = commit.slice(0, 7)
     const subject = git(repoRoot, ['log', '-1', '--format=%s', commit])
-    // 直接寫 commit 時不必再重複一次
     const named = commit.startsWith(name) ? '' : name
     const notes = [named, dirty ? '含還沒 commit 的改動' : ''].filter(Boolean).join('，')
     return {
@@ -91,10 +80,7 @@ function versionOf(repoRoot, side, commit, name, dirty = false) {
 }
 
 /**
- * 取出這個版本的原始碼（git worktree，在 workDir 底下），前端的依賴和這份工作目錄一樣時直接連過去用，
- * 不一樣時在 worktree 裡 npm ci。回傳拿掉 worktree 的函式。
- *
- * @param {Version} version 會填上 repoDir
+ * @param {Version} version
  * @param {{ repoRoot: string, workDir: string, logsDir: string, log: (line: string) => void }} options
  * @returns {Promise<() => void>}
  */
@@ -122,7 +108,7 @@ export async function checkout(version, { repoRoot, workDir, logsDir, log }) {
 }
 
 /**
- * 拿掉 worktree。先拿掉連到這份工作目錄 node_modules 的連結，免得刪資料夾時順著連結刪到這份工作目錄的檔案。
+ * 先拿掉連到這份工作目錄 node_modules 的連結，免得刪資料夾時順著連結刪到這份工作目錄的檔案。
  *
  * @param {string} repoRoot
  * @param {string} dir
@@ -142,8 +128,6 @@ function removeWorktree(repoRoot, dir) {
 }
 
 /**
- * 建置一邊的前端，輸出到 outDir（不寫進原始碼的 frontend/dist，工作目錄保持原樣）。
- *
  * @param {Version} version
  * @param {{ outDir: string, logFile: string }} options
  */
@@ -154,8 +138,6 @@ export function buildFrontend(version, { outDir, logFile }) {
 }
 
 /**
- * 執行一個指令，輸出寫進 logFile；失敗時拋出的錯誤附上輸出的最後幾行。
- *
  * @param {string} command
  * @param {string[]} args
  * @param {{ cwd: string, logFile: string }} options

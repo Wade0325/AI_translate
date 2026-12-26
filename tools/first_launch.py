@@ -1,30 +1,6 @@
-"""乾淨 Windows 首次啟動（發布前固定流程第 4 步，ADR 0012）：照使用者的做法解壓免安裝版、執行 Mimiji.exe，
-確認首次佈建完成、伺服器就緒、API 回應正確；再啟動一次，確認不會重新佈建。
+"""要 Windows 與系統管理員權限：會暫時改長路徑設定。
 
-用法（.github/workflows/first-launch.yml 呼叫；要 Windows 與系統管理員權限：會暫時改長路徑設定）：
-
-    python -m tools.first_launch <發布包.zip> <版本號> --sums <SHA256SUMS> --out <結果的資料夾>
-
-照時間序做這些事：
-
-1. 發布包的 SHA-256 和 SHA256SUMS 寫的相同。
-2. 解壓到「下載」資料夾（Downloads\\Mimiji-v0.2.1.315-win64\\Mimiji），和使用者在 zip 上按「全部解壓縮」一樣。
-3. 長路徑設定關掉：新裝的 Windows 預設是關的，GitHub 的 runner 預設開；結束時改回原本的值。
-4. 第一次啟動：執行 Mimiji.exe。PATH 只留 Windows 內建的資料夾，拿掉 Python、uv、pip、Conda 與 Hugging Face
-   的環境變數：app 不能靠 runner 預先裝好的東西才跑得起來。等視窗印出「執行環境佈建完成」與「伺服器已就緒」，
-   確認印出來的網址（平常也在瀏覽器打開它）帶著這一版的版本號（#379），再問幾個 API：health、版本號是這一版、
-   供應商、本機模型的狀態（免安裝模式）、readiness、診斷資訊、首頁。
-   runner 沒有 NVIDIA 驅動，readiness 的原因要是 missing_weights：PyTorch 載入成功、沒有顯卡也能用 CPU 轉錄
-   （#406），只差模型權重（PyTorch 載入失敗時是 torch_load_failed；連 CPU 都不能用時照舊是 no_gpu）。
-5. 第二次啟動：不再佈建，伺服器就緒。之後確認佈建的收尾：完成標記在，下載的 torch、uv 的下載快取與 torch 的
-   靜態庫都刪掉了（啟動器在佈建完、或下次啟動時刪），uv 沒有在 %LOCALAPPDATA% 另外留下快取。
-
-沿用 #35 試發布的腳本（2026-11-01，只在當時的分支上），只留首次啟動成不成功：拿掉了量下載量的代理、
-權重下載、VC++ 與斷網的實驗、簽章與大小的量測。runner 已經裝了 VC++ 可轉散發套件、即時防毒是關的、
-沒有顯卡：和使用者電腦不同的這幾點，這一步看不到。
-
-每一項的結果寫進 --out 的 results.json 與 summary.md（也附加到 GITHUB_STEP_SUMMARY），兩次啟動的視窗輸出與
-data\\logs 也放在那裡；有任何一項沒過就結束代碼 1。只用標準函式庫。
+runner 已經裝了 VC++ 可轉散發套件、即時防毒是關的、沒有顯卡：和使用者電腦不同的這幾點，這一步看不到。
 """
 
 from __future__ import annotations
@@ -48,21 +24,18 @@ from pathlib import Path
 from tools import ffmpeg_sources, release_assets
 from tools.portable_zip import PRODUCT
 
-FIRST_TIMEOUT = 30 * 60  # 第一次啟動：下載約 3.5 GB 再安裝；#35 在同一種 runner 上 131 秒就緒
-SECOND_TIMEOUT = 5 * 60  # 第二次啟動：#35 是 5 秒
-REQUEST_TIMEOUT = 300  # 第一次問 readiness 時伺服器才載入 PyTorch
+FIRST_TIMEOUT = 30 * 60
+SECOND_TIMEOUT = 5 * 60
+REQUEST_TIMEOUT = 300
 LONG_PATHS_KEY = r"SYSTEM\CurrentControlSet\Control\FileSystem"
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 
-# 啟動器（tools/launcher.cs）印在視窗裡的字
 PROVISION_BANNER = "首次啟動：正在下載執行環境"
 PROVISION_DONE = "執行環境佈建完成"
 READY = re.compile(r"伺服器已就緒：((http://127\.0\.0\.1:\d+)\S*)")
-# 啟動器只寫進 data\logs\launcher-日期.log 的細節
 LOG_READY = re.compile(r"伺服器在 (\d+) 秒後就緒")
 LOG_UV = re.compile(r"uv 結束，代碼 (\S+)，花了 (\d+) 秒")
 
-# 乾淨的電腦上沒有這些環境變數：Python、uv、pip、Conda 與 Hugging Face 的設定
 DROPPED_ENV = ("PYTHON", "UV_", "PIP_", "VIRTUAL_ENV", "CONDA", "PYO3", "HF_", "HUGGINGFACE")
 
 ENDPOINTS = (
@@ -85,17 +58,15 @@ class Check:
 
 @dataclass
 class Launch:
-    """一次啟動在視窗裡看到的事；秒數從執行 Mimiji.exe 算起。"""
-
     label: str
-    seconds: float = 0.0  # 就緒、結束或逾時的時候
-    provisioning: bool = False  # 印了首次佈建的提示
-    provisioned_at: float | None = None  # 印出「執行環境佈建完成」的時候
-    url: str | None = None  # 就緒時印的網址，到埠號為止：API 接在後面問
-    page_url: str | None = None  # 就緒時印的整個網址，平常也在瀏覽器打開它
-    exit_code: int | None = None  # 還沒就緒就結束時的結束代碼
+    seconds: float = 0.0
+    provisioning: bool = False
+    provisioned_at: float | None = None
+    url: str | None = None
+    page_url: str | None = None
+    exit_code: int | None = None
     timed_out: bool = False
-    log: dict[str, list[str]] = field(default_factory=dict)  # 啟動器日誌裡的 uv 結果與就緒秒數
+    log: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -112,17 +83,11 @@ class Answer:
             return None
 
 
-# ─── 判斷（不碰 Windows，tests/unit/test_first_launch.py 測） ─────────────────
-
-
 def _get(environ: Mapping[str, str], name: str, default: str = "") -> str:
-    """Windows 的環境變數名稱不分大小寫。"""
     return next((value for key, value in environ.items() if key.upper() == name.upper()), default)
 
 
 def clean_env(environ: Mapping[str, str]) -> dict[str, str]:
-    """乾淨的電腦上雙擊 Mimiji.exe 時的環境：PATH 只有 Windows 內建的資料夾，沒有 DROPPED_ENV 開頭的設定；
-    不開瀏覽器（AIT_LAUNCHER_NO_BROWSER，網址照樣印在視窗裡）。"""
     windir = _get(environ, "SystemRoot", r"C:\Windows")
     path = [rf"{windir}\system32", windir, rf"{windir}\System32\Wbem", rf"{windir}\System32\WindowsPowerShell\v1.0"]
     local = _get(environ, "LOCALAPPDATA")
@@ -136,7 +101,6 @@ def clean_env(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def read_console(launch: Launch, text: str, elapsed: float) -> None:
-    """把視窗到目前為止的輸出記進 launch：有沒有開始佈建、什麼時候佈建完、就緒的網址。"""
     launch.provisioning = launch.provisioning or PROVISION_BANNER in text
     if launch.provisioned_at is None and PROVISION_DONE in text:
         launch.provisioned_at = round(elapsed, 1)
@@ -146,7 +110,6 @@ def read_console(launch: Launch, text: str, elapsed: float) -> None:
 
 
 def read_launcher_log(text: str) -> dict[str, list[str]]:
-    """啟動器日誌裡每一次 uv 安裝的結束代碼與秒數，以及伺服器幾秒就緒。"""
     return {
         "uv": [f"代碼 {m[1]}，{m[2]} 秒" for m in LOG_UV.finditer(text)],
         "ready": [f"{m[1]} 秒" for m in LOG_READY.finditer(text)],
@@ -154,7 +117,6 @@ def read_launcher_log(text: str) -> dict[str, list[str]]:
 
 
 def log_facts(log: Mapping[str, Sequence[str]]) -> str:
-    """read_launcher_log 的結果寫成一句，例如「uv 代碼 0，83 秒；伺服器 11 秒就緒」。"""
     uv = "、".join(log.get("uv", ())) or "沒有紀錄"
     ready = "、".join(log.get("ready", ()))
     return f"uv {uv}；伺服器 {ready}就緒" if ready else f"uv {uv}；伺服器沒有就緒的紀錄"
@@ -189,7 +151,6 @@ def first_launch_checks(launch: Launch, timeout: float) -> list[Check]:
 
 
 def page_url_check(launch: Launch, version: str) -> Check:
-    """升級後不會拿到瀏覽器存的舊畫面，靠的是網址上的版本號（#379）。"""
     return Check("第一次啟動：網址帶著版本號", launch.page_url == f"{launch.url}/?v={version}", str(launch.page_url))
 
 
@@ -213,8 +174,6 @@ def _not_ready(launch: Launch, timeout: float) -> str:
 
 
 def endpoint_checks(answers: Mapping[str, Answer], version: str, nvidia_driver: bool) -> list[Check]:
-    """API 的回應。runner 沒有 NVIDIA 驅動（System32 沒有 nvcuda.dll）時，readiness 的原因要是 missing_weights：
-    CPU 能用，只差模型權重（#406）。"""
     def body(path: str) -> object:
         return answers[path].json() if path in answers else None
 
@@ -259,7 +218,6 @@ def endpoint_checks(answers: Mapping[str, Answer], version: str, nvidia_driver: 
 
 
 def provisioning_checks(root: Path, uv_cache_existed: bool, uv_cache: Path) -> list[Check]:
-    """佈建的收尾（tools/launcher.cs 的 Provision）：第二次啟動之後看，啟動器每次啟動都會補刪上次沒刪掉的。"""
     runtime = root / "runtime"
     torch_lib = runtime / "Lib" / "site-packages" / "torch" / "lib"
     static = sorted(path.name for path in torch_lib.glob("*.lib")) if torch_lib.is_dir() else []
@@ -290,11 +248,7 @@ def summary_markdown(version: str, checks: Sequence[Check], facts: Sequence[str]
     return "\n".join(lines)
 
 
-# ─── 在 Windows 上做的事 ─────────────────────────────────────────────────────
-
-
 def _long(path: Path) -> str:
-    """加上 \\\\?\\ 前綴：長路徑設定關掉時，超過 260 字元的路徑也能操作。"""
     text = str(path)
     return text if text.startswith("\\\\?\\") else "\\\\?\\" + text
 
@@ -328,7 +282,7 @@ def extract(zip_path: Path, dest: Path) -> None:
 
 
 def http_get(url: str) -> Answer:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 不經過任何代理
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     started = time.monotonic()
     try:
         with opener.open(urllib.request.Request(url), timeout=REQUEST_TIMEOUT) as response:
@@ -341,22 +295,19 @@ def http_get(url: str) -> Answer:
 
 
 def stop(process: subprocess.Popen[bytes] | None, root: Path) -> None:
-    """停掉啟動器與它起的伺服器；首次佈建時 uv 不在啟動器的 Job Object 裡，照路徑再找一次。"""
     if process is not None and process.poll() is None:
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(60)
     script = (f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{root}\\*' }} | "
               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
-    # workflow 的步驟在 pwsh 7 裡跑，PSModulePath 指向 pwsh 7 的模組，Windows PowerShell 5.1 沿用時載入
-    # 內建模組會失敗（#35 試發布碰過），所以拿掉
+    # PSModulePath 指向 pwsh 7 的模組，Windows PowerShell 5.1 沿用時載入內建模組會失敗
     env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, env=env)
     time.sleep(2)
 
 
 def launch(root: Path, label: str, out: Path, timeout: float) -> tuple[Launch, subprocess.Popen[bytes] | None]:
-    """執行 Mimiji.exe，等到就緒、結束或逾時。就緒時回傳還在跑的行程，由呼叫端停掉。"""
     console = out / f"{label}-console.log"
     result = Launch(label)
     started = time.monotonic()
@@ -392,7 +343,7 @@ def tree_facts(root: Path) -> str:
             files += 1
             with contextlib.suppress(OSError):
                 total += os.path.getsize(path)
-            longest = max(longest, len(path) - 4)  # 不算 \\?\
+            longest = max(longest, len(path) - 4)
     return (f"佈建後的資料夾：{total / 1024 ** 3:.2f} GiB，{files:,} 個檔案；最長的路徑 {longest} 字元"
             f"（程式資料夾以下 {longest - len(str(root)) - 1} 字元）")
 
@@ -509,7 +460,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run = Run(args.zip.resolve(), version, args.sums.resolve(), args.out.resolve())
     try:
         run.go()
-    except Exception as e:  # 腳本自己出錯也寫進結果，照樣附上日誌
+    except Exception as e:
         run.check(Check("腳本跑完", False, f"{type(e).__name__}: {e}"))
     return 0 if run.finish() else 1
 

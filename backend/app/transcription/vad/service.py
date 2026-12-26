@@ -11,16 +11,12 @@ _vad_utils = None
 
 
 class VADService:
-    """Silero VAD 模型的管理與靜音分割入口；模型於首次使用時才載入。"""
-
     def _load_model_if_needed(self):
         global _vad_model, _vad_utils
 
         if _vad_model is None:
             logger.info("正在載入 Silero VAD 模型...")
             try:
-                # 以 pip 套件內建的模型檔載入（權重與 torch.hub 版相同），
-                # 完全離線 — 不再於執行期從 GitHub 下載 snakers4/silero-vad repo
                 from silero_vad import (
                     VADIterator,
                     collect_chunks,
@@ -30,7 +26,6 @@ class VADService:
                     save_audio,
                 )
                 _vad_model = load_silero_vad()
-                # 維持與 torch.hub 版相同的 utils tuple 順序，呼叫端解包方式不變
                 _vad_utils = (
                     get_speech_timestamps,
                     save_audio,
@@ -53,7 +48,6 @@ class VADService:
         output_dir: str,
         min_silence_duration: float = 1.0
     ) -> Tuple[Optional[str], Optional[str], Optional[float]]:
-        """在靜音處將音訊分割為兩部分，回傳 (part1, part2, 分割點秒數)；失敗回傳 (None, None, None)。"""
         logger.info(f"VADService: 開始分割音訊 - {audio_path}")
 
         request = AudioSplitRequest(
@@ -85,7 +79,6 @@ def get_vad_service() -> VADService:
 
 
 def initialize_vad_service() -> Optional[VADService]:
-    """應用啟動時預熱：建立服務並主動載入模型，失敗回傳 None 改為延遲載入。"""
     try:
         service = get_vad_service()
         service._load_model_if_needed()

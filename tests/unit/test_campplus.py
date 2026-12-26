@@ -1,9 +1,3 @@
-"""CAM++ 的網路（#93）：照 3D-Speaker 改寫的網路和權重檔對得上。
-
-conftest 把 torch 換成假的，另開乾淨的直譯器跑 tests/support/campplus_structure.py。要真的 torch：CI 不裝
-ML 依賴，那裡略過；本機的 backend\\.venv（照 requirements-standalone.txt 安裝）會跑。權重檔不進 repo，只比
-網路的結構（參數的名稱與數量、輸出的維度）；實際的權重在 GPU 驗證時載入。
-"""
 import subprocess
 import sys
 from pathlib import Path
@@ -23,11 +17,6 @@ def test_network_matches_the_weights_file():
 
 
 class TestFirstUse:
-    """只用 Gemini 的人多半沒下載過本機模型（#335）：第一次要對齊時在任務裡下載權重，下載前先告訴使用者。
-
-    torch 是 conftest 換上的假的，網路也換成假的；取得權重（resolve_repo：本機沒有時下載）也是假的，只記下
-    什麼時候呼叫。"""
-
     @pytest.fixture
     def events(self, monkeypatch, tmp_path):
         from unittest.mock import MagicMock
@@ -60,8 +49,6 @@ class TestFirstUse:
 
 
 def test_a_window_past_the_end_of_the_audio_has_no_embedding(tmp_path):
-    # Gemini 寫的時間可能超過送進去的音檔（#335）：整個在結尾之後的窗沒有嵌入，不讓整個對齊失敗
-    # （soundfile 跳到結尾之後會拋錯）。這一窗在讀聲音時就停下，用不到 torch
     import numpy as np
     import soundfile as sf
 

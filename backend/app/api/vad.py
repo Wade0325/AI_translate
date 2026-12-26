@@ -23,7 +23,6 @@ class VadTestRequest(BaseModel):
 
 
 def _require_dev_tools() -> None:
-    """預覽是開發者工具（#13 Q6）：沒開時不跑，使用者的資料夾不會留下預覽存的音檔。"""
     if not settings.dev_tools:
         raise HTTPException(
             status_code=404,
@@ -52,7 +51,6 @@ async def vad_test(body: VadTestRequest):
         raise HTTPException(status_code=404, detail=f"找不到檔案: {body.filename}")
 
     original_name = body.original_filename or body.filename
-    # log 寫磁碟上的隨機名稱，不寫原檔名（#231 Q5）
     logger.info(f"去靜音與切點預覽開始: {body.filename}")
 
     result = await run_in_threadpool(

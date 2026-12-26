@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAnotherVersion, servesAnotherVersion } from './pageVersion.js';
 
-/** 建置好的首頁（Vite 的輸出）：JS 與 CSS 的檔名帶內容的雜湊。 */
 const builtPage = ({ js = 'Xbn9JF0K', css = 'DGbzGfMH' } = {}) => `<!DOCTYPE html>
 <html lang="zh-TW">
   <head>
@@ -13,7 +12,6 @@ const builtPage = ({ js = 'Xbn9JF0K', css = 'DGbzGfMH' } = {}) => `<!DOCTYPE htm
   <body class="font-sans antialiased"><div id="root"></div></body>
 </html>`;
 
-/** 正在跑的這一頁載入的檔案。 */
 const RUNNING = [
   'http://127.0.0.1:8000/icon.svg',
   'http://127.0.0.1:8000/assets/index-Xbn9JF0K.js',
@@ -49,7 +47,6 @@ describe('isAnotherVersion：伺服器現在給的頁面，和正在跑的這一
 });
 
 describe('servesAnotherVersion：問伺服器現在是不是另一個版本（#379）', () => {
-  /** 瀏覽器的 fetch：存著 stored 這一份首頁，沒有說不要用它的時候就拿它來回答。 */
   const browser = ({ stored, served }) => vi.stubGlobal('fetch', async (url, { cache = 'default' } = {}) => (
     new Response(url === '/' && cache === 'no-store' ? served : stored)));
   afterEach(() => vi.unstubAllGlobals());

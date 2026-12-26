@@ -1,8 +1,3 @@
-"""三方對照（``python -m tools.eval three-way``）：底稿和兩個本機模型的轉錄結果逐句比對，列出不一致的
-地方給使用者聽，再把決定套回成標準答案（ADR 0009、#15 Q5、#273）。
-
-例句全是自造的，不取自任何真實錄音（tools/eval/README.md）。
-"""
 import json
 import textwrap
 from datetime import date
@@ -37,7 +32,6 @@ def _compare(tmp_path, source, first, second):
                              three_way.read_transcript(b, s.start, s.end))
 
 
-# ------------------------------------------------------------------ 正規化
 @pytest.mark.parametrize("text", [
     "我們下週二去爬山。",
     "要帶雨傘嗎？嗯",
@@ -65,7 +59,6 @@ def test_offsets_cover_spelled_letters_and_full_width_text():
     assert by_text["api"] == "ＡＰＩ"
 
 
-# ------------------------------------------------------------------ 比對
 SOURCE = """
     # demo_A  00:00.00-01:00.00
     # A=主持人 B=來賓
@@ -77,7 +70,6 @@ SOURCE = """
 
 
 def test_differences_that_do_not_count_are_not_listed(tmp_path):
-    # 標點、繁簡、語助詞、括號標註的非語言聲都不影響錯字率
     same = """
         [00:01.00][S0] 我们下周二去爬山
         [00:05.00][S1] 嗯，要带雨伞吗
@@ -122,14 +114,11 @@ def test_words_the_source_lacks_are_listed_with_an_empty_source(tmp_path):
 
     [spot] = result.spots
     assert (spot.category, spot.line, spot.source.text, spot.first.text) == ("models_agree", 1, "", "好")
-    # 插入點在底稿這一句「嗎」的後面
     assert spot.source.start == spot.source.end == "要帶雨傘嗎".__len__()
 
 
 @pytest.mark.parametrize("first_line, second_line, line, at", [
-    # 多出來的「你」和下一句的「要」在轉錄結果的同一行：算第二句的開頭
     ("我們下週二去爬山", "你要帶雨傘嗎？", 1, 0),
-    # 多出來的「吧」在上一行的結尾：算第一句的結尾
     ("我們下週二去爬山吧", "要帶雨傘嗎？", 0, len("我們下週二去爬山")),
 ])
 def test_words_between_two_source_lines_go_with_their_lrc_line(tmp_path, first_line, second_line, line, at):
@@ -156,8 +145,8 @@ def test_unclear_in_the_source_matches_anything(tmp_path):
 
 
 @pytest.mark.parametrize("next_line, per_char", [
-    ("00:12.00", 0.25),  # 8 個字在 10～12 秒之間：每字 0.25 秒
-    ("00:14.00", 0.4),   # 每字 0.5 秒，但最多算 0.4 秒（中間多半是靜音）
+    ("00:12.00", 0.25),
+    ("00:14.00", 0.4),
 ])
 def test_spot_time_is_interpolated_inside_the_lrc_line(tmp_path, next_line, per_char):
     source = """
@@ -174,8 +163,6 @@ def test_spot_time_is_interpolated_inside_the_lrc_line(tmp_path, next_line, per_
 
 
 def test_words_both_models_dropped_use_the_source_line_time(tmp_path):
-    # 兩個模型在 10 秒之後都沒有轉出字：只能靠底稿每一句的時間戳定位，
-    # 不能全部掛在模型最後一個字（10 秒多）上
     source = """
         # demo_E  00:00.00-01:00.00
         [00:10.00] A: 我們下週二去爬山
@@ -189,9 +176,9 @@ def test_words_both_models_dropped_use_the_source_line_time(tmp_path):
     assert [(s.line, s.category) for s in result.spots] == [
         (1, "models_agree"), (2, "models_agree"), (3, "models_agree")]
     assert [(s.seconds, s.end_seconds) for s in result.spots] == [
-        pytest.approx((20, 21.6)),        # 整句：4 個字，每字最多算 0.4 秒
-        pytest.approx((30 + 7 * 0.4, 30 + 8 * 0.4)),  # 句尾一個字：照字數內插
-        pytest.approx((40, 40.4)),        # 最後一句：一個字
+        pytest.approx((20, 21.6)),
+        pytest.approx((30 + 7 * 0.4, 30 + 8 * 0.4)),
+        pytest.approx((40, 40.4)),
     ]
 
 
@@ -208,7 +195,6 @@ def test_words_both_models_dropped_fall_back_to_the_model_time_without_timestamp
 
 
 def test_a_model_without_words_there_does_not_move_the_time(tmp_path):
-    # 第一個模型漏掉第二句：它前一個字在 13 秒左右，不能把這一處拉到那裡
     source = """
         # demo_G  00:00.00-01:00.00
         A: 我們下週二去爬山
@@ -224,7 +210,6 @@ def test_a_model_without_words_there_does_not_move_the_time(tmp_path):
 
 
 def test_spot_time_runs_forward_when_lrc_lines_share_a_start(tmp_path):
-    # 重疊說話時 LRC 兩行可以同一個開始時間，第二行的字不一定比第一行晚
     source = """
         # demo_H  00:00.00-01:00.00
         A: 我們下週二去爬山
@@ -245,7 +230,6 @@ def test_lines_outside_the_source_window_are_ignored(tmp_path):
     assert _compare(tmp_path, source, lrc, lrc).spots == []
 
 
-# ------------------------------------------------------------------ 指令
 def _cli_files(tmp_path, lab):
     src = _write(lab / "data" / "eval" / "sources" / "demo_A" / "底稿.txt", SOURCE)
     first = _write(tmp_path / "runs" / "moss-align" / "x.lrc", "[00:01.00][S0] 我們夏洲二去爬山\n")
@@ -265,7 +249,7 @@ def test_compare_writes_list_and_page_but_prints_only_numbers(tmp_path, lab, cap
 
     printed = capsys.readouterr().out
     assert code == 0
-    assert "不一致 3 處" in printed  # 夏洲；第二、三句兩個模型都沒有
+    assert "不一致 3 處" in printed
     assert "兩個模型一致、底稿不同：3" in printed
     for sentence in ("我們", "夏洲", "雨傘", "天気"):
         assert sentence not in printed
@@ -310,7 +294,6 @@ def test_page_embeds_the_data_safely():
     assert json.loads(embedded) == payload
 
 
-# ------------------------------------------------------------------ 套用決定
 @pytest.fixture
 def compared(tmp_path, lab):
     first = """
@@ -349,7 +332,7 @@ def test_apply_uses_each_choice_and_marks_undecided_spots(tmp_path, compared, ca
     assert code == 0
     assert "沒決定 1（加了草稿標記）" in capsys.readouterr().out
     written = (tmp_path / "final" / "demo_A.txt").read_bytes()
-    assert b"\r\n" not in written  # Windows 上也只用 LF
+    assert b"\r\n" not in written
     text = written.decode("utf-8")
     assert "[00:01.00] A: 我們夏洲二去爬山。\n" in text
     assert "[00:05.00] B: 要帶雨傘呢？\n" in text
@@ -402,7 +385,6 @@ def test_apply_refuses_decisions_made_on_another_list(tmp_path, compared, capsys
 
 
 def test_only_moving_the_times_keeps_the_digest(tmp_path, compared, monkeypatch):
-    # 之後只改了時間的算法（這裡改每字上限）重跑：同一個編號還是同一處，試聽頁裡的決定照樣能用
     spots, payload = compared
     monkeypatch.setattr(three_way, "SECONDS_PER_CHAR_CAP", 0.3)
     out = tmp_path / "three-way-again"

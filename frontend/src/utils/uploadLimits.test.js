@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { acceptAttribute, checkFiles, formatLabels, maxSizeLabel, rejectionOf, sizeLabel } from './uploadLimits.js';
 
-/**
- * 形狀照後端 GET /upload/limits（backend/app/core/upload_formats.py）
- *
- * @type {import('./uploadLimits.js').UploadLimits}
- */
+/** @type {import('./uploadLimits.js').UploadLimits} */
 const LIMITS = {
   formats: [
     { extension: '.mp3', label: 'MP3', kind: 'audio' },
@@ -16,7 +12,6 @@ const LIMITS = {
   max_bytes: 2 * 1024 ** 3,
 };
 
-// 只用到 name 與 size；type（瀏覽器給的 MIME 類型）刻意不看
 const file = (name, size = 1024, type = '') => ({ name, size, type });
 
 describe('上傳格式與大小（#258）', () => {
@@ -54,7 +49,6 @@ describe('上傳格式與大小（#258）', () => {
   });
 
   it('上限以內收，超過的寫出大小與上限；空檔案不收', () => {
-    // 2 小時、48 kHz 立體聲 24-bit 的 WAV 約 2.07 GB（1.93 GiB）
     expect(rejectionOf(file('long.wav', 7200 * 48000 * 2 * 3 + 44), LIMITS)).toBeNull();
     expect(rejectionOf(file('long.wav', LIMITS.max_bytes), LIMITS)).toBeNull();
     expect(rejectionOf(file('long.wav', 2.5 * 1024 ** 3), LIMITS)).toBe('檔案太大：long.wav（2.5 GB，上限 2 GB）');
@@ -69,7 +63,6 @@ describe('上傳格式與大小（#258）', () => {
       rejection: '不支援這種格式：notes.txt（音檔可以用 MP3、WAV；影片可以用 MP4、WebM）',
     });
     expect(checkFiles([meeting, talk], LIMITS)).toEqual({ accepted: [meeting, talk], rejection: null });
-    // 不收的不只一個時，說最後一個的
     expect(checkFiles([notes, file('empty.wav', 0)], LIMITS)).toEqual({ accepted: [], rejection: '檔案是空的：empty.wav' });
   });
 

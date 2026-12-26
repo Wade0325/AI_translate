@@ -12,7 +12,6 @@ import {
 
 const NOTHING_CHOSEN = { provider: null, model: null };
 
-/** 換上和 localStorage 一樣只存字串的假儲存空間，回傳存進去的內容。 */
 function stubStorage(initial = {}) {
   const items = { ...initial };
   vi.stubGlobal('localStorage', {

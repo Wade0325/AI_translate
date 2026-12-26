@@ -14,17 +14,9 @@ const BAR_STYLE = {
     flexShrink: 0,
 }
 
-/** 「只看說話者不確定的」的說明。 */
 const UNSURE_TITLE = "模型拿不定是誰說的、還沒看過的片段。先聽這幾句：說話者對就按 V，不對就點說話者改。模型很有把握卻標錯的片段不會列在這裡"
 
 /**
- * 片段列表上方的工具列（#349）：篩選（全部、只看待查的、只看還沒看過的，任務有說話者機率時另有只看說話者不確定的）、
- * 其餘全部標成已確認，以及快捷鍵說明。
- *
- * 其餘全部標成已確認按下去之前先問一次，寫明會標幾個片段；確認的框打開時（confirmOpen）頁面的快捷鍵暫停，
- * 免得在框裡按的鍵動到列表。工具列的按鈕用滑鼠按時不拿走焦點：焦點留在按鈕上時，空白鍵與 Enter 會再按一次那個
- * 按鈕，不是播放與開始改。
- *
  * @param {{
  *   filter: import("@/utils/reviewStates").ReviewFilter,
  *   counts: Record<import("@/utils/reviewStates").ReviewFilter, number>,

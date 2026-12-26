@@ -1,5 +1,3 @@
-"""資料庫出錯的模擬：測試期間用 SQLite 的 trigger 擋下某張表的 INSERT、UPDATE 或 DELETE。"""
-
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -20,8 +18,6 @@ def rejected_row(table: str, row: str) -> str:
 
 
 def assert_logged_without(log: list[str], *private: str) -> None:
-    """:func:`rejected_row` 擋下寫入之後的 log：有例外類型與資料庫回報的原因（排查只能靠 log，
-    ADR-0005），沒有 SQL 原文、DETAIL 附上的資料列與 private。"""
     text = "\n".join(log)
     assert "IntegrityError" in text
     assert NOT_NULL in text
@@ -33,11 +29,6 @@ def assert_logged_without(log: list[str], *private: str) -> None:
 @contextmanager
 def writes_fail(engine, table: str, statement: str, message: str = DISK_FULL,
                 when: Optional[str] = None):
-    """這段期間資料庫擋下 table 的 INSERT、UPDATE 或 DELETE（statement），回報 message。
-
-    ``when`` 是 trigger 的條件（SQLite 的 WHEN 子句，例如 ``NEW.text LIKE '%秘密%'``）：只擋下符合的
-    列；沒給時每一列都擋。
-    """
     trigger = f"{table}_{statement.lower()}_fails"
     literal = message.replace("'", "''")
     condition = f" WHEN {when}" if when else ""

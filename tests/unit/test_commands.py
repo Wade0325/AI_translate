@@ -1,4 +1,3 @@
-"""執行外部指令只拿標準輸出：問不到時（沒裝、失敗、卡住）一律是 None，呼叫的地方照樣往下走。"""
 import sys
 
 from app.utils import commands
