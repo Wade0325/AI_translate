@@ -72,6 +72,13 @@ class InProcessRunMode:
             run_recover, args=(batch_id, api_key), task_id=task_id)
         return task_id
 
+    def submit_minutes(self, minutes_id: str) -> None:
+        from app.meetings import organizer
+        from app.provider.base import LOCAL_QUEUE
+
+        self._executor.submit(organizer.organize, args=(minutes_id,), task_id=minutes_id, queue=LOCAL_QUEUE,
+                              on_abandoned=lambda _revoked: organizer.abandon(minutes_id))
+
     def revoke(self, task_id: str, terminate: bool = False) -> None:
         # 執行緒無法強制終止，terminate 不適用
         self._executor.revoke(task_id)

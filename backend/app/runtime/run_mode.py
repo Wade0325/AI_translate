@@ -36,6 +36,9 @@ class RunMode(Protocol):
     def submit_recover(self, batch_id: str, api_key: str) -> str:
         """派發批次結果恢復任務（不重試），回傳 task_id。"""
 
+    def submit_minutes(self, minutes_id: str) -> None:
+        """派發整理一版會議紀錄，排在本機轉錄的同一條隊伍（ADR 0016）。只有免安裝模式有會議的功能。"""
+
     def revoke(self, task_id: str, terminate: bool = False) -> None:
         """撤銷任務：佇列中的不再啟動；執行中的靠取消旗標合作式停止。
 

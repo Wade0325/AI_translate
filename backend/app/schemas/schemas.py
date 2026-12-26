@@ -6,6 +6,7 @@ from pydantic import ConfigDict, StrictBool, StrictStr
 
 from app.core import speaker_count as speakers
 from app.core.speaker_count import SpeakerCount
+from app.meetings.items import MinutesStatus
 from app.utils.recorded_at import local_time
 
 FileTime = Annotated[Optional[datetime], BeforeValidator(local_time)]
@@ -593,3 +594,64 @@ class DeleteRetainedAudioResponse(BaseModel):
     """DELETE /local-data/retained-audio：刪掉與刪不掉（例如正被開著）的保留音檔數量。"""
     deleted: int
     failed: int
+
+
+class MeetingRequest(BaseModel):
+    """POST /meetings：把這個任務加成會議。"""
+    task_uuid: UUID
+
+
+class MinutesCitationResponse(BaseModel):
+    """一個出處：哪個任務的哪個片段。說話者、時間與原話照校正後版本。"""
+    task_uuid: UUID
+    seg_key: str
+    start: Optional[float] = None
+    """找不到這個片段了是 None，不能播放。"""
+    end: Optional[float] = None
+    """播到哪裡；None 是播到檔案結束。"""
+    speaker: Optional[str] = None
+    """說話者名稱；還沒取名是說話者編號，沒有分說話者是 None。"""
+    text: str
+
+
+class MinutesItemResponse(BaseModel):
+    """會議紀錄的一項。"""
+    id: int
+    text: str
+    matter: Optional[str] = None
+    assignee: Optional[str] = None
+    """待辦事項的負責人；沒有指名是 None。"""
+    due: Optional[str] = None
+    """待辦事項的期限，照原話。"""
+    citations: List[MinutesCitationResponse]
+
+
+class MinutesResponse(BaseModel):
+    """會議紀錄的五段；沒有的是空的。"""
+    summary: List[MinutesItemResponse]
+    decisions: List[MinutesItemResponse]
+    action_items: List[MinutesItemResponse]
+    open_items: List[MinutesItemResponse]
+    discussion_points: List[MinutesItemResponse]
+
+
+class MeetingFileResponse(BaseModel):
+    """會議的一個檔案。"""
+    task_uuid: UUID
+    audio_available: bool
+
+
+class MeetingResponse(BaseModel):
+    """一場會議。"""
+    id: UUID
+    title: str
+    held_at: datetime
+    duration_seconds: Optional[float] = None
+    status: MinutesStatus
+    """最新一次整理的狀態。"""
+    error_code: Optional[str] = None
+    """整理失敗的錯誤碼。"""
+    files: List[MeetingFileResponse]
+    participants: List[str]
+    minutes: Optional[MinutesResponse] = None
+    """整理好的最新一版；還沒有是 None。"""

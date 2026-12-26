@@ -7,6 +7,7 @@ import TaskPage from './pages/TaskPage'
 import HistoryPage from './pages/HistoryPage'
 import SettingsPage from './pages/SettingsPage'
 import CorrectionPage from './pages/CorrectionPage'
+import MeetingPage from './pages/MeetingPage'
 import { PAGES } from './constants/pages'
 import ModelManagerProvider from './components/ModelManager'
 import { TranscriptionProvider } from './context/TranscriptionContext'
@@ -37,6 +38,7 @@ export default function App() {
                         <Route path={PAGES.history.path} element={<HistoryPage />} />
                         {/* 校正頁：從 History 與 Result 頁進來，網址帶任務 id（#347） */}
                         <Route path={PAGES.correction.path} element={<CorrectionPage />} />
+                        <Route path={PAGES.meeting.path} element={<MeetingPage />} />
                         {/* 側欄沒有入口（#18），網址直接開仍可對帳 Gemini 的費用 */}
                         <Route path={PAGES.billing.path} element={<BillingPage />} />
                         <Route path={PAGES.settings.path} element={<SettingsPage />} />

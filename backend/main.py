@@ -30,6 +30,7 @@ from app.core.api_access import api_docs_urls, restrict_access
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.runtime import run_mode
+from app.meetings import organizer
 from app.database.session import (
     init_db, SessionLocal, traceback_without_db_details, without_db_details)
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
@@ -61,6 +62,16 @@ def end_unfinished_tasks() -> None:
         logger.warning(f"啟動清掃沒有結束的單檔任務失敗: {without_db_details(e)}")
 
 
+def end_interrupted_minutes() -> None:
+    """上一次執行時沒有整理完的會議紀錄記成失敗，使用者可以再整理一次。出錯時只記 log，照樣啟動。"""
+    try:
+        ended = organizer.end_interrupted()
+        if ended:
+            logger.info(f"啟動清掃：{ended} 份沒有整理完的會議紀錄記成失敗")
+    except Exception as e:
+        logger.warning(f"啟動清掃沒有整理完的會議紀錄失敗: {without_db_details(e)}")
+
+
 def purge_stale_uploads() -> None:
     """清掉暫存區裡逾時的上傳檔，還沒結束的單檔任務在用的除外；批次的只看時數。出錯時只記 log，照樣啟動；讀不到
     哪些還在用時就不清。"""
@@ -89,6 +100,8 @@ async def lifespan(app: FastAPI):
 
     # 在清理音檔與上傳檔之前：沒有結束的任務要先救回錄音，才不會被當成過期的、沒有人要的清掉
     end_unfinished_tasks()
+    if settings.is_standalone:
+        end_interrupted_minutes()
 
     # 舊版送出的批次補上每個檔案的列：之後和這一版的批次一樣復原、取回結果、在任務頁列出檔名
     try:

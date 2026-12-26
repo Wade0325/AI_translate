@@ -2,6 +2,7 @@ import math
 from pathlib import Path
 from typing import Optional, cast
 from urllib.parse import quote
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -10,8 +11,10 @@ from sqlalchemy.orm import Session
 from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import TranscriptionLog
 from app.database.session import get_db
+from app.meetings import organizer
 from app.repositories.correction_repository import CorrectionRepository
 from app.repositories.history_repository import HistoryRepository
+from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
 from app.runtime import run_mode
 from app.services import audio_store, correctability
@@ -219,9 +222,9 @@ def download_transcript(
 
 @router.delete("/{task_uuid}")
 def delete_history(task_uuid: str, db: Session = Depends(get_db)):
-    """刪除單筆歷史紀錄，連帶清掉結構化片段、校正紀錄與保留音檔。
+    """刪除單筆歷史紀錄，連帶清掉結構化片段、校正紀錄、保留音檔，以及採用它的會議。
 
-    SQLite 預設不強制外鍵，所以片段與校正紀錄不能只靠 ON DELETE CASCADE，這裡明確刪除。三者在
+    SQLite 預設不強制外鍵，所以片段與校正紀錄不能只靠 ON DELETE CASCADE，這裡明確刪除，會議的每一張表也是。都在
     同一個交易裡刪（刪任務紀錄時一起 commit）：任務紀錄刪不掉時，校正不會先不見（ADR 0007）。
 
     還沒結束的單檔任務不能刪除，回 409，先取消才能刪：先刪了紀錄，之後轉錄的結果沒有地方記。執行模式確定它不在了的
@@ -237,8 +240,13 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     audio_filename = log.audio_filename
     CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
     segment_repo.delete_for_task(db, task_uuid, commit=False)
+    # 會議的內容都來自它的逐字稿，一起刪（#421 決定 3、55）：會議的功能後來關掉了也一樣。
+    # 上面開始寫之後才找，同時加成的會議才不會漏掉
+    meeting_id = MeetingRepository.of_task(db, cast(UUID, log.task_uuid))
+    organizing = MeetingRepository.delete(db, meeting_id) if meeting_id is not None else []
     if not history_repo.delete_log(db, task_uuid):
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
+    organizer.stop(organizing)
     if audio_filename:
         audio_store.delete(audio_filename)
     return {"success": True, "message": "已刪除此紀錄"}

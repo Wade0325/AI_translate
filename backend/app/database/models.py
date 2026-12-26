@@ -13,6 +13,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     ColumnElement,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -269,3 +270,161 @@ def _correction_records_are_append_only(_mapper, _connection, _target):
     """校正紀錄寫入後不改、不刪（ADR 0011）：經過 ORM 改或刪一筆時直接失敗。刪掉整個任務時用
     ``CorrectionRepository.delete_for_task``，它一次刪掉整個任務的紀錄，不經過這裡。"""
     raise RuntimeError("校正紀錄寫入後不改、不刪（ADR 0011）")
+
+
+class Meeting(Base):
+    """會議（GLOSSARY，#443）：一到多個檔案，每個檔案採用一個任務的轉錄結果（``MeetingFile``）。
+
+    狀態不存在這裡，從最新一次整理（``MeetingMinutes``）算出來（``app.meetings.view``）。會議底下的每一張表在刪除時
+    都明確刪（``app.repositories.meeting_repository``）：SQLite 預設不強制外鍵。
+    """
+
+    __tablename__ = 'meetings'
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    title = Column(Text, nullable=False)          # 一開始是檔名
+    held_at = Column(DateTime, nullable=False)    # 開會的時間，這台電腦的當地時間
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+
+
+class MeetingFile(Base):
+    """會議的一個檔案：採用哪一個任務的轉錄結果。一個檔案只屬於一場會議，所以任務不能重複。"""
+
+    __tablename__ = 'meeting_files'
+    __table_args__ = (
+        UniqueConstraint('task_uuid', name='uq_meeting_files_task'),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    meeting_id = Column(UUID(as_uuid=True), ForeignKey("meetings.id"), nullable=False, index=True)
+    task_uuid = Column(UUID(as_uuid=True), ForeignKey("transcription_logs.task_uuid"), nullable=False)
+    seq = Column(Integer, nullable=False)         # 在會議裡的先後（0 起算）
+
+
+class MeetingMinutes(Base):
+    """整理一次會議紀錄的一版（#421 決定 39），從排進隊伍起就在；重做多一版，不蓋掉以前的。
+
+    版次在一場會議裡不能重複：同時按了兩次整理時，只有一次建得起來。
+    """
+
+    __tablename__ = 'meeting_minutes'
+    __table_args__ = (
+        UniqueConstraint('meeting_id', 'version', name='uq_meeting_minutes_version'),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    meeting_id = Column(UUID(as_uuid=True), ForeignKey("meetings.id"), nullable=False)
+    version = Column(Integer, nullable=False)     # 1 起算
+    status = Column(String, nullable=False, index=True)  # app.meetings.items.MinutesStatus
+    error_code = Column(String, nullable=True)    # 整理失敗的錯誤碼（app.core.error_codes.ErrorCode），不存細節
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    started_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+    # 下面是這一版怎麼整理出來的；還沒開始的是 NULL
+    language_model = Column(String, nullable=True)   # 語言模型的名稱，它的程式回報的
+    prompt_version = Column(String, nullable=True)   # app.meetings.prompts.PROMPT_VERSION
+    chunking = Column(Text, nullable=True)           # 切法的 JSON：一塊幾個字、重疊幾個字
+    custom_vocabulary = Column(Text, nullable=True)  # 當時的術語表；沒有是 NULL
+    language = Column(String, nullable=True)         # 會議紀錄用什麼語言寫（app.meetings.transcript.Language）
+
+
+class MinutesFile(Base):
+    """整理這一版時會議有哪些檔案、什麼先後（#421 決定 39）。"""
+
+    __tablename__ = 'minutes_files'
+    __table_args__ = (
+        UniqueConstraint('minutes_id', 'task_uuid', name='uq_minutes_files_task'),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    minutes_id = Column(UUID(as_uuid=True), ForeignKey("meeting_minutes.id"), nullable=False)
+    task_uuid = Column(UUID(as_uuid=True), nullable=False, index=True)
+    seq = Column(Integer, nullable=False)
+
+
+class MinutesParticipant(Base):
+    """這一版裡參加的人的代號：哪一個任務的哪一個說話者編號。
+
+    項目的文字與負責人存代號（``[P1]``、``P1``），顯示時才換成現在的名字，改名之後整份跟著換（#421 決定 29）。
+    """
+
+    __tablename__ = 'minutes_participants'
+    __table_args__ = (
+        UniqueConstraint('minutes_id', 'code', name='uq_minutes_participants_code'),
+        UniqueConstraint('minutes_id', 'task_uuid', 'speaker', name='uq_minutes_participants_speaker'),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    minutes_id = Column(UUID(as_uuid=True), ForeignKey("meeting_minutes.id"), nullable=False)
+    code = Column(String, nullable=False)         # P1、P2……
+    task_uuid = Column(UUID(as_uuid=True), nullable=False, index=True)
+    speaker = Column(String, nullable=False)      # 說話者編號，例如 S0
+
+
+class MinutesOutput(Base):
+    """語言模型每一步、每一塊寫的原文（#421 決定 39）：之後改合併的規則時不必重跑。會議的內容，和會議一起刪。"""
+
+    __tablename__ = 'minutes_outputs'
+    __table_args__ = (
+        UniqueConstraint('minutes_id', 'step', 'seq', name='uq_minutes_outputs_step'),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    minutes_id = Column(UUID(as_uuid=True), ForeignKey("meeting_minutes.id"), nullable=False)
+    step = Column(String, nullable=False)         # app.meetings.items.Step
+    seq = Column(Integer, nullable=False)         # 這一步的第幾塊（0 起算）
+    # 這一塊從哪個片段到哪個片段；看的不是一段逐字稿的步驟（例如摘要）是 NULL
+    first_task_uuid = Column(UUID(as_uuid=True), nullable=True)
+    first_seg_key = Column(String, nullable=True)
+    last_task_uuid = Column(UUID(as_uuid=True), nullable=True)
+    last_seg_key = Column(String, nullable=True)
+    raw = Column(Text, nullable=True)             # 語言模型寫的原文；這一塊失敗時是 NULL
+    error_code = Column(String, nullable=True)    # 這一塊失敗的錯誤碼
+
+
+class MinutesItem(Base):
+    """會議紀錄的一項（#421 決定 40）。數值、哪一方面與說定了沒先存著，之後的階段才用（ADR 0015）。"""
+
+    __tablename__ = 'minutes_items'
+    __table_args__ = (
+        UniqueConstraint('minutes_id', 'seq', name='uq_minutes_items_seq'),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    minutes_id = Column(UUID(as_uuid=True), ForeignKey("meeting_minutes.id"), nullable=False)
+    seq = Column(Integer, nullable=False)         # 在這一版裡的先後（0 起算）
+    kind = Column(String, nullable=False)         # app.meetings.items.Kind
+    text = Column(Text, nullable=False)           # 參加的人寫成代號，例如 [P1]
+    matter = Column(Text, nullable=True)          # 說的是哪件事，照原話
+    aspect = Column(String, nullable=True)        # 哪一方面：app.meetings.items.Aspect
+    value_text = Column(Text, nullable=True)      # 數值：原話、數字、單位
+    value_number = Column(Float, nullable=True)
+    value_unit = Column(String, nullable=True)
+    settled = Column(String, nullable=True)       # 說定了沒：app.meetings.items.Settled
+    assignee_code = Column(String, nullable=True) # 負責人的代號；不在場或不只一位時寫在 assignee_name
+    assignee_name = Column(Text, nullable=True)
+    assignee_basis = Column(String, nullable=True)  # 負責人的依據：app.meetings.items.AssigneeBasis
+    due_text = Column(Text, nullable=True)        # 期限，照原話
+    due_date = Column(Date, nullable=True)        # 換算好的日期；換算不出來是 NULL
+    author = Column(String, nullable=False)       # 誰寫的：app.meetings.items.Author
+
+
+class MinutesCitation(Base):
+    """一項的一個出處（#421 決定 41）：哪個任務的哪個片段、撐的是哪一點，以及整理當時的原話與說話者。
+
+    誰說的、什麼時候說的從片段讀。不同任務的片段編號會重複，任務和片段要兩個一起看。
+    """
+
+    __tablename__ = 'minutes_citations'
+    __table_args__ = (
+        UniqueConstraint('item_id', 'task_uuid', 'seg_key', 'supports', name='uq_minutes_citations_segment'),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    item_id = Column(Integer, ForeignKey("minutes_items.id"), nullable=False)
+    seq = Column(Integer, nullable=False)         # 在這一項裡的先後（0 起算），照會議裡說的先後
+    task_uuid = Column(UUID(as_uuid=True), nullable=False, index=True)
+    seg_key = Column(String, nullable=False)
+    supports = Column(String, nullable=False)     # app.meetings.items.Supports
+    quote = Column(Text, nullable=False)          # 整理當時的原話
+    speaker = Column(String, nullable=True)       # 整理當時的說話者編號

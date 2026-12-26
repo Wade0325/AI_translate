@@ -129,8 +129,12 @@ def _on_this_computer(address: str) -> bool:
     """
     try:
         url = httpx.URL(address)
-        if url.scheme == "http" and _is_loopback(url.host):
-            return True
+        if _is_loopback(url.host):
+            if url.scheme == "http":
+                return True
+            if url.scheme == "https":
+                logger.warning("LANGUAGE_MODEL_URL 只收 http:// 開頭的位址（例如 http://127.0.0.1:8080），會議的功能沒有開")
+                return False
     except (httpx.InvalidURL, ValueError):
         # 解不開的國際化網域名稱（例如 xn--a）拋的是 ValueError
         pass

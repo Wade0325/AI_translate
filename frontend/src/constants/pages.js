@@ -57,6 +57,12 @@ export const PAGES = Object.freeze({
     title: '校正',
     description: '邊聽保留音檔，邊改每個片段的文字',
   },
+  // 選單還沒有入口，直接開網址（#443）；沒有設定語言模型時打開只寫找不到
+  meeting: {
+    path: '/meetings/:meetingId',
+    title: '會議',
+    description: '',
+  },
 });
 
 /** 轉錄頁上「開始轉錄」那顆按鈕的字；說明文字提到它時也用這個。 */
