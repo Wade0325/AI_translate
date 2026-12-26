@@ -4,6 +4,7 @@ fastapi==0.115.12
 uvicorn[standard]==0.34.2
 pydantic==2.11.4
 pydantic-settings==2.12.0
+httpx==0.28.1 # 連到語言模型（app/language_model/）；google-genai 本來就會裝它，這裡只是釘版本
 celery==5.5.2
 redis==6.0.0
 google-genai==2.6.0 # Batch API requires >=1.64.0; Flex inference (service_tier) requires >=1.69.0

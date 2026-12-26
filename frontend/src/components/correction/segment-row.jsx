@@ -195,6 +195,7 @@ function SegmentRowView({
             <SegmentEditor
                 initialText={text}
                 selection={editing.selection}
+                onType={actions.keepDraft}
                 onSave={(draft) => actions.finishEditing(key, draft)}
                 onCancel={() => actions.cancelEditing(key)}
                 onPlayback={actions.playback}

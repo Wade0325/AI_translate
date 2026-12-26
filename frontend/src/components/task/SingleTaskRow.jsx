@@ -1,6 +1,6 @@
 import { Card, Spin, Tag, Typography } from "antd"
 import { LoadingOutlined } from "@ant-design/icons"
-import { AlertCircle, CheckCircle2, FileAudio, Loader2 } from "lucide-react"
+import { AlertCircle, CheckCircle2, Clock, FileAudio, Loader2 } from "lucide-react"
 import { formatDateTime } from "@/utils/formatters"
 import { TASK_STATUS } from "@/constants/taskStatus"
 import { FailureSummary } from "@/components/FailureNotice"
@@ -11,6 +11,7 @@ import { failureOf } from "@/utils/failure"
 const { Text } = Typography
 
 const STATUS_STYLE = {
+    [TASK_STATUS.QUEUED]: { icon: Clock, color: "#8888a8", label: "排隊中", spin: false },
     [TASK_STATUS.PROCESSING]: { icon: Loader2, color: "#d4a72d", label: "處理中", spin: true },
     [TASK_STATUS.COMPLETED]: { icon: CheckCircle2, color: "#2dd4a8", label: "已完成", spin: false },
     [TASK_STATUS.FAILED]: { icon: AlertCircle, color: "#e05252", label: "失敗", spin: false },

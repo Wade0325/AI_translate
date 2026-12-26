@@ -7,10 +7,12 @@
 
 import uuid
 from datetime import datetime
+from typing import Optional, cast
 
 from sqlalchemy import (
     Boolean,
     Column,
+    ColumnElement,
     DateTime,
     Float,
     ForeignKey,
@@ -20,7 +22,9 @@ from sqlalchemy import (
     UUID,
     UniqueConstraint,
     event,
+    func,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -96,7 +100,11 @@ class TranscriptionLog(Base):
 
     task_uuid = Column(UUID(as_uuid=True),
                        primary_key=True, default=uuid.uuid4)
+    # 送出的時間，歷史清單照它排先後：單檔任務在送出時就寫下紀錄（#426）。批次的檔案與 #426 之前的任務，
+    # 開始轉錄時才寫紀錄
     request_timestamp = Column(DateTime, default=datetime.now, index=True)
+    # 第一次開始轉錄的時間，重派時不改。還沒開始的與 #426 之前的任務是 NULL；要用時讀 began_at
+    started_at = Column(DateTime, nullable=True)
     status = Column(String, index=True)
     original_filename = Column(String)
     audio_duration_seconds = Column(Float, nullable=True)
@@ -127,6 +135,9 @@ class TranscriptionLog(Base):
     lrc_content = Column(Text, nullable=True)
     file_uid = Column(String, nullable=True, index=True)  # 前端檔案 uid
     session_id = Column(String, nullable=True, index=True)  # 同一次 Start 的任務群組
+    # 上傳檔的檔名（位於 temp_uploads 目錄內，隨機產生的）：應用程式沒有正常關閉時，下次啟動照它找回錄音
+    # （app.tasks.transcribe_core.end_interrupted_tasks，#426）。#426 之前的任務是 NULL
+    upload_filename = Column(String, nullable=True)
     # 實際推論層級：standard / flex / batch
     service_tier_used = Column(String, nullable=True)
     # 保留音檔的檔名（位於 audio_store 目錄內）。校正介面要能重播它，
@@ -161,6 +172,17 @@ class TranscriptionLog(Base):
     # 檔案修改時間：瀏覽器送來的（File.lastModified），同樣換成當地時間、不合理的不記；這一欄加上之前的
     # 任務是 NULL
     file_modified_at = Column(DateTime, nullable=True)
+
+    @hybrid_property
+    def began_at(self) -> Optional[datetime]:
+        """開始轉錄的時間：處理時間、每日用量與 Docker 模式的啟動清掃都從它算起。沒有記下開始時間的舊任務，紀錄是
+        開始時才寫的，用紀錄的時間。"""
+        return cast(Optional[datetime], self.request_timestamp if self.started_at is None else self.started_at)
+
+    @began_at.inplace.expression
+    @classmethod
+    def _began_at(cls) -> ColumnElement[datetime]:
+        return func.coalesce(cls.started_at, cls.request_timestamp)
 
 
 class TranscriptSegment(Base):

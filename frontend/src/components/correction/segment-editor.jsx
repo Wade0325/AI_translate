@@ -35,12 +35,13 @@ const EDITOR_STYLE = {
  * @param {{
  *   initialText: string,
  *   selection: import("@/utils/segmentCorrections").TextSelection | null,
+ *   onType: (draft: string) => void,
  *   onSave: (draft: string) => void,
  *   onCancel: () => void,
  *   onPlayback: (action: import("@/utils/segmentCorrections").PlaybackAction) => void,
  * }} props
  */
-export function SegmentEditor({ initialText, selection, onSave, onCancel, onPlayback }) {
+export function SegmentEditor({ initialText, selection, onType, onSave, onCancel, onPlayback }) {
     const [draft, setDraft] = useState(initialText)
     // 打開時的游標位置只用一次，之後游標由使用者移動
     const [initialSelection] = useState(selection)
@@ -99,6 +100,7 @@ export function SegmentEditor({ initialText, selection, onSave, onCancel, onPlay
             spellCheck={false}
             onChange={(event) => {
                 setDraft(event.target.value)
+                onType(event.target.value)
                 fitHeight(event.target)
             }}
             onKeyDown={onKeyDown}

@@ -9,14 +9,16 @@ import { CORRECTED } from './transcriptVersions';
  *
  * 內容一律向下載端點（GET /history/{task_uuid}/download/{fmt}）拿校正後版本（#346），不用完成時
  * 送到畫面的內容（檔案的 result，存在瀏覽器的記憶體裡）：使用者在校正頁改過之後，從這裡下載的才不會是
- * 校正前的內容。沒有校正的任務，校正後版本就是原始轉錄。拿不到內容的原因有四種：
- *   - no-task：檔案沒有任務紀錄的 id。批次模式完成的檔案（轉錄頁只知道批次結束了），要到 History 頁面下載
+ * 校正前的內容。沒有校正的任務，校正後版本就是原始轉錄。拿不到內容的原因有五種：
+ *   - no-task：檔案沒有任務紀錄的 id，要到 History 頁面下載。只有批次會這樣：每個檔案的 id 跟著它的上傳進度送來，
+ *     那時連線斷了就沒收到
  *   - empty：後端產生不出這種格式（下載端點回 404，任務紀錄還在）
  *   - deleted：任務紀錄已經被刪掉（下載端點回 404，任務紀錄也查不到）；只有 History 頁面刪得掉任務紀錄
+ *   - not-completed：任務沒有完成（下載端點回 400）。批次裡轉錄失敗的檔案會這樣：取回結果之後，整批的檔案都標成完成
  *   - failed：連不上伺服器，或其他錯誤
  *
  * @typedef {{ name: string, task_uuid?: string }} CompletedFile
- * @typedef {'no-task' | 'empty' | 'deleted' | 'failed'} MissingReason
+ * @typedef {'no-task' | 'empty' | 'deleted' | 'not-completed' | 'failed'} MissingReason
  * @typedef {{ file: CompletedFile, content?: string, missing?: MissingReason }} Fetched 下載端點拿到的結果：
  *   content 與 missing 只有一個
  * @typedef {{ type: 'success' | 'warning', content: string }} Notice 給 antd message 的訊息
@@ -27,6 +29,7 @@ import { CORRECTED } from './transcriptVersions';
 const MISSING_TEXT = {
   empty: (format) => `沒有 ${format.toUpperCase()} 內容`,
   'no-task': () => `的轉錄結果請到 ${PAGES.history.name} 頁面下載`,
+  'not-completed': () => `沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看`,
   deleted: () => `的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`,
   failed: () => '下載失敗，請稍後再試',
 };
@@ -59,6 +62,7 @@ async function fetchOne(file, format, api) {
     const content = await api.history.downloadTranscript(file.task_uuid, format, { version: CORRECTED });
     return content ? { file, content } : { file, missing: 'empty' };
   } catch (error) {
+    if (error?.status === 400) return { file, missing: 'not-completed' };
     if (error?.status !== 404) return { file, missing: 'failed' };
     return { file, missing: await notFoundReason(file.task_uuid, api) };
   }

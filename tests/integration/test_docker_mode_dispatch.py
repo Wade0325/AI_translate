@@ -11,22 +11,25 @@ worker 照 Docker 模式分開：單檔的本機任務只由消費 ``local_asr``
 ``local_worker.bat``）執行，批次只由消費預設佇列的 worker（celery-worker 容器）執行；
 佇列路由錯了，任務就沒有 worker 拿，測試等不到結果。
 """
+import os
 import threading
+import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import replace
 
 import fakeredis
-import fakeredis.aioredis
 import pytest
 from celery.result import AsyncResult
 
+import main
 from app.api.transcription import QUEUED_TEXT
 from app.core.task_status import TaskStatus
 from app.provider.base import LOCAL_QUEUE
 from app.runtime import run_mode
-from app.runtime.celery_redis import CeleryRedisRunMode
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL
+from tests.support.fake_redis import fake_redis_run_mode
 from tests.support.task_api import listed, receive_until, task_record, upload
 from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
 
@@ -42,10 +45,7 @@ FILE_TIMES = {"recorded_at": "2025-03-14T10:00:00", "file_modified_at": "2025-03
 @pytest.fixture
 def docker_run_mode():
     """Docker 模式的執行模式：Celery＋Redis 轉接器，Redis 換成 fakeredis。"""
-    server = fakeredis.FakeServer()
-    mode = CeleryRedisRunMode(
-        fakeredis.FakeRedis(server=server),
-        lambda: fakeredis.aioredis.FakeRedis(server=server, decode_responses=True))
+    mode = fake_redis_run_mode(fakeredis.FakeServer())
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)
@@ -225,6 +225,55 @@ def test_cancelling_a_queued_task_revokes_it_and_the_worker_discards_it(
     wait_until(lambda: record(api, queued).get("status") == TaskStatus.CANCELLED)
     assert len(fake.calls) == 1
     wait_until(lambda: docker_run_mode.registered_task("uid-docker-queued") is None)
+
+
+def test_tasks_queued_across_an_api_restart_are_transcribed_once(
+        test_engine, data_dir, task_db, fake, gpu_worker, docker_run_mode):
+    # 佇列在 Redis、轉錄在 worker：API 停掉再啟動時，兩邊都還在
+    fake.script = [list(LINES)] * 3
+    fake.hold = threading.Event()
+    uploads = data_dir / "temp_uploads"
+    with api_client(test_engine) as api:
+        with api.websocket_connect("/api/v1/ws/uid-docker-ahead") as ws:
+            submit(ws, upload(api, "ahead.wav"))
+            assert fake.started.wait(TIMEOUT)
+            running = registered_task_id(docker_run_mode, "uid-docker-ahead")
+        waiting, unwanted = upload(api, "waiting.wav"), upload(api, "unwanted.wav")
+        with api.websocket_connect("/api/v1/ws/uid-docker-waiting") as ws:
+            submit(ws, waiting)
+            queued = registered_task_id(docker_run_mode, "uid-docker-waiting")
+        with api.websocket_connect("/api/v1/ws/uid-docker-unwanted") as ws:
+            submit(ws, unwanted)
+            given_up = registered_task_id(docker_run_mode, "uid-docker-unwanted")
+    # 排了兩天：超過暫存上傳檔的時限，任務的登記也過期了（都是 24 小時）。旁邊有一個一樣久、沒有任務在用的上傳檔
+    (uploads / "abandoned.wav").write_bytes(b"")
+    two_days_ago = time.time() - 2 * 86400
+    for name in (waiting, unwanted, "abandoned.wav"):
+        os.utime(uploads / name, (two_days_ago, two_days_ago))
+    docker_run_mode.task_ended("uid-docker-waiting", queued)
+    docker_run_mode.task_ended("uid-docker-unwanted", given_up)
+
+    # API 重新啟動
+    main.end_unfinished_tasks()
+    main.purge_stale_uploads()
+
+    assert not (uploads / "abandoned.wav").exists()
+    with api_client(test_engine) as api:
+        assert [record(api, task)["status"] for task in (running, queued)] == ["PROCESSING", "QUEUED"]
+        # 登記過期的取消不了，照樣刪得掉：輪到它時不轉錄
+        assert api.delete(f"/api/v1/history/{given_up}").status_code == 200
+        # 升級之前送出、還在 Redis 裡的訊息：沒有寫過任務紀錄，參數也沒有說寫過
+        earlier = str(uuid.uuid4())
+        docker_run_mode.submit_transcription(earlier, {
+            "file_path": str(uploads / upload(api, "earlier.wav")), "provider": "fake", "model": FAKE_MODEL,
+            "api_keys": "", "source_lang": "ja", "original_filename": "earlier.wav",
+            "client_id": "uid-docker-earlier", "file_uid": "uid-docker-earlier"}, LOCAL_QUEUE)
+        fake.hold.set()
+        wait_until(lambda: [record(api, task).get("status") for task in (running, queued, earlier)]
+                   == [TaskStatus.COMPLETED] * 3)
+
+    assert len(fake.calls) == 3
+    assert not (uploads / unwanted).exists()
 
 
 def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_without_a_gap(

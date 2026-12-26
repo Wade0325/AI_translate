@@ -10,6 +10,7 @@ import {
   saveFailureMessage,
   savesReducer,
   undoMessage,
+  unsavedState,
 } from '../utils/segmentCorrections';
 import { nextSpeakerAfter, reassignMessage, renameMessage } from '../utils/speakers';
 
@@ -53,6 +54,9 @@ export function useSegmentCorrections(taskUuid, initialSegments, initialNextSpea
   useLayoutEffect(() => {
     latest.current = { segments, saves, editing, lastOperation, speakerNames };
   });
+
+  // 文字框裡打到現在的內容，這次打開之後還沒打字時是 null。不放進 state：打字時整頁才不必重畫
+  const latestDraft = useRef(/** @type {string | null} */ (null));
 
   const settleTimers = useRef(/** @type {Map<string, ReturnType<typeof setTimeout>>} */ (new Map()));
   // 還沒有回應的校正：全部取代等它們存完才送，伺服器取代的才是畫面上最新的內容，晚到的回應也不會蓋掉取代的結果
@@ -166,7 +170,13 @@ export function useSegmentCorrections(taskUuid, initialSegments, initialNextSpea
       startEditing(segKey, selection = null) {
         const segment = segmentOf(segKey);
         if (!segment || saving(segKey) || isUserDeleted(segment)) return;
+        latestDraft.current = null;
         setEditing({ segKey, selection });
+      },
+
+      /** 打字時記下文字框現在的內容，unsavedText 看它。 */
+      keepDraft(draft) {
+        latestDraft.current = draft;
       },
 
       /** 按 Enter 或點到別處：有改就存成一次校正；沒改時不送，存檔失敗留著的內容也一起收掉。 */
@@ -344,5 +354,14 @@ export function useSegmentCorrections(taskUuid, initialSegments, initialNextSpea
     )));
   }, []);
 
-  return { segments, saves, editing, lastOperation, nextSpeaker, speakerNames, actions, setReviewStates };
+  /** 片段有沒有還沒存好的字（#425）：問的時候才看。文字框打開了但沒有改的不算。 */
+  const unsavedText = useCallback(() => {
+    const now = latest.current;
+    const segment = now.segments.find((s) => s.seg_key === now.editing?.segKey);
+    const draft = latestDraft.current;
+    const typed = segment && draft !== null && correctTextRequest(segment, draft) !== null;
+    return unsavedState([...Object.values(now.saves).map((save) => save.status), typed ? 'typing' : null]);
+  }, []);
+
+  return { segments, saves, editing, lastOperation, nextSpeaker, speakerNames, actions, setReviewStates, unsavedText };
 }

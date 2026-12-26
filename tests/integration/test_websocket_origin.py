@@ -17,6 +17,9 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings
 
+# 放行的連線會進到端點：任務與批次的狀態從測試自己的執行模式與資料庫讀，不去連設定裡的 Redis 與 Postgres
+pytestmark = pytest.mark.usefixtures("in_process_run_mode", "task_db")
+
 WS_PATHS = [
     "/api/v1/ws/uid-origin-test",
     "/api/v1/ws/uid-origin-test/tasks/task-origin-test",

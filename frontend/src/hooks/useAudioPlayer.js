@@ -5,15 +5,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  *
  * 播放時每一格畫面讀一次目前的時間（timeupdate 一秒只有約 4 次，逐字標示會一頓一頓的）；暫停時
  * 由 seek 與 timeupdate 更新。把 audioProps 展開到 <audio> 上才會接上事件。
+ *
+ * @param {number} [initialSeconds] 從第幾秒開始（#425），不自己開始播；只看打開時的
  */
-export function useAudioPlayer() {
+export function useAudioPlayer(initialSeconds = 0) {
+  const [startSeconds] = useState(initialSeconds);
   /** @type {import('react').RefObject<HTMLAudioElement | null>} */
   const audioRef = useRef(null);
   const [playing, setPlaying] = useState(false);
-  const [time, setTime] = useState(0);
+  const [time, setTime] = useState(startSeconds);
   const [duration, setDuration] = useState(/** @type {number | null} */ (null));
   const [rate, setRateState] = useState(1);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    // 音檔還沒讀到也可以先設，瀏覽器讀到之後從那裡開始
+    if (audioRef.current && startSeconds > 0) audioRef.current.currentTime = startSeconds;
+  }, [startSeconds]);
 
   useEffect(() => {
     if (!playing) return undefined;

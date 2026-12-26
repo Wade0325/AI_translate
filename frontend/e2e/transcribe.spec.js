@@ -5,8 +5,8 @@ import {
     readiness, reply, transcriptionMessages,
 } from './support/backend.js'
 import {
-    AUDIO, addAudio, addFiles, audioFile, fileInput, openPage, openResults, startButton, startTranscription, switchPage,
-    waitUntilDone,
+    AUDIO, addAudio, addFiles, audioFile, fileInput, openPage, openResults, showTab, startButton, startTranscription,
+    switchPage, waitUntilDone,
 } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
@@ -296,6 +296,181 @@ test('轉錄結果可能掉尾：檔案卡與結果頁都寫出從哪裡起可�
         .toEqual({ filename: 'meeting.srt', text: TRANSCRIPTS.srt })
 })
 
+/**
+ * 在第一張檔案卡的下載選單選一種輸出格式：下載只有圖示、沒有文字，滑過才展開。等選單收起來，下一次才不會點到
+ * 正在收的那個。
+ */
+async function pickCardFormat(page, name) {
+    await page.locator('button:has(.lucide-download)').first().hover()
+    const menu = page.locator('.ant-dropdown-menu').filter({ visible: true })
+    await menu.getByRole('menuitem', { name }).click()
+    await page.mouse.move(0, 0)
+    await expect(menu).toHaveCount(0)
+}
+
+test('檔案卡的下載：每一種輸出格式都拿得到檔案，內容是校正後版本（#423）', async ({ page, mockBackend }) => {
+    // 完成之後在校正頁改過第一句：下載端點給校正後版本，完成時送到畫面的還是原始轉錄
+    const corrected = Object.fromEntries(Object.entries(TRANSCRIPTS)
+        .map(([format, text]) => [format, text.replace('測試的第一句', '校正過的第一句')]))
+    let completed
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'meeting_1.wav' },
+            // 形狀照後端：沒有這個任務時回 404；version=original 給原始轉錄，其他（預設）給校正後版本
+            'GET /history/:task_uuid/download/:fmt': ({ params, query }) => {
+                if (params.task_uuid !== completed.task_uuid) return reply(404, { detail: '找不到此任務紀錄' })
+                return (query.version === 'original' ? TRANSCRIPTS : corrected)[params.fmt]
+            },
+        },
+        transcribe: async (request, send) => {
+            completed = transcriptionMessages(request).completed
+            send(completed)
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+    await waitUntilDone(page)
+
+    for (const [format, text] of Object.entries(corrected)) {
+        expect(await download(page, () => pickCardFormat(page, format.toUpperCase())))
+            .toEqual({ filename: `meeting.${format}`, text })
+    }
+})
+
+test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫明到 History 頁面下載（#423）', async ({ page, mockBackend }) => {
+    await mockBackend({
+        routes: { 'POST /upload': { filename: 'upload.wav' } },
+        // 任務 id 跟著每個檔案的上傳進度送來：還沒收到連線就斷了，接回時這一批已經送出給 Gemini，就沒有 id
+        batch: async (request, send, close) => close(),
+        batchReattach: async (batchId, send) => send({
+            client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '批次已送出，等待處理中...',
+        }),
+    })
+    const downloads = []
+    page.on('download', (d) => downloads.push(d.suggestedFilename()))
+    await startBatchOfTwo(page)
+    // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
+    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toHaveCount(2)
+
+    await pickCardFormat(page, 'SRT')
+
+    await expect(page.getByText(`meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    expect(downloads).toEqual([])
+})
+
+test('檔案卡的下載：批次裡轉錄失敗的檔案，取回之後請使用者到 History 頁面看原因，不叫人稍後再試（#423）', async ({ page, mockBackend }) => {
+    let submitted
+    let status = 'POLLING'
+    const failed = () => submitted.files[0]
+    const succeeded = () => submitted.files[1]
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'upload.wav' },
+            // 任務頁的批次清單：取回之後就不在上面了
+            'GET /batch/tasks': () => (submitted && status !== 'RETRIEVED' ? [{
+                batch_id: submitted.batch_id, status, file_count: 2, is_alive: status === 'POLLING',
+                created_at: null, elapsed_seconds: 0, session_id: submitted.session_id, recoverable: false,
+                files: submitted.files.map(({ file_uid, original_filename }) => ({ file_uid, original_filename })),
+            }] : []),
+            // 取回結果：後端只回完成的檔案，失敗的不在裡面
+            'POST /batch/:batch_id/recover': ({ params }) => {
+                status = 'RETRIEVED'
+                return {
+                    batch_id: params.batch_id,
+                    files: [{ ...succeeded(), status: 'COMPLETED', result: { transcripts: TRANSCRIPTS } }],
+                }
+            },
+            // 失敗的那個任務沒有完成，下載端點回 400
+            'GET /history/:task_uuid/download/:fmt': ({ params }) => (params.task_uuid === `task-${failed().file_uid}`
+                ? reply(400, { detail: '任務尚未完成，無法下載轉錄結果' })
+                : TRANSCRIPTS[params.fmt]),
+        },
+        batch: async (request, send) => {
+            submitted = request
+            uploadProgress(request).forEach(send)
+            send(batchSubmitted(request.batch_id))
+        },
+    })
+    const downloads = []
+    page.on('download', (d) => downloads.push(d.suggestedFilename()))
+    await page.clock.install()
+    await startBatchOfTwo(page)
+    await expect(page.getByText('批次已送出，等待處理中...')).toHaveCount(2)
+
+    // 整批結束了，其中 meeting.wav 失敗：送出之後就不再聽這一批的消息，轉錄頁不知道
+    status = 'COMPLETED'
+    await switchPage(page, PAGES.tasks)
+    await page.getByRole('button', { name: '取回結果' }).click()
+    await expect(page.getByText(/^已取回 1 /)).toBeVisible()
+    await switchPage(page, PAGES.transcribe)
+    await page.clock.runFor(30_000)
+    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toHaveCount(2)
+
+    await pickCardFormat(page, 'SRT')
+
+    await expect(page.getByText(`meeting.wav 沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看`)).toBeVisible()
+    expect(downloads).toEqual([])
+})
+
+/**
+ * 標準模式的任務 task-1 失敗了，改用批次模式把同一個檔案再送一次，等檔案卡完成。batch 決定送出批次的連線怎麼回
+ * （見 mockBackend）。下載端點的形狀照後端：task-1 沒有完成，回 400。
+ */
+async function resendAsBatchAfterFailure(page, mockBackend, batch) {
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'upload.wav' },
+            'GET /history/:task_uuid/download/:fmt': ({ params }) => (params.task_uuid === 'task-1'
+                ? reply(400, { detail: '任務尚未完成，無法下載轉錄結果' })
+                : TRANSCRIPTS[params.fmt]),
+        },
+        transcribe: async (request, send) => send({
+            task_uuid: 'task-1', status_code: 'FAILED', status_text: '任務失敗: 429 RESOURCE_EXHAUSTED',
+            file_uid: request.file_uid, error_code: 'GEMINI_QUOTA', error_message: '429 RESOURCE_EXHAUSTED',
+        }),
+        batch,
+        batchReattach: async (batchId, send) => send(batchSubmitted(batchId)),
+    })
+    await openPage(page, PAGES.transcribe)
+    await page.getByLabel('供應商').selectOption('google')
+    await addAudio(page)
+    await startTranscription(page)
+    await expect(page.getByText('1 個任務失敗')).toBeVisible()
+
+    await page.getByLabel('處理模式').selectOption('batch')
+    await startTranscription(page)
+    // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
+    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+}
+
+/** 批次送出給供應商了（批次層級，形狀照後端的廣播）。 */
+const batchSubmitted = (batchId) => ({
+    client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '批次已送出，等待處理中...',
+})
+
+test('檔案卡的下載：失敗過的檔案改用批次再送，還沒收到新的任務 id 連線就斷了，請使用者到 History 頁面下載（#423）', async ({ page, mockBackend }) => {
+    await resendAsBatchAfterFailure(page, mockBackend, async (request, send, close) => close())
+
+    await pickCardFormat(page, 'SRT')
+
+    await expect(page.getByText(`meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    // 結果頁也一樣：沒有任務 id 就沒有校正的入口，不指到失敗的那個任務
+    await openResults(page)
+    await expect(page.getByText('meeting.wav', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: '校正' })).toHaveCount(0)
+})
+
+test('檔案卡的下載：失敗過的檔案改用批次再送，沒斷線時下載的是這一次的結果（#423）', async ({ page, mockBackend }) => {
+    await resendAsBatchAfterFailure(page, mockBackend, async (request, send) => {
+        uploadProgress(request).forEach(send)
+        send(batchSubmitted(request.batch_id))
+    })
+
+    expect(await download(page, () => pickCardFormat(page, 'SRT')))
+        .toEqual({ filename: 'meeting.srt', text: TRANSCRIPTS.srt })
+})
+
 test('任務失敗時，檔案卡寫出原因、下一步與錯誤碼，可以前往設定頁處理（#24 門檻 4）', async ({ page, mockBackend }) => {
     const detail = '403 PERMISSION_DENIED: Your API key was reported as leaked.'
     await mockBackend({
@@ -571,14 +746,14 @@ test('連不上伺服器時說明要重新開啟 Mimiji；重新開啟之後自�
             attempts += 1
             // 第一次：伺服器已經停了，一則都沒回就斷了
             if (attempts === 1) return close()
-            // 之後：重新開啟了。免安裝模式重新啟動時，伺服器上已經沒有這個任務
+            // 之後：重新開啟了。免安裝模式啟動時把沒做完的任務記成失敗，接回時照任務紀錄補上
             await restarted.opened
             send({
                 ...messages.processing,
                 status_code: 'FAILED',
-                status_text: '任務失敗: 伺服器上已經沒有這個任務：任務還沒做完，應用程式就關閉或重新啟動了',
+                status_text: '任務失敗: 應用程式在轉錄途中關閉或重新啟動了，任務沒有做完',
                 error_code: 'INTERRUPTED',
-                error_message: '伺服器上已經沒有這個任務：任務還沒做完，應用程式就關閉或重新啟動了',
+                error_message: '應用程式在轉錄途中關閉或重新啟動了，任務沒有做完',
             })
         },
     })
@@ -636,7 +811,8 @@ async function startBatchOfTwo(page) {
 /** 批次送出時每個檔案的進度（檔案層級，形狀照後端的廣播）。 */
 const uploadProgress = (request) => request.files.map((file, index) => ({
     client_id: request.batch_id, batch_id: request.batch_id, task_uuid: `task-${file.file_uid}`,
-    status_code: 'PROCESSING', status_text: `前處理與上傳 (${index + 1}/2): ${file.original_filename}`,
+    status_code: 'PROCESSING',
+    status_text: `前處理與上傳 (${index + 1}/${request.files.length}): ${file.original_filename}`,
     file_uid: file.file_uid,
 }))
 
@@ -1212,15 +1388,6 @@ test('正在用電池時建議接上電源；接上電源之後不必重新整�
     await expect(page.getByText(ON_BATTERY)).toHaveCount(0)
     await expect(page.getByText(NO_GPU_USES_CPU)).toBeVisible()
 })
-
-/** 切到別的分頁（shown 是 false）或切回來：照瀏覽器的做法改 document 的可見狀態，送出 visibilitychange。 */
-async function showTab(page, shown) {
-    await page.evaluate((visible) => {
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') })
-        Object.defineProperty(document, 'hidden', { configurable: true, get: () => !visible })
-        document.dispatchEvent(new Event('visibilitychange'))
-    }, shown)
-}
 
 test('分頁看不到時不問電源狀態，切回分頁時馬上問（#410）', async ({ page, mockBackend }) => {
     // 每個請求都會在啟動器的黑色視窗印一行，CPU 轉錄常常跑好幾個小時：看不到的分頁不問
