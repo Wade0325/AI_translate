@@ -2,8 +2,7 @@ import { useState } from "react"
 import { useParams } from "react-router-dom"
 import { Button, Result, Spin, message } from "antd"
 import { Minutes } from "@/components/meeting/minutes"
-import { useMeeting } from "@/hooks/useMeeting"
-import { ApiError } from "@/services/api"
+import { isMissing, isUnfinished, useMeeting } from "@/hooks/useMeeting"
 import { describeFailure } from "@/utils/failure"
 
 /** 一場會議（#443）：標題、日期、長度、參加的人，和整理好的會議紀錄。先用網址打開，之後接到「會議」分頁（#454）。 */
@@ -16,8 +15,7 @@ export default function MeetingPage() {
 function MeetingView({ meetingId }) {
     const { meeting, error, organize } = useMeeting(meetingId)
     if (error) {
-        const missing = error instanceof ApiError && (error.status === 404 || error.status === 422)
-        const text = missing ? "找不到這場會議。" : "讀不到這場會議，請確認 Mimiji 還在執行，再重新整理一次。"
+        const text = isMissing(error) ? "找不到這場會議。" : "讀不到這場會議，請確認 Mimiji 還在執行，再重新整理一次。"
         return <Result status="info" title={<span style={{ fontSize: 16 }}>{text}</span>} />
     }
     if (!meeting) return <Spin style={{ marginTop: 64 }} />
@@ -54,7 +52,7 @@ function MeetingStatus({ meeting, organize }) {
     const [messageApi, messageHolder] = message.useMessage()
     const text = STATUS_TEXT[meeting.status]
     if (!text) return null
-    const stopped = meeting.status === "failed" || meeting.status === "language_model_not_open"
+    const stopped = !isUnfinished(meeting)
     const again = async () => {
         setSending(true)
         try {

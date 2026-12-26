@@ -49,8 +49,8 @@
  *
  * @typedef {{ task_uuid: string, seg_key: string, start: number | null, end: number | null, speaker: string | null,
  *   text: string }} MinutesCitation 一個出處；start 是 null 時找不到那個片段了，end 是 null 時播到檔案結束
- * @typedef {{ id: number, text: string, topic: string | null, owner: string | null, due: string | null,
- *   citations: MinutesCitation[] }} MinutesItem 會議紀錄的一項；owner 與 due 只有待辦事項有
+ * @typedef {{ id: number, text: string, matter: string | null, assignee: string | null, due: string | null,
+ *   citations: MinutesCitation[] }} MinutesItem 會議紀錄的一項；assignee 與 due 只有待辦事項有
  * @typedef {{ summary: MinutesItem[], decisions: MinutesItem[], action_items: MinutesItem[], open_items: MinutesItem[],
  *   discussion_points: MinutesItem[] }} Minutes 會議紀錄的五段
  * @typedef {{ task_uuid: string, audio_available: boolean }} MeetingFile

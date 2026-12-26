@@ -11,7 +11,7 @@ from typing import Annotated, Any, List, Optional, Sequence, TypeVar
 from pydantic import BaseModel, BeforeValidator
 
 from app.language_model import Message
-from app.meetings.items import Aspect, Item, Kind, OwnerBasis, Settled, Supports
+from app.meetings.items import Aspect, AssigneeBasis, Item, Kind, Settled, Supports
 from app.meetings.transcript import Language, Line, Transcript
 
 PROMPT_VERSION = "1"
@@ -44,7 +44,7 @@ class CitedSegment(BaseModel):
 class ExtractedItem(BaseModel):
     citations: List[CitedSegment]
     text: str
-    topic: Optional[str] = None
+    matter: Optional[str] = None
     aspect: Annotated[Optional[Aspect], _or_none(Aspect)] = None
     value_text: Optional[str] = None
     value_number: Optional[float] = None
@@ -53,8 +53,8 @@ class ExtractedItem(BaseModel):
 
 
 class ExtractedActionItem(ExtractedItem):
-    owner: Optional[str] = None
-    owner_basis: Annotated[Optional[OwnerBasis], _or_none(OwnerBasis)] = None
+    assignee: Optional[str] = None
+    assignee_basis: Annotated[Optional[AssigneeBasis], _or_none(AssigneeBasis)] = None
     due_text: Optional[str] = None
 
 
@@ -97,17 +97,17 @@ _EXTRACTION = """\
 漏一項的代價小，編一項會誤導人：逐字稿裡沒有說的不要寫，數字和專有名詞沿用原話，聽不出來的人名或詞不要猜。
 
 每一項：
-- citations：先寫它。根據哪幾個片段，segment 只寫片段編號，不抄原話。supports 是那一句撐的是哪一點：matter 這件事、owner 負責人、\
+- citations：先寫它。根據哪幾個片段，segment 只寫片段編號，不抄原話。supports 是那一句撐的是哪一點：matter 這件事、assignee 負責人、\
 due 期限、value 數字、retraction 後來改口。
 - text：一句話寫清楚，不看逐字稿也看得懂。寫到參加的人時寫代號加方括號，例如 [P1]，不寫名字。
-- topic：說的是哪件事，照原話寫短一點。同一件事的項目寫一樣的 topic。
+- matter：說的是哪件事，照原話寫短一點。同一件事的項目寫一樣的 matter。
 - aspect：amount 金額、date 日期、person 人選、method 做法、whether 要不要做；都不是就不寫。
 - value_text、value_number、value_unit：有數值時，原話、換成阿拉伯數字的值、單位。
 - settled：agreed 說定、proposed 只是提議、undecided 還沒決定、unclear 聽不出來。
 
 待辦事項另外寫：
-- owner：負責人的代號，例如 P1；不在場的人寫名字；沒有指名就不寫。提到一件事不代表他要做。
-- owner_basis：volunteered 自己答應、assigned_acknowledged 別人指派而本人回應了、assigned_unacknowledged 別人指派而本人沒回應、\
+- assignee：負責人的代號，例如 P1；不在場的人寫名字；沒有指名就不寫。提到一件事不代表他要做。
+- assignee_basis：volunteered 自己答應、assigned_acknowledged 別人指派而本人回應了、assigned_unacknowledged 別人指派而本人沒回應、\
 inferred 推測。
 - due_text：期限，照原話；沒有說就不寫。text 裡不要重複寫負責人和期限。
 """
@@ -157,7 +157,7 @@ def _line(line: Line, several_files: bool) -> str:
 
 
 def _item(number: int, item: Item) -> str:
-    owner = f"[{item.owner_code}]" if item.owner_code else item.owner_name
+    assignee = f"[{item.assignee_code}]" if item.assignee_code else item.assignee_name
     details = "，".join(part for part in (
-        f"負責人 {owner}" if owner else "", f"期限 {item.due_text}" if item.due_text else "") if part)
+        f"負責人 {assignee}" if assignee else "", f"期限 {item.due_text}" if item.due_text else "") if part)
     return f"{number} {_KIND_NAMES[item.kind]}：{item.text}{f'（{details}）' if details else ''}"

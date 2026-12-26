@@ -392,15 +392,15 @@ class MinutesItem(Base):
     seq = Column(Integer, nullable=False)         # 在這一版裡的先後（0 起算）
     kind = Column(String, nullable=False)         # app.meetings.items.Kind
     text = Column(Text, nullable=False)           # 參加的人寫成代號，例如 [P1]
-    topic = Column(Text, nullable=True)           # 說的是哪件事，照原話
+    matter = Column(Text, nullable=True)          # 說的是哪件事，照原話
     aspect = Column(String, nullable=True)        # 哪一方面：app.meetings.items.Aspect
     value_text = Column(Text, nullable=True)      # 數值：原話、數字、單位
     value_number = Column(Float, nullable=True)
     value_unit = Column(String, nullable=True)
     settled = Column(String, nullable=True)       # 說定了沒：app.meetings.items.Settled
-    owner_code = Column(String, nullable=True)    # 負責人的代號；不在場的人沒有代號，只有名字
-    owner_name = Column(Text, nullable=True)
-    owner_basis = Column(String, nullable=True)   # 負責人的依據：app.meetings.items.OwnerBasis
+    assignee_code = Column(String, nullable=True) # 負責人的代號；不在場的人沒有代號，只有名字
+    assignee_name = Column(Text, nullable=True)
+    assignee_basis = Column(String, nullable=True)  # 負責人的依據：app.meetings.items.AssigneeBasis
     due_text = Column(Text, nullable=True)        # 期限，照原話
     due_date = Column(Date, nullable=True)        # 換算好的日期；換算不出來是 NULL
     author = Column(String, nullable=False)       # 誰寫的：app.meetings.items.Author

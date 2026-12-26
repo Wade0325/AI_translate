@@ -28,25 +28,25 @@ export function Minutes({ minutes, files }) {
             <Section title="決議" items={minutes.decisions} player={player} quoted />
             <Section title="待辦事項" items={minutes.action_items} player={player} quoted />
             <Section title="還沒決定的事" items={minutes.open_items} player={player} />
-            <Section title="討論重點" items={minutes.discussion_points} player={player} byTopic />
+            <Section title="討論重點" items={minutes.discussion_points} player={player} byMatter />
         </>
     )
 }
 
 /**
- * @param {{ title: string, items: Item[], player: Player, quoted?: boolean, byTopic?: boolean }} props
- *   quoted 是原話直接顯示；byTopic 是照說的是哪件事分開列
+ * @param {{ title: string, items: Item[], player: Player, quoted?: boolean, byMatter?: boolean }} props
+ *   quoted 是原話直接顯示；byMatter 是照說的是哪件事分開列
  */
-function Section({ title, items, player, quoted = false, byTopic = false }) {
+function Section({ title, items, player, quoted = false, byMatter = false }) {
     const id = useId()
-    const groups = byTopic ? topicsOf(items) : [{ topic: null, items }]
+    const groups = byMatter ? mattersOf(items) : [{ matter: null, items }]
     return (
         <section className="minutes-section" aria-labelledby={id}>
             <h2 id={id}>{title}</h2>
             {items.length === 0 && <p className="minutes-none">沒有</p>}
-            {items.length > 0 && groups.map(({ topic, items: group }) => (
-                <div key={topic ?? ""}>
-                    {topic && <h3>{topic}</h3>}
+            {items.length > 0 && groups.map(({ matter, items: group }) => (
+                <div key={matter ?? ""}>
+                    {matter && <h3>{matter}</h3>}
                     <ul>
                         {group.map((item) => (
                             <li key={item.id}>
@@ -61,9 +61,9 @@ function Section({ title, items, player, quoted = false, byTopic = false }) {
 }
 
 /** 說同一件事的放在一起，照第一次提到的先後。 @param {Item[]} items */
-function topicsOf(items) {
-    const topics = [...new Set(items.map((item) => item.topic))]
-    return topics.map((topic) => ({ topic, items: items.filter((item) => item.topic === topic) }))
+function mattersOf(items) {
+    const matters = [...new Set(items.map((item) => item.matter))]
+    return matters.map((matter) => ({ matter, items: items.filter((item) => item.matter === matter) }))
 }
 
 /** @param {{ item: Item, player: Player }} props */
@@ -71,7 +71,7 @@ function QuotedPoint({ item, player }) {
     return (
         <>
             <div className="minutes-point">
-                {item.owner && <span className="minutes-owner">{item.owner}</span>}
+                {item.assignee && <span className="minutes-assignee">{item.assignee}</span>}
                 <span className="minutes-text">{item.text}</span>
                 {item.due && <span className="minutes-due">{item.due}</span>}
             </div>

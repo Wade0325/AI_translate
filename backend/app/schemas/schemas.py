@@ -6,6 +6,7 @@ from pydantic import ConfigDict, StrictBool, StrictStr
 
 from app.core import speaker_count as speakers
 from app.core.speaker_count import SpeakerCount
+from app.meetings.items import MinutesStatus
 from app.utils.recorded_at import local_time
 
 FileTime = Annotated[Optional[datetime], BeforeValidator(local_time)]
@@ -515,8 +516,8 @@ class MinutesItemResponse(BaseModel):
     """會議紀錄的一項。"""
     id: int
     text: str
-    topic: Optional[str] = None
-    owner: Optional[str] = None
+    matter: Optional[str] = None
+    assignee: Optional[str] = None
     """待辦事項的負責人；沒有指名是 None。"""
     due: Optional[str] = None
     """待辦事項的期限，照原話。"""
@@ -544,8 +545,8 @@ class MeetingResponse(BaseModel):
     title: str
     held_at: datetime
     duration_seconds: Optional[float] = None
-    status: str
-    """最新一次整理的狀態（``app.meetings.items.MinutesStatus``）。"""
+    status: MinutesStatus
+    """最新一次整理的狀態。"""
     error_code: Optional[str] = None
     """整理失敗的錯誤碼。"""
     files: List[MeetingFileResponse]

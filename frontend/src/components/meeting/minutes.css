@@ -49,7 +49,7 @@ button.minutes-point[aria-expanded='true'] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.minutes-owner {
+.minutes-assignee {
   flex: 0 0 84px;
   font-weight: 600;
   overflow-wrap: anywhere;

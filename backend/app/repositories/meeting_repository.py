@@ -43,23 +43,26 @@ class MeetingRepository:
 
     @staticmethod
     def create(db: Session, task_uuid: uuid.UUID, title: str,
-               held_at: datetime) -> tuple[uuid.UUID, Optional[uuid.UUID]]:
+               held_at: datetime) -> Optional[tuple[uuid.UUID, Optional[uuid.UUID]]]:
         """用一個任務建立會議，連同要整理的第一版。回傳會議與那一版的 id；這個任務已經有會議時是原本的那一場，
-        沒有要整理的。"""
+        沒有要整理的；任務剛剛刪掉了是 None。"""
         meeting = Meeting(id=uuid.uuid4(), title=title, held_at=held_at)
         minutes = MeetingMinutes(id=uuid.uuid4(), meeting_id=meeting.id, version=1, status=MinutesStatus.WAITING)
         meeting_id, minutes_id = cast(uuid.UUID, meeting.id), cast(uuid.UUID, minutes.id)
         try:
             db.add(meeting)
             db.flush()
+            # 寫了第一列之後才看：從這裡到交易結束，別人刪不掉它
+            if not _exists(db, TranscriptionLog.task_uuid, task_uuid):
+                db.rollback()
+                return None
             db.add_all([MeetingFile(meeting_id=meeting_id, task_uuid=task_uuid, seq=0), minutes])
             db.commit()
         except IntegrityError:
             db.rollback()
             existing = MeetingRepository.of_task(db, task_uuid)
-            if existing is None:
-                raise
-            return existing, None
+            # 沒有會議卻寫不進去：Postgres 的外鍵發現任務剛剛刪掉了
+            return (existing, None) if existing is not None else None
         return meeting_id, minutes_id
 
     @staticmethod
@@ -91,7 +94,7 @@ class MeetingRepository:
 
     @staticmethod
     def add_version(db: Session, meeting_id: uuid.UUID) -> Optional[uuid.UUID]:
-        """要整理的新的一版；已經有一版在排隊或整理時是 None。"""
+        """要整理的新的一版；已經有一版在排隊或整理、會議剛剛刪掉了都是 None。"""
         latest = MeetingRepository.latest(db, meeting_id)
         if latest is not None and cast(str, latest.status) in UNFINISHED:
             return None
@@ -101,9 +104,14 @@ class MeetingRepository:
         minutes_id = cast(uuid.UUID, minutes.id)
         try:
             db.add(minutes)
+            db.flush()
+            # 寫了之後才看，理由同 create
+            if not _exists(db, Meeting.id, meeting_id):
+                db.rollback()
+                return None
             db.commit()
         except IntegrityError:
-            # 同時按了兩次：另一次已經建好這一版
+            # 同時按了兩次：另一次已經建好這一版；Postgres 也可能是會議剛剛刪掉了
             db.rollback()
             return None
         return minutes_id
@@ -140,10 +148,10 @@ class MeetingRepository:
             return
         for seq, item in enumerate(items):
             row = MinutesItem(
-                minutes_id=minutes_id, seq=seq, kind=item.kind, text=item.text, topic=item.topic,
+                minutes_id=minutes_id, seq=seq, kind=item.kind, text=item.text, matter=item.matter,
                 aspect=item.aspect, value_text=item.value_text, value_number=item.value_number,
-                value_unit=item.value_unit, settled=item.settled, owner_code=item.owner_code,
-                owner_name=item.owner_name, owner_basis=item.owner_basis, due_text=item.due_text,
+                value_unit=item.value_unit, settled=item.settled, assignee_code=item.assignee_code,
+                assignee_name=item.assignee_name, assignee_basis=item.assignee_basis, due_text=item.due_text,
                 author=Author.LANGUAGE_MODEL)
             db.add(row)
             db.flush()
@@ -189,6 +197,10 @@ class MeetingRepository:
     def participants(db: Session, minutes_id: uuid.UUID) -> List[MinutesParticipant]:
         return list(db.scalars(select(MinutesParticipant).where(MinutesParticipant.minutes_id == minutes_id)
                                .order_by(MinutesParticipant.id)))
+
+
+def _exists(db: Session, key: Any, value: uuid.UUID) -> bool:
+    return db.scalar(select(key).where(key == value)) is not None
 
 
 def _changed(db: Session, minutes_id: uuid.UUID, expected: MinutesStatus, **values: Any) -> bool:

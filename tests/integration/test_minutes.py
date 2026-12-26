@@ -14,6 +14,8 @@ from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
 from app.database.models import Base, MeetingMinutes, MinutesOutput, TranscriptionLog
+from app.repositories.correction_repository import CorrectionRepository
+from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
 from app.runtime import run_mode
 from tests.support.db_faults import rejected_row, writes_fail
@@ -36,8 +38,8 @@ def test_a_transcribed_file_becomes_minutes_with_the_words_they_rest_on(api, fak
     task = transcribe(api, fake, LINES)
     fake_language_model.script = [
         extraction(
-            decisions=[item("預算定為 80 萬。", 1, 2, topic="预算")],
-            action_items=[item("請三家供應商重新報價", 3, 4, owner="P2", due_text="下周三以前")],
+            decisions=[item("預算定為 80 萬。", 1, 2, matter="预算")],
+            action_items=[item("請三家供應商重新報價", 3, 4, assignee="P2", due_text="下周三以前")],
             open_items=[item("要不要換掉現在的供應商。", 5)]),
         summary(("預算定為 80 萬，供應商要重新報價。", [1, 2])),
     ]
@@ -53,7 +55,7 @@ def test_a_transcribed_file_becomes_minutes_with_the_words_they_rest_on(api, fak
     assert [(c["start"], c["end"]) for c in decision["citations"]] == [(0.5, 2.0), (2.2, 3.0)]
     assert {c["task_uuid"] for c in decision["citations"]} == {task}
     [action] = minutes["action_items"]
-    assert (action["owner"], action["text"], action["due"]) == ("S1", "請三家供應商重新報價", "下周三以前")
+    assert (action["assignee"], action["text"], action["due"]) == ("S1", "請三家供應商重新報價", "下周三以前")
     assert [entry["text"] for entry in minutes["open_items"]] == ["要不要換掉現在的供應商。"]
     assert minutes["discussion_points"] == []
 
@@ -128,8 +130,8 @@ def test_a_quote_without_an_end_plays_until_the_next_segment_begins(api, fake, f
 
 def test_a_line_supporting_two_points_is_quoted_once(api, fake, fake_language_model):
     task = transcribe(api, fake, LINES)
-    action = {"text": "請供應商重新報價", "owner": "P2", "citations": [
-        {"segment": 3, "supports": "matter"}, {"segment": 3, "supports": "owner"},
+    action = {"text": "請供應商重新報價", "assignee": "P2", "citations": [
+        {"segment": 3, "supports": "matter"}, {"segment": 3, "supports": "assignee"},
         {"segment": 4, "supports": "沒有這一種"}]}
     fake_language_model.script = [extraction(action_items=[action]), summary()]
 
@@ -147,8 +149,8 @@ def test_the_minutes_follow_a_new_name_without_asking_again(api, fake, fake_lang
         extraction(
             # 代號加了方括號、沒加、直接寫名字、不存在的代號
             decisions=[item("[P1]和P2同意預算。", 1, 2), item("王小明決定不加預算。", 1), item("[P9]不同意。", 1)],
-            action_items=[item("請供應商報價", 3, owner="P2"), item("看合約", 4, owner="王小明"),
-                          item("訂會議室", 4, owner="林志偉"), item("寫報告", 5), item("問法務", 5, owner="P9")]),
+            action_items=[item("請供應商報價", 3, assignee="P2"), item("看合約", 4, assignee="王小明"),
+                          item("訂會議室", 4, assignee="林志偉"), item("寫報告", 5), item("問法務", 5, assignee="P9")]),
         summary(("[P2]負責報價。", [4])),
     ]
     meeting_id = add_meeting(api, task)
@@ -163,7 +165,7 @@ def test_the_minutes_follow_a_new_name_without_asking_again(api, fake, fake_lang
     assert done["participants"] == ["王大明", "陳怡君"]
     assert [entry["text"] for entry in minutes["decisions"]] == [
         "王大明和陳怡君同意預算。", "王大明決定不加預算。", "？不同意。"]
-    assert [entry["owner"] for entry in minutes["action_items"]] == ["陳怡君", "王大明", "林志偉", None, None]
+    assert [entry["assignee"] for entry in minutes["action_items"]] == ["陳怡君", "王大明", "林志偉", None, None]
     assert [entry["text"] for entry in minutes["summary"]] == ["陳怡君負責報價。"]
     assert len(fake_language_model.asked) == asked
 
@@ -176,6 +178,42 @@ def test_a_file_taken_as_one_speaker_shows_no_speakers(api, fake, fake_language_
 
     assert done["participants"] == []
     assert quotes(done["minutes"]["decisions"][0]) == [(None, LINES[0][3])]
+
+
+def test_every_text_on_the_page_follows_a_new_name(api, fake, fake_language_model):
+    task = transcribe(api, fake, LINES)
+    name(api, task, "S0", "Ann")
+    fake_language_model.script = [
+        extraction(
+            action_items=[item("[Ann]寫 Annual report 給 Ann。", 3, assignee="[Ann]", due_text="Ann回來以前",
+                               matter="P1的報告")],
+            discussion_points=[item("報告太長。", 1, matter="Ann的報告")]),
+        summary()]
+    meeting_id = add_meeting(api, task)
+    organized(api, meeting_id)
+
+    name(api, task, "S0", "陳怡君")
+
+    minutes = meeting(api, meeting_id)["minutes"]
+    [action] = minutes["action_items"]
+    assert (action["assignee"], action["text"], action["due"], action["matter"]) == (
+        "陳怡君", "陳怡君寫 Annual report 給 陳怡君。", "陳怡君回來以前", "陳怡君的報告")
+    assert minutes["discussion_points"][0]["matter"] == "陳怡君的報告"
+
+
+def test_a_one_character_name_is_still_the_person_in_the_meeting(api, fake, fake_language_model):
+    task = transcribe(api, fake, LINES)
+    name(api, task, "S0", "王")
+    fake_language_model.script = [
+        extraction(action_items=[item("問國王飯店", 3, assignee="王")]), summary()]
+    meeting_id = add_meeting(api, task)
+    organized(api, meeting_id)
+
+    name(api, task, "S0", "王小明")
+
+    [action] = meeting(api, meeting_id)["minutes"]["action_items"]
+    # 一個字的名字在文字裡容易是別的詞，不動
+    assert (action["assignee"], action["text"]) == ("王小明", "問國王飯店")
 
 
 # ── 用什麼語言寫 ──────────────────────────────────────────────────────────
@@ -204,10 +242,10 @@ def test_a_long_meeting_is_read_in_overlapping_parts_and_the_same_thing_is_liste
     task = transcribe(api, fake, lines)
     fake_language_model.script = [
         extraction(decisions=[item("預算八十萬。", 12, 13), item("不換供應商。", 13)],
-                   action_items=[item("問報價", 13, owner="P1"), item("訂會議室", 13, owner="P2")]),
+                   action_items=[item("問報價", 13, assignee="P1"), item("訂會議室", 13, assignee="P2")]),
         extraction(decisions=[item("預算定為 80 萬。", 13, 14), item("換供應商。", 13)],
-                   action_items=[item("去訂會議室", 13, owner="P2", due_text="明天"), item("問報價", 13),
-                                 item("寄資料給客戶", 13, owner="P2")]),
+                   action_items=[item("去訂會議室", 13, assignee="P2", due_text="明天"), item("問報價", 13),
+                                 item("寄資料給客戶", 13, assignee="P2")]),
         summary(),
     ]
 
@@ -219,7 +257,7 @@ def test_a_long_meeting_is_read_in_overlapping_parts_and_the_same_thing_is_liste
     # 「80 萬」和「八十萬」是同一件事；肯定和否定不是
     assert [(entry["text"], len(entry["citations"])) for entry in minutes["decisions"]] == [
         ("預算八十萬。", 3), ("不換供應商。", 1), ("換供應商。", 1)]
-    assert [(entry["owner"], entry["text"], entry["due"]) for entry in minutes["action_items"]] == [
+    assert [(entry["assignee"], entry["text"], entry["due"]) for entry in minutes["action_items"]] == [
         ("S0", "問報價", None), ("S1", "訂會議室", "明天"),
         # 同一塊裡另外列的一件，不會因為出處相同就併掉
         ("S1", "寄資料給客戶", None)]
@@ -471,4 +509,94 @@ def test_deleting_the_file_while_it_is_organized_stops_and_leaves_nothing(
 
     # 正在問語言模型的那一次停了，隊伍空出來
     wait_until(lambda: not in_process_run_mode.is_alive(str(minutes_id)))
+    assert rows_of(db_session) == before
+
+
+@pytest.mark.parametrize("step", ["問語言模型", "存下整理好的"])
+def test_deleting_the_file_just_after_an_answer_leaves_nothing(
+        api, fake, fake_language_model, db_session, monkeypatch, in_process_run_mode, step):
+    before = rows_of(db_session)
+    task = transcribe(api, fake, LINES)
+    fake_language_model.script = [extraction(decisions=[item("預算定為 80 萬。", 1)]), summary(("預算。", [1]))]
+    done = threading.Event()
+
+    def deleted() -> None:
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+        done.set()
+
+    if step == "問語言模型":
+        ask = fake_language_model.ask
+
+        def answered_then_deleted(*args, **kwargs):
+            reply = ask(*args, **kwargs)
+            deleted()
+            return reply
+
+        monkeypatch.setattr(fake_language_model, "ask", answered_then_deleted)
+    else:
+        complete = MeetingRepository.complete
+
+        def deleted_then_completed(*args, **kwargs):
+            deleted()
+            complete(*args, **kwargs)
+
+        monkeypatch.setattr(MeetingRepository, "complete", deleted_then_completed)
+    response = api.post("/api/v1/meetings", json={"task_uuid": task})
+
+    assert response.status_code in (200, 404)
+    assert done.wait(TIMEOUT)
+    # 隊伍裡的下一件做完時，被刪掉的那一次一定停了
+    transcribe(api, fake, LINES, "uid-after")
+    assert rows_of(db_session) == before
+
+
+def test_a_file_deleted_while_it_is_being_added_leaves_no_meeting(
+        api, fake, fake_language_model, db_session, monkeypatch):
+    before = rows_of(db_session)
+    task = transcribe(api, fake, LINES)
+    create = MeetingRepository.create
+
+    def deleted_then_created(*args, **kwargs):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(MeetingRepository, "create", deleted_then_created)
+
+    assert api.post("/api/v1/meetings", json={"task_uuid": task}).status_code == 404
+    assert rows_of(db_session) == before
+
+
+def test_a_meeting_added_while_its_file_is_being_deleted_is_deleted_too(
+        api, fake, fake_language_model, db_session, monkeypatch):
+    before = rows_of(db_session)
+    task = transcribe(api, fake, LINES)
+    fake_language_model.hang()
+    delete_corrections = CorrectionRepository.delete_for_task
+
+    def added_then_deleted(*args, **kwargs):
+        add_meeting(api, task)
+        return delete_corrections(*args, **kwargs)
+
+    monkeypatch.setattr(CorrectionRepository, "delete_for_task", added_then_deleted)
+
+    assert api.delete(f"/api/v1/history/{task}").status_code == 200
+    assert rows_of(db_session) == before
+
+
+def test_organizing_again_while_the_file_is_deleted_leaves_no_version(
+        api, fake, fake_language_model, db_session, monkeypatch):
+    before = rows_of(db_session)
+    task = transcribe(api, fake, LINES)
+    fake_language_model.script = [NOTHING]
+    meeting_id = add_meeting(api, task)
+    organized(api, meeting_id)
+    add_version = MeetingRepository.add_version
+
+    def deleted_then_added(*args, **kwargs):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+        return add_version(*args, **kwargs)
+
+    monkeypatch.setattr(MeetingRepository, "add_version", deleted_then_added)
+
+    assert api.post(f"/api/v1/meetings/{meeting_id}/organize").status_code == 404
     assert rows_of(db_session) == before

@@ -25,12 +25,15 @@ export function useQuotePlayer() {
     const audio = audioRef.current;
     if (!audio) return;
     const url = api.transcripts.audioUrl(quote.task_uuid);
-    if (audio.getAttribute('src') !== url) audio.setAttribute('src', url);
+    // 上一次讀不到的，同一個網址也要重新讀
+    if (audio.getAttribute('src') !== url || audio.error) audio.setAttribute('src', url);
     end.current = quote.end;
     audio.currentTime = quote.start;
     setPlaying(key);
-    // 換一句時，上一次的 play() 會被打斷；讀不到音檔時 <audio> 自己會再發 error 事件
-    audio.play().catch(() => {});
+    audio.play().catch((error) => {
+      // 換一句或停下時，上一次的 play() 會被打斷，不是播不出來
+      if (error.name !== 'AbortError') setPlaying((now) => (now === key ? null : now));
+    });
   }, []);
 
   const audioProps = {
@@ -38,6 +41,10 @@ export function useQuotePlayer() {
     preload: 'none',
     onTimeUpdate: (event) => {
       if (end.current !== null && event.currentTarget.currentTime >= end.current) stop();
+    },
+    // 鍵盤的播放鍵、拔掉耳機也會暫停。事件晚一步才到，已經在播下一句時不算
+    onPause: (event) => {
+      if (event.currentTarget.paused) setPlaying(null);
     },
     onEnded: stop,
     onError: stop,

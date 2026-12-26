@@ -63,7 +63,7 @@ class Settled(StrEnum):
     UNCLEAR = "unclear"
 
 
-class OwnerBasis(StrEnum):
+class AssigneeBasis(StrEnum):
     """為什麼說是這個人負責。"""
 
     VOLUNTEERED = "volunteered"
@@ -79,7 +79,7 @@ class Supports(StrEnum):
     """一個出處撐的是哪一點。"""
 
     MATTER = "matter"
-    OWNER = "owner"
+    ASSIGNEE = "assignee"
     DUE = "due"
     VALUE = "value"
     RETRACTION = "retraction"
@@ -106,14 +106,14 @@ class Item:
     kind: Kind
     text: str = field(repr=False)
     citations: List[Citation] = field(repr=False)
-    topic: Optional[str] = field(default=None, repr=False)
+    matter: Optional[str] = field(default=None, repr=False)
     aspect: Optional[Aspect] = None
     value_text: Optional[str] = field(default=None, repr=False)
     value_number: Optional[float] = field(default=None, repr=False)
     value_unit: Optional[str] = None
     settled: Optional[Settled] = None
-    owner_code: Optional[str] = None
-    owner_name: Optional[str] = field(default=None, repr=False)
+    assignee_code: Optional[str] = None
+    assignee_name: Optional[str] = field(default=None, repr=False)
     """不在場的負責人：沒有代號，只有名字。"""
-    owner_basis: Optional[OwnerBasis] = None
+    assignee_basis: Optional[AssigneeBasis] = None
     due_text: Optional[str] = field(default=None, repr=False)

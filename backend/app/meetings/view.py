@@ -52,7 +52,7 @@ def for_meeting(db: Session, meeting: Meeting) -> MeetingResponse:
         title=cast(str, meeting.title),
         held_at=cast(Any, meeting.held_at),
         duration_seconds=sum(d for d in durations if d is not None) or None,
-        status=cast(str, latest.status) if latest is not None else MinutesStatus.WAITING,
+        status=MinutesStatus(cast(str, latest.status)) if latest is not None else MinutesStatus.WAITING,
         error_code=cast(Optional[str], latest.error_code) if latest is not None else None,
         files=[MeetingFileResponse(task_uuid=task_uuid, audio_available=audio_store.resolve(
             cast(Optional[str], file.log.audio_filename)) is not None) for task_uuid, file in files.items()],
@@ -97,15 +97,18 @@ _Where = Dict[Tuple[uuid.UUID, str], Tuple[_File, int]]
 
 def _item(row: MinutesItem, citations: Sequence[MinutesCitation], names: Dict[str, str],
           where: _Where) -> MinutesItemResponse:
-    code = cast(Optional[str], row.owner_code)
+    def shown(written: Any) -> Optional[str]:
+        return None if written is None else with_names(cast(str, written), names)
+
+    code = cast(Optional[str], row.assignee_code)
     # 同一句可以撐好幾點（例如這件事和負責人），畫面只列一次
     cited = {(citation.task_uuid, citation.seg_key): citation for citation in reversed(citations)}
     return MinutesItemResponse(
         id=cast(int, row.id),
         text=with_names(cast(str, row.text), names),
-        topic=cast(Optional[str], row.topic),
-        owner=names.get(code) if code is not None else cast(Optional[str], row.owner_name),
-        due=cast(Optional[str], row.due_text),
+        matter=shown(row.matter),
+        assignee=names.get(code) if code is not None else cast(Optional[str], row.assignee_name),
+        due=shown(row.due_text),
         citations=[_citation(citation, where) for citation in reversed(cited.values())],
     )
 

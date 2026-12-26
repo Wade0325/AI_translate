@@ -1,5 +1,6 @@
 import { test, expect } from './support/test.js'
-import { segment, serveAudio, transcript } from './support/correction.js'
+import { reply } from './support/backend.js'
+import { row, segment, serveAudio, transcript } from './support/correction.js'
 import { PAGES } from '../src/constants/pages.js'
 
 /**
@@ -11,7 +12,7 @@ import { PAGES } from '../src/constants/pages.js'
 const quote = (seq, start, end, speaker, text) => ({
     task_uuid: 'task-1', seg_key: `0.${String(seq).padStart(4, '0')}`, start, end, speaker, text,
 })
-const point = (id, text, citations, fields = {}) => ({ id, text, topic: null, owner: null, due: null, citations, ...fields })
+const point = (id, text, citations, fields = {}) => ({ id, text, matter: null, assignee: null, due: null, citations, ...fields })
 
 const BUDGET = quote(0, 1, 2, '王小明', '那预算就八十万，不要再往上加了。')
 const ASKED = quote(1, 4, 5, '王小明', '怡君你下周三以前，再请三家供应商报一次价。')
@@ -21,14 +22,14 @@ const MINUTES = {
     summary: [point(1, '預算定為 80 萬。', [BUDGET])],
     decisions: [point(2, 'A 案預算定為 80 萬。', [BUDGET])],
     action_items: [
-        point(3, '請三家供應商重新報價', [ASKED, ANSWERED], { owner: 'S1', due: '下周三以前' }),
+        point(3, '請三家供應商重新報價', [ASKED, ANSWERED], { assignee: 'S1', due: '下周三以前' }),
         point(4, '訂會議室', [ANSWERED]),
     ],
     open_items: [],
     discussion_points: [
-        point(5, '拿掉外包測試。', [BUDGET], { topic: '預算' }),
-        point(6, '報價太舊。', [ASKED], { topic: '供應商' }),
-        point(7, '測試改成自己做。', [ANSWERED], { topic: '預算' }),
+        point(5, '拿掉外包測試。', [BUDGET], { matter: '預算' }),
+        point(6, '報價太舊。', [ASKED], { matter: '供應商' }),
+        point(7, '測試改成自己做。', [ANSWERED], { matter: '預算' }),
     ],
 }
 
@@ -101,6 +102,40 @@ test('播放一句，播到那一句結束就停；沒有寫結束的播到檔�
     expect((await audioState(page)).paused).toBe(true)
 })
 
+test('用別的方法暫停時，按鈕變回播放（#443）', async ({ page, mockBackend }) => {
+    await openMeeting(page, mockBackend, meeting())
+    const action = section(page, '待辦事項').getByRole('listitem').first()
+    await action.getByRole('button', { name: '播放 00:06' }).click()
+    await expect(action.getByRole('button', { name: '停止 00:06' })).toBeVisible()
+
+    await page.locator('audio').evaluate((/** @type {HTMLAudioElement} */ a) => a.pause())
+
+    await expect(action.getByRole('button', { name: '播放 00:06' })).toBeVisible()
+})
+
+test('這次讀不到錄音，再按一次會重新讀（#443）', async ({ page, mockBackend }) => {
+    await openMeeting(page, mockBackend, meeting())
+    const decision = section(page, '決議')
+    let reads = 0
+    const broken = (route) => {
+        reads += 1
+        return route.fulfill({ status: 500 })
+    }
+    await page.route('**/api/v1/transcripts/task-1/audio', broken)
+
+    await decision.getByRole('button', { name: '播放 00:01' }).click()
+    await expect.poll(() => reads).toBeGreaterThan(0)
+    await expect(decision.getByRole('button', { name: '播放 00:01' })).toBeVisible()
+    const before = reads
+    await decision.getByRole('button', { name: '播放 00:01' }).click()
+    await expect.poll(() => reads).toBeGreaterThan(before)
+    await expect(decision.getByRole('button', { name: '播放 00:01' })).toBeVisible()
+
+    await page.unroute('**/api/v1/transcripts/task-1/audio', broken)
+    await decision.getByRole('button', { name: '播放 00:01' }).click()
+    await expect(decision.getByRole('button', { name: '停止 00:01' })).toBeVisible()
+})
+
 test('錄音不在了，沒有播放鈕，原話都在（#443）', async ({ page, mockBackend }) => {
     await openMeeting(page, mockBackend, meeting({ files: [{ task_uuid: 'task-1', audio_available: false }] }))
 
@@ -115,7 +150,7 @@ test('「看前後文」跳到逐字稿那一句，按上一頁回到會議（#4
     await section(page, '待辦事項').getByRole('listitem').first().getByRole('link', { name: '看前後文' }).last().click()
 
     await expect(page).toHaveURL(/\/correction\/task-1\?segment=0\.0002&t=6$/)
-    await expect(page.getByText('好，我来问。')).toBeVisible()
+    await expect(row(page, '好，我来问。')).toBeVisible()
     await page.goBack()
     await expect(page.getByRole('heading', { name: 'A 案週會' })).toBeVisible()
 })
@@ -130,6 +165,23 @@ test('整理中的時候定時來問，整理好就換成會議紀錄（#443）'
     await expect(page.getByRole('region')).toHaveCount(0)
     await expect(section(page, '決議')).toContainText('A 案預算定為 80 萬。', { timeout: 10_000 })
     await expect(page.getByText('整理中')).toHaveCount(0)
+})
+
+test('整理到一半連不上時照樣再問；檔案被刪掉就寫找不到，不再問（#443）', async ({ page, mockBackend }) => {
+    let answer = meeting({ status: 'organizing', minutes: null })
+    const backend = await openMeeting(page, mockBackend, () => answer)
+    await expect(page.getByText('整理中')).toBeVisible()
+
+    answer = reply(500, { detail: '編的' })
+    const before = backend.requests.length
+    await expect.poll(() => backend.requests.length, { timeout: 10_000 }).toBeGreaterThan(before)
+    await expect(page.getByText('整理中')).toBeVisible()
+
+    answer = reply(404, { detail: '編的' })
+    await expect(page.getByText('找不到這場會議')).toBeVisible({ timeout: 10_000 })
+    const asked = backend.requests.length
+    await page.waitForTimeout(3500)
+    expect(backend.requests).toHaveLength(asked)
 })
 
 test('整理失敗寫得出原因，按「再試一次」重新整理（#443）', async ({ page, mockBackend }) => {

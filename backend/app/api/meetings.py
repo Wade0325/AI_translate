@@ -57,7 +57,10 @@ def add_meeting(request: MeetingRequest, db: Session = Depends(get_db)):
     blocker = correctability.reason(log, has_segments=has_segments)
     if blocker is not None:
         raise HTTPException(status_code=409, detail=_CANNOT_BE_A_MEETING[blocker])
-    meeting_id, minutes_id = MeetingRepository.create(db, request.task_uuid, _title(log), _held_at(log))
+    created = MeetingRepository.create(db, request.task_uuid, _title(log), _held_at(log))
+    if created is None:
+        raise HTTPException(status_code=404, detail="找不到此任務紀錄")
+    meeting_id, minutes_id = created
     if minutes_id is not None:
         organizer.submit(minutes_id)
     return view.for_meeting(db, _meeting(db, meeting_id))
@@ -72,11 +75,11 @@ def get_meeting(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
 @router.post("/{meeting_id}/organize", response_model=MeetingResponse)
 def organize_again(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
     """再整理一次，另存一版；已經在排隊或整理時不多做。"""
-    meeting = _meeting(db, meeting_id)
+    _meeting(db, meeting_id)
     minutes_id = MeetingRepository.add_version(db, meeting_id)
     if minutes_id is not None:
         organizer.submit(minutes_id)
-    return view.for_meeting(db, meeting)
+    return view.for_meeting(db, _meeting(db, meeting_id))
 
 
 def _meeting(db: Session, meeting_id: uuid.UUID) -> Meeting:

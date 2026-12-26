@@ -20,6 +20,9 @@ from app.meetings.transcript import Line, Transcript
 _CODE = re.compile(r"\[(P\d+)\]")
 """項目的文字裡參加的人，例如 [P1]。"""
 
+_LATIN = "A-Za-z0-9À-ɏ"
+"""用空白分詞的文字：名字的前後接著它們時，是別的詞的一部分（Annual 不是 Ann）。"""
+
 _UNKNOWN_PERSON = "？"
 """語言模型寫了不存在的代號：不知道是誰。"""
 
@@ -36,11 +39,18 @@ class Reader:
         self._lines = {line.number: line for line in transcript.lines}
         self._codes = {person.code for person in transcript.participants}
         said = " ".join(line.text for line in transcript.lines).upper()
+        self._people: Dict[str, str] = {}
+        """名字是哪個代號；同名的兩位算在先開口的那一位。"""
+        for person in transcript.participants:
+            if person.name:
+                self._people.setdefault(person.name, person.code)
         # 沒加方括號的代號也算數；會議裡真的有人說「P1」（例如優先順序）時就分不出來，照原樣留著
-        self._bare_codes = {code for code in self._codes if code not in said}
-        # 一個字的名字容易撞到別的詞，不換；長的先換，「王小明」才不會先被「小明」換掉一半
-        self._names = sorted(((person.name, person.code) for person in transcript.participants
-                              if person.name and len(person.name) > 1), key=lambda pair: -len(pair[0]))
+        self._written = {code: code for code in self._codes if code not in said}
+        # 一個字的名字容易撞到別的詞，不換
+        self._written.update((name, code) for name, code in self._people.items() if len(name) > 1)
+        # 長的先找，「王小明」才不會先被「小明」換掉一半
+        self._mentions = re.compile("|".join([_CODE.pattern, *(
+            _mention(written) for written in sorted(self._written, key=len, reverse=True))]))
 
     def items(self, reply: prompts.Extraction) -> List[Item]:
         """一塊的項目。"""
@@ -70,33 +80,44 @@ class Reader:
         citations = _citations((self._lines.get(cited.segment), cited.supports) for cited in written.citations)
         if not citations or not text:
             return None
-        item = Item(kind, text, citations, topic=_filled(written.topic), aspect=written.aspect,
+        item = Item(kind, text, citations, matter=self._optional(written.matter), aspect=written.aspect,
                     value_text=_filled(written.value_text), value_number=written.value_number,
                     value_unit=_filled(written.value_unit), settled=written.settled)
         if isinstance(written, prompts.ExtractedActionItem):
-            code, name = self._owner(written.owner)
-            item = replace(item, owner_code=code, owner_name=name, due_text=_filled(written.due_text),
-                           owner_basis=written.owner_basis if code or name else None)
+            code, name = self._assignee(written.assignee)
+            item = replace(item, assignee_code=code, assignee_name=name, due_text=self._optional(written.due_text),
+                           assignee_basis=written.assignee_basis if code or name else None)
         return item
 
     def _text(self, written: str) -> str:
-        text = written.strip()
-        for code in self._bare_codes:
-            text = re.sub(rf"(?<![\[A-Za-z0-9]){code}(?![\]A-Za-z0-9])", f"[{code}]", text)
-        for name, code in self._names:
-            text = text.replace(name, f"[{code}]")
-        return _CODE.sub(lambda found: found[0] if found[1] in self._codes else _UNKNOWN_PERSON, text)
+        """參加的人都換成代號。"""
+        def code_of(found: re.Match[str]) -> str:
+            if found[1]:
+                return found[0] if found[1] in self._codes else _UNKNOWN_PERSON
+            name = found[0]
+            return f"[{self._written.get(name) or self._written[name[1:-1]]}]"
 
-    def _owner(self, written: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+        return self._mentions.sub(code_of, written.strip())
+
+    def _optional(self, written: Optional[str]) -> Optional[str]:
+        return self._text(written or "") or None
+
+    def _assignee(self, written: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
         """（代號, 不在場的人的名字）；看不出是誰時都是 None。"""
-        owner = (written or "").strip().strip("[]").strip()
-        if owner in self._codes:
-            return owner, None
-        for name, code in self._names:
-            if name == owner:
-                return code, None
+        assignee = (written or "").strip().strip("[]").strip()
+        if assignee in self._codes:
+            return assignee, None
+        if assignee in self._people:
+            return self._people[assignee], None
         # 不存在的代號不是名字
-        return None, None if re.fullmatch(r"P\d+", owner) else owner or None
+        return None, None if re.fullmatch(r"P\d+", assignee) else assignee or None
+
+
+def _mention(written: str) -> str:
+    """找這個名字或代號的規則；加了方括號的也算。"""
+    before = f"(?<![{_LATIN}])" if re.match(f"[{_LATIN}]", written) else ""
+    after = f"(?![{_LATIN}])" if re.search(f"[{_LATIN}]$", written) else ""
+    return rf"\[{re.escape(written)}\]|{before}{re.escape(written)}{after}"
 
 
 def _filled(text: Optional[str]) -> Optional[str]:
@@ -148,18 +169,18 @@ def _same(a: Item, b: Item) -> bool:
     寧可留兩項：把「預算通過」和「沒有預算」合成一項，比同一件事列兩次嚴重。
     """
     lines = {citation.line.number for citation in a.citations}
-    owners = {item.owner_code or item.owner_name for item in (a, b)} - {None}
+    assignees = {item.assignee_code or item.assignee_name for item in (a, b)} - {None}
     return (a.kind == b.kind and any(citation.line.number in lines for citation in b.citations)
-            and len(owners) < 2
+            and len(assignees) < 2
             and _numbers(a.text) == _numbers(b.text) and _negations(a.text) == _negations(b.text))
 
 
 def _together(a: Item, b: Item) -> Item:
     """留先抽到的寫法，出處合在一起；負責人與期限，先抽到的沒有寫才用另一項的。"""
-    owned = a if a.owner_code or a.owner_name else b
+    owned = a if a.assignee_code or a.assignee_name else b
     return replace(
         a, citations=_citations((citation.line, citation.supports) for citation in [*a.citations, *b.citations]),
-        owner_code=owned.owner_code, owner_name=owned.owner_name, owner_basis=owned.owner_basis,
+        assignee_code=owned.assignee_code, assignee_name=owned.assignee_name, assignee_basis=owned.assignee_basis,
         due_text=a.due_text or b.due_text)
 
 
