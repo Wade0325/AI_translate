@@ -11,6 +11,7 @@
 被拒的檔名與找不到的上傳檔名都要用 repr 記進 log：排查只能靠使用者附上的 log（ADR-0005）。
 """
 import json
+import uuid
 from pathlib import Path
 
 import pytest
@@ -143,7 +144,7 @@ class TestSingleTranscription:
     def test_plain_filename_is_dispatched(self, uploads, dispatched):
         root, _ = uploads
         transcription.start_transcription_task_sync(
-            json.dumps(_single_payload("ok.mp3")), "uid-ok", announce_queued=lambda _: None)
+            json.dumps(_single_payload("ok.mp3")), "uid-ok", str(uuid.uuid4()), announce_queued=lambda: None)
         assert len(dispatched) == 1
         assert dispatched[0]["file_path"] == str(root / "ok.mp3")
 

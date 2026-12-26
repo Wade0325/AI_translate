@@ -88,6 +88,22 @@ def test_failed_send_on_the_old_connection_keeps_the_new_connection():
     assert new.close_code is None
 
 
+def test_a_connection_for_one_task_only_gets_its_messages():
+    # 同一個檔案重新轉錄：上一個任務還沒停下來，它遲到的訊息不能送到新的檔案卡（#428）
+    manager = ConnectionManager()
+    ws = FakeWebSocket()
+    late, own = {**STATUS, "task_uuid": "earlier"}, {**STATUS, "task_uuid": "later"}
+
+    async def main():
+        await manager.connect(ws, "uid", "later")
+        for message in (late, own):
+            await manager.send_personal_message(message, "uid")
+
+    asyncio.run(main())
+    assert ws.sent == [own]
+    assert ws.close_code is None
+
+
 def test_disconnecting_the_only_connection_unregisters_it():
     manager = ConnectionManager()
     ws = FakeWebSocket()

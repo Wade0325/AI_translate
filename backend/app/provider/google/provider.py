@@ -509,10 +509,10 @@ class GeminiProvider:
     ) -> TranscriptionTaskResult:
         # 使用者已經取消時，音檔不再往外送
         progress.raise_if_cancelled()
-        progress.report("上傳檔案至AI模型...")
+        progress.report("上傳到 Gemini 中")
         gemini_file = self.upload(audio_path, progress)
 
-        progress.report("AI模型處理中...")
+        progress.report("Gemini 處理中")
         logger.info(f"正在使用 {request.model} 進行轉錄... "
                     f"(requested service_tier={request.service_tier or 'standard'})")
         logger.info(f"Prompt fingerprint: {_prompt_fingerprint(request.prompt)}")

@@ -1,7 +1,7 @@
 """執行模式模組：API 與任務只依賴這裡的介面。
 
 免安裝模式與 Docker 模式的差異（派送、撤銷、存活查詢、狀態廣播與訂閱、
-取消旗標、任務登記）都藏在兩個轉接器後面：
+取消旗標）都藏在兩個轉接器後面：
 
 - :class:`app.runtime.in_process.InProcessRunMode`：執行緒池、行程內 bus、記憶體旗標
 - :class:`app.runtime.celery_redis.CeleryRedisRunMode`：Celery 派送、Redis pub/sub 與旗標
@@ -14,7 +14,6 @@ Celery worker 在 worker 啟動時），import 本模組不做任何選擇；:fu
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, AsyncIterator, Optional, Protocol
 
 from app.core.task_status import TaskStatus
@@ -26,23 +25,10 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 
-@dataclass(frozen=True)
-class RegisteredTask:
-    """一個檔案最近一次派送的單檔任務；取消端點靠它找到要取消的任務。"""
-
-    task_id: str
-    can_terminate: bool
-    """執行中能不能強制終止：派送時照模型能力登記。取消時讀這裡，不查任務紀錄：紀錄裡的模型可能
-    已經不在模型清單裡。"""
-
-
 class RunMode(Protocol):
     # ── 派送與控制 ────────────────────────────────────────────────
     def submit_transcription(self, task_id: str, task_params_dict: dict, queue: str) -> None:
-        """派發單檔轉錄任務；``task_id`` 由呼叫端產生，同時是任務紀錄的主鍵。
-
-        派送之後呼叫端立刻登記（:meth:`register_task`），取消端點才找得到還在佇列裡的任務。
-        """
+        """派發單檔轉錄任務；``task_id`` 由呼叫端產生，同時是任務紀錄的主鍵。"""
 
     def submit_batch(self, task_params_dict: dict) -> str:
         """派發批次轉錄任務，回傳 task_id。"""
@@ -72,23 +58,15 @@ class RunMode(Protocol):
     def subscribe(self) -> AsyncIterator[dict]:
         """在 event loop 內訂閱狀態訊息；訂閱之後廣播的訊息依序送達，直到被取消。"""
 
-    # ── 取消旗標與任務登記（以 file_uid 為鍵）────────────────────
-    def request_cancel(self, file_uid: str) -> None: ...
+    # ── 取消旗標 ──────────────────────────────────────────────────
+    def request_cancel(self, task_id: str) -> None:
+        """要這個任務停下：執行中的任務在下一個檢查點看到。照任務記，同一個檔案馬上重新轉錄時，舊的照樣停下、
+        新的不受影響。"""
 
-    def is_cancel_requested(self, file_uid: str) -> bool: ...
+    def is_cancel_requested(self, task_id: str) -> bool: ...
 
-    def clear_cancel(self, file_uid: str) -> None: ...
-
-    def register_task(self, file_uid: str, task_id: str, *, can_terminate: bool) -> None:
-        """登記這個檔案最近一次派發的任務與它能不能強制終止；再派發時覆蓋。"""
-
-    def registered_task(self, file_uid: str) -> Optional[RegisteredTask]: ...
-
-    def task_ended(self, file_uid: str, task_id: str) -> None:
-        """任務結束（或不會再執行）：登記的還是這個任務、或已經沒有登記時，清掉登記與取消旗標。
-
-        同一個檔案已經登記了新的任務時都不動：那是新任務的。
-        """
+    def clear_cancel(self, task_id: str) -> None:
+        """任務結束之後清掉它的旗標。"""
 
     # ── 生命週期 ──────────────────────────────────────────────────
     def close(self) -> None: ...
@@ -147,7 +125,7 @@ def close() -> None:
     """由 lifespan shutdown 呼叫：關閉並卸下目前的轉接器，之後的 :func:`get` 會拋錯。
 
     先關閉再卸下：關閉時還在排隊的任務收尾時（見 :mod:`app.runtime.executor`），
-    還要經由 :func:`get` 清掉它們的登記與取消旗標。
+    還要經由 :func:`get` 清掉它們的取消旗標。
     """
     global _current, _closed
     with _lock:

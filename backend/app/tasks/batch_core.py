@@ -43,6 +43,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence, Tuple, TypeVar, Union, cast
 
+from sqlalchemy import Row
 from sqlalchemy.orm import Session
 
 from app.celery.models import BatchFileItemParams, BatchTranscriptionTaskParams
@@ -104,6 +105,10 @@ class _BatchError(TaskFailedError):
 class _Interrupted(_BatchError):
     """輪詢中斷：送出的檔案都照失敗結束、批次記成失敗了，之後還能從復原入口接手。"""
 
+
+SUBMITTED_TEXT = "等待批次結果"
+"""批次已經送出給供應商：給畫面看的狀態文字，畫面把還在等的檔案改成批次等待，結果到任務頁取回。送出時廣播，之後接回批次、
+問現在的狀況時也給這一句（:func:`app.api.batch.reattached_status`）。"""
 
 STOPPED_WHILE_UPLOADING = "上傳時服務停止了，批次沒有送出"
 """上傳時停住的批次，還沒結束的檔案失敗的原因（:func:`end_stopped_uploads`）。"""
@@ -170,23 +175,24 @@ def watched(job: BatchJob) -> Optional[bool]:
     return alive
 
 
-def recoverable(job: BatchJob, files: Sequence[BatchFile], *, alive: Optional[bool]) -> bool:
+def recoverable(job: BatchJob, files: Sequence[Union[BatchFile, Row]], *, alive: Optional[bool]) -> bool:
     """任務頁要不要給這個批次「恢復」：沒有任務看著它，而且可以從復原入口接手
     （:func:`recovery_refusal`）。沒有任務看著的是失敗了（例如輪詢中斷），或還在進行的狀態、看著它的
     任務卻不在了（例如應用程式重啟了、Docker 模式的 worker 被砍掉了）。
 
-    ``files`` 是這個批次每個檔案的列；``alive`` 是看著它的任務還在不在（:func:`watched`），不知道時
-    是 None（不給）。誤判成不在時給了「恢復」也無妨：重複接手是安全的（見 :func:`start_recovery`）。
+    ``files`` 是這個批次每個檔案的列，只看它是第幾個請求；``alive`` 是看著它的任務還在不在
+    （:func:`watched`），不知道時是 None（不給）。誤判成不在時給了「恢復」也無妨：重複接手是安全的
+    （見 :func:`start_recovery`）。
     """
     unwatched = job.status == BatchState.FAILED or (job.status in IN_PROGRESS and alive is False)
     return unwatched and _refusal(job, files) is None
 
 
-def _refusal(job: BatchJob, files: Sequence[BatchFile]) -> Optional[str]:
+def _refusal(job: BatchJob, files: Sequence[Union[BatchFile, Row]]) -> Optional[str]:
     """:func:`recovery_refusal`，用已經讀出來的檔案的列。"""
     if not job.gemini_job_name:
         return "此任務尚未建立 Gemini batch job，無法恢復"
-    if not _submitted(files):
+    if all(row.request_index is None for row in files):
         return "這個批次是舊版送出的，讀不出它的檔案清單，無法恢復"
     return None
 
@@ -249,7 +255,7 @@ def run_recover(batch_id: str, api_key: str) -> None:
         return
 
     try:
-        publish("正在恢復批次的結果...")
+        publish("取回結果中")
         provider = stored.get("provider", "google")
         try:
             # 復原不驗證模型：升級後模型清單拿掉了送出時的模型，進行中的批次也收得回來
@@ -414,7 +420,7 @@ class _Run:
             with SessionLocal() as db:
                 _create_record(db, self._params, self._files, run_id=self._run_id)
             self._created = True
-            self._publish(f"正在初始化批次 ({len(self._files)} 個檔案)...")
+            self._publish("準備中")
             for file in self._files:
                 file.lifecycle.start()
             self._save_durations()
@@ -423,14 +429,13 @@ class _Run:
                 self._params.provider, self._params.model, self._params.api_keys)
             label = provider_info(self._params.provider).label
 
-            uploaded = self._upload(adapter)
+            uploaded = self._upload(adapter, label)
             if not uploaded:
                 self._fail_batch("所有檔案都沒有上傳成功，批次結束")
                 return
             name = self._submit(adapter, uploaded)
             self._save_submitted(name, uploaded)
-            self._publish(f"批次已送出給 {label}，共 {len(uploaded)} 個檔案，等待處理中...",
-                          TaskStatus.BATCH_SUBMITTED)
+            self._publish(SUBMITTED_TEXT, TaskStatus.BATCH_SUBMITTED)
 
             _Watch(self._batch_id, self._publish, self._own_lifecycle,
                    started_at=self._started_at).until_done(adapter, name, label)
@@ -482,7 +487,7 @@ class _Run:
                     "audio_duration_seconds": file.lifecycle.duration}, commit=False)
             db.commit()
 
-    def _upload(self, adapter: BatchProvider) -> List[_File]:
+    def _upload(self, adapter: BatchProvider, label: str) -> List[_File]:
         """每個檔案去靜音拿到語音視圖，上傳要送進模型的音檔；上傳失敗的檔案當場結束。
 
         回傳上傳成功的檔案。語音視圖的暫存檔（轉成的 wav、只剩語音的音檔）上傳之後就用不到，馬上清掉。
@@ -491,8 +496,7 @@ class _Run:
         temp_dir = get_settings().temp_uploads_path
         uploaded: List[_File] = []
         for number, file in enumerate(self._files, start=1):
-            name = file.item.original_filename
-            file.lifecycle.progress.report(f"前處理與上傳 ({number}/{len(self._files)}): {name}")
+            file.lifecycle.progress.report(f"上傳到 {label} 中 {number}/{len(self._files)}")
             try:
                 file.view = speech_view(
                     Path(file.item.file_path),
@@ -500,9 +504,9 @@ class _Run:
                     remove_silence=remove_silence,
                     temp_dir=temp_dir,
                     task_id=file.lifecycle.task_uuid,
-                    original_filename=name,
+                    original_filename=file.item.original_filename,
                 )
-                # 重試的通知也寫進 log：用第幾個檔案，不用檔名（#231 Q5）
+                # 重試時寫進 log：用第幾個檔案，不用檔名（#231 Q5）
                 file.handle = _retrying(self._publish, f"上傳 ({number}/{len(self._files)}) ",
                                         adapter.upload, file.view.audio)
             except Exception as e:
@@ -523,7 +527,7 @@ class _Run:
                              f"transcription-{self._batch_id[:8]}")
         except Exception as e:
             raise _BatchError.because("送出批次失敗", e) from e
-        logger.info(f"批次已送出: {name}")
+        logger.info(f"批次已送出: {name}（{len(uploaded)} 個檔案）")
         return name
 
     def _save_submitted(self, name: str, uploaded: List[_File]) -> None:
@@ -562,7 +566,6 @@ class _Submitted:
     """送出時是第幾個請求，批次的結果也照這個順序。"""
     task_uuid: str
     file_uid: str
-    original_filename: str
     duration: float
     file_path: Optional[str]
     timeline: SpeechTimeline
@@ -628,7 +631,8 @@ class _Watch:
             if status.done:
                 return status
             waited = int(time.time() - self._started_at)
-            self._report(f"{label} 批次處理中... (已等待 {waited} 秒, 狀態: {status.state})")
+            logger.info(f"批次 {self._batch_id} 還在處理，已等待 {waited} 秒，狀態: {status.state}")
+            self._report(f"{label} 處理中")
             time.sleep(interval)
             interval = min(interval * 1.5, MAX_POLL_SECONDS)
 
@@ -656,7 +660,7 @@ class _Watch:
         """
         with SessionLocal() as db:
             submitted = _submitted(self._jobs.files(db, self._batch_id))
-        self._publish(failure or "批次結束，正在處理結果...")
+        self._publish(failure or "整理結果中")
         completed = 0
         for file in submitted:
             self._beat()
@@ -681,16 +685,15 @@ class _Watch:
                 # 這個檔案照失敗結束
                 outcome = _BatchError.because("取不出這個檔案的結果", e)
             # 拿到任務生命週期之後一定結束：回報進度與結束都不往上拋例外
-            lifecycle.progress.report(
-                f"處理結果 ({file.request_index + 1}/{len(submitted)}): {file.original_filename}")
+            lifecycle.progress.report(f"整理結果中 {file.request_index + 1}/{len(submitted)}")
             if _end_file(self._batch_id, lifecycle, outcome) is not None:
                 completed += 1
         with SessionLocal() as db:
             self._jobs.move(db, self._batch_id,
                             BatchState.FAILED if failure else BatchState.COMPLETED)
-        logger.info(f"批次 {self._batch_id}: {completed}/{len(submitted)} 個檔案完成")
-        self._publish(failure or f"批次全部完成 (耗時 {time.time() - self._started_at:.1f} 秒)",
-                      TaskStatus.BATCH_COMPLETED)
+        logger.info(f"批次 {self._batch_id}: {completed}/{len(submitted)} 個檔案完成，"
+                    f"耗時 {time.time() - self._started_at:.1f} 秒")
+        self._publish(failure or "完成", TaskStatus.BATCH_COMPLETED)
 
 
 def _end_file(batch_id: str, lifecycle: TaskLifecycle, outcome: FileOutcome) -> Optional[dict]:
@@ -719,7 +722,6 @@ def _submitted(rows: Sequence[BatchFile]) -> List[_Submitted]:
         request_index=row.request_index,
         task_uuid=str(row.task_uuid),
         file_uid=row.file_uid,
-        original_filename=row.original_filename,
         duration=row.audio_duration_seconds or 0.0,
         file_path=row.file_path,
         timeline=SpeechTimeline.from_serialized(json.loads(row.speech_view_json or "[]")),
@@ -782,10 +784,9 @@ def _retrying(publish: Publish, step: str, call: Callable[..., T], *args: Any) -
                 raise
             retry += 1
             seconds = error.wait_seconds(retry)
-            notice = (f"{step}遇到暫時錯誤（{error.reason or error}），{seconds:g} 秒後第 "
-                      f"{retry} 次重試（最多 {retries} 次）...")
-            logger.warning(f"{notice} {error}")
-            publish(notice)
+            logger.warning(f"{step}遇到暫時錯誤（{error.reason or error}），{seconds:g} 秒後第 "
+                           f"{retry} 次重試（最多 {retries} 次）: {error}")
+            publish(error.retry_text(retry))
             time.sleep(seconds)
 
 

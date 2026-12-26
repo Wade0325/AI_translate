@@ -170,18 +170,19 @@ def test_manifest_records_the_run_without_any_transcript_text(fake, uploads, aud
 def test_progress_counters_fold_into_one_stage():
     from tools.eval.transcribe import FIRST_STAGE, _stages
 
-    reports = [(0.0, FIRST_STAGE), (1.0, "準備音訊..."), (2.0, "MOSS 轉錄中 1/3 分鐘..."),
-               (3.0, "MOSS 轉錄中 2/3 分鐘..."), (5.0, "MOSS 轉錄中 3/3 分鐘..."),
-               (6.0, "Qwen3-ForcedAligner 強制對齊中..."), (6.5, "強制對齊中 1/2..."),
-               (7.0, "強制對齊中 2/2..."), (8.0, "時間還原回原音檔...")]
+    reports = [(0.0, FIRST_STAGE), (1.0, "準備音檔中"), (2.0, "轉錄中"), (2.5, "轉錄中 1/3 分鐘"),
+               (3.0, "轉錄中 2/3 分鐘"), (5.0, "轉錄中 3/3 分鐘"),
+               (6.0, "下載 Qwen3-ForcedAligner 中（約 1.9 GB）"), (6.5, "強制對齊中 1/2"),
+               (7.0, "強制對齊中 2/2"), (8.0, "還原時間中")]
     assert _stages(reports, end=8.5) == [
         {"stage": "建立供應商轉接器", "seconds": 1.0},
-        {"stage": "準備音訊...", "seconds": 1.0},
-        {"stage": "MOSS 轉錄中 #/# 分鐘...", "seconds": 4.0},
+        {"stage": "準備音檔中", "seconds": 1.0},
+        {"stage": "轉錄中", "seconds": 0.5},
+        {"stage": "轉錄中 #/# 分鐘", "seconds": 3.5},
         # 模型名稱裡的數字不是計數
-        {"stage": "Qwen3-ForcedAligner 強制對齊中...", "seconds": 0.5},
-        {"stage": "強制對齊中 #/#...", "seconds": 1.5},
-        {"stage": "時間還原回原音檔...", "seconds": 0.5},
+        {"stage": "下載 Qwen3-ForcedAligner 中（約 # GB）", "seconds": 0.5},
+        {"stage": "強制對齊中 #/#", "seconds": 1.5},
+        {"stage": "還原時間中", "seconds": 0.5},
     ]
 
 

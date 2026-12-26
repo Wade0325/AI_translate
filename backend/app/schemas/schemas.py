@@ -86,6 +86,11 @@ class WebSocketTranscriptionRequest(BaseModel):
     file_modified_at: FileTime = None  # 檔案修改時間（瀏覽器的 File.lastModified）
 
 
+class TaskRequest(WebSocketTranscriptionRequest):
+    """POST /tasks 的請求（#428）：設定和經 WebSocket 送出時相同，檔案代號原本寫在 WebSocket 的網址裡"""
+    file_uid: str = Field(min_length=1)
+
+
 class BatchFileItem(BaseModel):
     """批次處理中的單一檔案項目；per-file 設定為 None 時套用批次層級的 fallback 值"""
     filename: str
@@ -111,6 +116,12 @@ class WebSocketBatchRequest(BaseModel):
     prompt: Optional[str] = None  # 補充說明：補給沒帶自己的檔案，一樣接在提示詞範本後面
     speaker_count: SpeakerCount = speakers.DEFAULT  # 補給沒帶自己人數的檔案
     session_id: Optional[str] = None
+
+
+class BatchRequest(WebSocketBatchRequest):
+    """POST /tasks/batches 的請求（#428）：設定和經 WebSocket 送出時相同，批次代號原本寫在 WebSocket 的網址裡"""
+    batch_id: str = Field(min_length=1)
+    files: List[BatchFileItem] = Field(min_length=1)
 
 
 # ==================== Batch Recovery ====================
@@ -153,6 +164,97 @@ class BatchTaskResponse(BaseModel):
     files: List[BatchTaskFile]
     session_id: Optional[str] = None
     recoverable: bool = False  # 任務頁要不要給「恢復」（app.tasks.batch_core.recoverable）
+
+
+# ==================== 現在的狀況（#428） ====================
+
+class SubmittedTask(BaseModel):
+    """POST /tasks 的回應"""
+    task_uuid: str
+    file_uid: str
+
+
+class RejectedFile(BaseModel):
+    """批次裡被拒絕、沒有送出的一個檔案；欄位和經 WebSocket 送出時收到的那一則相同"""
+    file_uid: str
+    status_code: str
+    status_text: str
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+
+
+class SubmittedBatch(BaseModel):
+    """POST /tasks/batches 的回應；被拒絕的檔案以外都送出了"""
+    batch_id: str
+    rejected: List[RejectedFile]
+
+
+class CurrentTask(BaseModel):
+    """GET /tasks 裡的一個任務；欄位的名稱沿用狀態廣播與任務紀錄的"""
+    task_uuid: str
+    file_uid: Optional[str] = None
+    batch_id: Optional[str] = None
+    status_code: str
+    status_text: str
+    progress_notice: Optional[str] = None  # 處理中的提示，畫面寫在那一列下面
+    error_code: Optional[str] = None  # 失敗的錯誤碼（app.core.error_codes）
+    error_message: Optional[str] = None
+    original_filename: Optional[str] = None
+    provider: Optional[str] = None
+    model_used: Optional[str] = None
+    request_timestamp: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+
+
+class CurrentBatchFile(BaseModel):
+    """GET /tasks 裡一個批次的一個檔案"""
+    task_uuid: str
+    file_uid: str
+    original_filename: str
+    status_code: str
+
+
+class CurrentBatch(BaseModel):
+    """GET /tasks 裡一個還在進行的批次"""
+    batch_id: str
+    status_code: str
+    status_text: str
+    is_alive: Optional[bool] = None  # 看著它的任務還在不在，不知道時是 None；停住的是 False
+    recoverable: bool  # 停住的批次能不能恢復
+    created_at: Optional[datetime] = None
+    files: List[CurrentBatchFile]  # 每一個都在，照在批次裡的順序
+
+
+class CurrentTasks(BaseModel):
+    """GET /tasks 的回應"""
+    processing: List[CurrentTask]
+    queued: List[CurrentTask]  # 照送出的先後
+    failed: List[CurrentTask]  # 還沒處理的失敗，批次的檔案也在這裡
+    batches: List[CurrentBatch]  # 照開始的先後；它們還沒結束的檔案不在 processing 裡
+    unseen_completed: int  # 轉好了還沒看過的有幾個，批次的檔案也算
+
+
+class CancelledTask(BaseModel):
+    """POST /tasks/{task_uuid}/cancel：取消了沒有。已經取消的再取消一次一樣是 True。"""
+    task_uuid: str
+    cancelled: bool
+    reason: Optional[str] = None
+    """沒有取消時的原因：finished（已經轉好，或已經失敗）。"""
+
+
+class CancelledTasks(BaseModel):
+    """POST /tasks/cancel-queued：取消了哪幾個任務。"""
+    cancelled: List[str]
+
+
+class DismissedTask(BaseModel):
+    """POST /tasks/{任務}/dismiss 的回應"""
+    task_uuid: str
+
+
+class SeenTasks(BaseModel):
+    """POST /tasks/seen 的回應：這次記成看過的有幾個"""
+    seen: int
 
 
 # ==================== History ====================

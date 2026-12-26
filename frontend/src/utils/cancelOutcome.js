@@ -6,12 +6,15 @@
  *   { file_uid, cancelled: true }
  *   { file_uid, cancelled: false, reason: 'not-started' | 'finished' }
  *
+ * 取消了：任務紀錄已經是已取消，檔案卡馬上跟著改，不等已取消的廣播（Docker 模式連不上 Redis 時送不出去）。檔案卡上
+ * 還沒有任務 id（還沒收到這次送出的任何狀態訊息）時，不知道取消的是不是這一次的任務，照舊等廣播。
+ *
  * 端點的回應只在這個檔案讀：tests/integration/test_provider_seam.py 對照端點，確認端點回的每一種
  * 原因這裡都認得。沒有取消時，後端用 reason 說明原因（#126），兩種要分開講，使用者才知道要不要
  * 再按一次（#161）：
- *   - not-started：後端查不到任務的登記。多半是任務還沒提交到佇列（可能還在上傳），稍後再按就能
- *     取消；任務結束、登記已經清掉時也是這個原因。
- *   - finished：任務已經結束（完成或失敗），或已經記下結果、正在收尾，來不及取消。
+ *   - not-started：沒有可以取消的任務。多半是任務還沒提交到佇列（可能還在上傳），稍後再按就能
+ *     取消；這個檔案上一次的任務已經結束或取消時也是這個原因。
+ *   - finished：任務已經記下完成或失敗、正在收尾，來不及取消。
  *
  * 檔案卡停在處理中、任務其實已經結束時（例如 WebSocket 在宣告結果前斷了），兩種原因都可能回，
  * 稍後再按也一樣（#186）。所以沒有取消時先查這次送出的任務紀錄（GET /history/{task_uuid}）：
@@ -25,21 +28,24 @@ import { applyFileResult } from './fileResult';
 
 /**
  * 取消一個處理中的檔案，回傳 { notice, apply }：notice 是要顯示的提示；apply 把還在處理中的檔案卡
- * 改成下一個 state，取消了時是 null（檔案卡等後端宣告已取消）。取消請求本身失敗時丟出例外。
+ * 改成下一個 state，要等後端宣告已取消時是 null。取消請求本身失敗時丟出例外。
  */
 export async function cancelFile(file, api) {
   const response = await api.transcription.cancel(file.uid);
   if (response?.cancelled === true) {
-    return { notice: { type: 'info', content: `已取消任務：${file.name}` }, apply: null };
+    return {
+      notice: { type: 'info', content: `已取消任務：${file.name}` },
+      apply: file.task_uuid ? endedCard(cancelledMessage(file.task_uuid)) : null,
+    };
   }
   // 不論原因，任務紀錄說任務已經結束，就照紀錄說：使用者才不會照提示一直再按（#186）
   const ended = await endedTask(file, api);
   if (ended) {
-    return { notice: ended.notice, apply: (f) => applyFileResult(f, ended.message) };
+    return { notice: ended.notice, apply: endedCard(ended.message) };
   }
   return {
     notice: notCancelledNotice(response?.reason),
-    apply: (f) => ({ ...f, statusText: '處理中...' }),
+    apply: (f) => ({ ...f, statusText: '處理中' }),
   };
 }
 
@@ -47,9 +53,7 @@ export async function cancelFile(file, api) {
  * 這次送出的任務如果已經結束，回傳 { notice, message }：message 是照任務紀錄補上的狀態訊息，和結束時
  * WebSocket 廣播的一樣。還沒結束或查不到時是 null。
  *
- * 檔案的 task_uuid 來自狀態訊息（fileResult.js 的 applyFileResult），這次送出之後還沒收到過就沒有。紀錄的
- * session_id 要是這次送出的：取消之後馬上重新轉錄時，上一個任務可能還沒停下來，它遲到的進度會把自己的
- * task_uuid 寫上檔案卡，不能拿它的結果回答（新的音檔可能還在上傳）。
+ * 檔案的 task_uuid 來自這次送出的狀態訊息（fileResult.js 的 applyFileResult），還沒收到過就沒有。
  */
 async function endedTask(file, api) {
   if (!file.task_uuid) return null;
@@ -60,7 +64,6 @@ async function endedTask(file, api) {
     // 查不到紀錄（例如已經在 History 頁面刪掉）或連不上：照取消端點的原因說
     return null;
   }
-  if (record.session_id !== file.sessionId) return null;
   // 狀態文字和結束時的廣播（backend/app/tasks/lifecycle.py）同一個寫法
   const message = { task_uuid: file.task_uuid, status_code: record.status };
   switch (record.status) {
@@ -71,7 +74,7 @@ async function endedTask(file, api) {
         message: {
           ...message,
           // 取不回轉錄結果時檔案卡沒有東西可以預覽、下載；批次完成時也是請使用者到 History 頁面下載
-          status_text: transcripts ? '任務完成' : `任務完成，結果請到 ${PAGES.history.name} 頁面下載`,
+          status_text: transcripts ? '完成' : `完成，到 ${PAGES.history.name} 下載`,
           result: {
             transcripts,
             tokens_used: record.total_tokens,
@@ -97,12 +100,20 @@ async function endedTask(file, api) {
     case TASK_STATUS.CANCELLED:
       return {
         notice: { type: 'info', content: `任務已經取消：${file.name}` },
-        message: { ...message, status_text: '任務已取消' },
+        message: cancelledMessage(file.task_uuid),
       };
     default:
       return null;
   }
 }
+
+/** 照任務結束的狀態訊息改檔案卡。只改還是那個任務的：等回應的時候已經重新送出，檔案卡上就是另一個任務（或還沒有任務 id）了。 */
+const endedCard = (message) => (f) => (f.task_uuid === message.task_uuid ? applyFileResult(f, message) : f);
+
+/** 一個任務取消之後的狀態訊息，和已取消的廣播一樣。 */
+const cancelledMessage = (taskUuid) => (
+  { task_uuid: taskUuid, status_code: TASK_STATUS.CANCELLED, status_text: '已取消' }
+);
 
 /**
  * 完成的任務的轉錄結果，四種輸出格式各下載一次：任務紀錄不帶轉錄結果。回傳的形狀和完成時廣播的

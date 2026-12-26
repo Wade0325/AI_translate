@@ -173,6 +173,9 @@ class TranscriptionLog(Base):
     # 檔案修改時間：瀏覽器送來的（File.lastModified），同樣換成當地時間、不合理的不記；這一欄加上之前的
     # 任務是 NULL
     file_modified_at = Column(DateTime, nullable=True)
+    # 轉好了還沒看過、失敗了還沒處理（#428，規格 #422 的決定 3）：完成或失敗時記 True，看過或移除之後是 False。還沒有
+    # 完成或失敗過的、取消的，以及這一欄加上之前的任務是 NULL，當成看過
+    unseen = Column(Boolean, nullable=True, index=True)
 
     @hybrid_property
     def began_at(self) -> Optional[datetime]:

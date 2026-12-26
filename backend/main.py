@@ -21,6 +21,7 @@ from app.api import transcription
 from app.api import upload
 from app.api import batch
 from app.api import history
+from app.api import tasks
 from app.api import transcripts
 from app.api import vad
 from app.websocket.manager import manager as websocket_manager
@@ -189,6 +190,7 @@ def app_version():
 
 app.include_router(transcription.router, prefix="/api/v1",
                    tags=["Transcription"])
+app.include_router(tasks.router, prefix="/api/v1/tasks", tags=["Transcription"])
 app.include_router(providers.router, prefix="/api/v1", tags=["Providers"])
 app.include_router(model_manager.router,
                    prefix="/api/v1/setting",
