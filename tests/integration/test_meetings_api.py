@@ -2,11 +2,10 @@
 
 三個條件都成立才開：免安裝模式、``.env`` 填了語言模型的位址、位址是這台電腦（#421 決定 1）。
 """
-import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+import uuid
 
-from app.api import meetings
+import pytest
+
 from app.core.config import get_settings
 
 
@@ -51,7 +50,7 @@ def test_meetings_are_on_with_a_language_model_on_this_computer(client, configur
     "http://[2001:db8::1]:8080",
     "http://0.0.0.0:8080",
     # 看不懂的
-    "127.0.0.1:8080", "localhost:8080", "ftp://127.0.0.1:8080", "http://", "http://[::1", "語言模型",
+    "127.0.0.1:8080", "localhost:8080", "ftp://127.0.0.1:8080", "https://127.0.0.1:8080", "http://", "http://[::1", "語言模型",
     "http://xn--a:8080",
 ])
 def test_meetings_are_off_without_one(client, configure, address):
@@ -64,26 +63,18 @@ def test_meetings_are_off_in_docker_mode(client, configure):
     assert not enabled(client)
 
 
-def test_the_meeting_endpoints_are_404_while_off(client, configure, monkeypatch):
-    # 還沒有別的會議端點，用測試自己加的一個代替：之後的端點都加在同一個 router 上
-    monkeypatch.setattr(meetings.router, "routes", [])
-
-    @meetings.router.get("/{meeting_id}")
-    def one_meeting(meeting_id: int):
-        return {"id": meeting_id}
-
-    app = FastAPI()
-    app.include_router(meetings.router, prefix="/api/v1/meetings")
-    with TestClient(app) as probe:
-        configure("")
-        # 參數不對時也一樣：不讓人看出這個端點存在
-        assert [probe.get(f"/api/v1/meetings/{i}").status_code for i in ("1", "x")] == [404, 404]
-        configure("http://127.0.0.1:8080")
-        assert probe.get("/api/v1/meetings/1").json() == {"id": 1}
-
-    # 真的 app 上，沒有的路徑也是 404，不是前端的頁面
-    assert client.get("/api/v1/meetings").status_code == 404
-    assert client.get("/api/v1/meetings/1").status_code == 404
+@pytest.mark.parametrize("address, app_mode", [
+    ("", "standalone"), ("http://192.168.1.20:8080", "standalone"), ("http://127.0.0.1:8080", "docker"),
+], ids=["no-address", "another-computer", "docker-mode"])
+def test_the_meeting_endpoints_are_404_while_off(client, configure, address, app_mode):
+    configure(address, app_mode)
+    # 參數不對時也一樣：不讓人看出這個端點存在
+    responses = [client.post("/api/v1/meetings", json={}),
+                 *(client.request(method, f"/api/v1/meetings/{meeting}{path}")
+                   for method, path in (("GET", ""), ("POST", "/organize"))
+                   for meeting in (uuid.uuid4(), "x"))]
+    assert {(response.status_code, response.json()["detail"]) for response in responses} == {
+        (404, "會議的功能沒有開")}
 
 
 def test_an_address_on_another_computer_is_explained_in_the_log_once(client, configure, app_log):
@@ -99,3 +90,12 @@ def test_no_address_is_not_a_mistake_to_log(client, configure, app_log):
     configure("")
     assert not enabled(client)
     assert app_log == []
+
+
+def test_an_https_address_is_told_to_use_http(client, configure, app_log):
+    configure("https://127.0.0.1:8443")
+    assert not enabled(client)
+
+    [line] = app_log
+    assert "LANGUAGE_MODEL_URL" in line and "http://" in line
+    assert "不是這台電腦" not in line and "8443" not in line

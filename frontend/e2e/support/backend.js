@@ -142,6 +142,8 @@ const DEFAULT_ROUTES = {
     // 下載端點（#346）：沒有校正的任務，校正後版本（預設）和原始轉錄都是完成時的內容
     'GET /history/:task_uuid/download/:fmt': ({ params }) => TRANSCRIPTS[params.fmt],
     'GET /batch/tasks': [],
+    // 沒有設定語言模型：會議的端點一律 404（#442）
+    'GET /meetings/:meeting_id': () => reply(404, { detail: '會議的功能沒有開' }),
     // 去靜音與切點預覽是開發者工具，預設沒開（#13 Q6）
     'GET /vad/enabled': { enabled: false },
 }

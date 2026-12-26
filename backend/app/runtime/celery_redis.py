@@ -70,6 +70,10 @@ class CeleryRedisRunMode:
 
         return batch_recover_task.delay(batch_id, api_key).id
 
+    def submit_minutes(self, minutes_id: str) -> None:
+        # 會議的端點在 Docker 模式一律 404，走不到這裡
+        raise NotImplementedError("Docker 模式沒有會議的功能（ADR 0016）")
+
     def revoke(self, task_id: str, terminate: bool = False) -> None:
         from app.celery.celery import celery_app
 
