@@ -45,6 +45,21 @@
  */
 
 /**
+ * 會議
+ *
+ * @typedef {{ task_uuid: string, seg_key: string, start: number | null, end: number | null, speaker: string | null,
+ *   text: string }} MinutesCitation 一個出處；start 是 null 時找不到那個片段了，end 是 null 時播到檔案結束
+ * @typedef {{ id: number, text: string, topic: string | null, owner: string | null, due: string | null,
+ *   citations: MinutesCitation[] }} MinutesItem 會議紀錄的一項；owner 與 due 只有待辦事項有
+ * @typedef {{ summary: MinutesItem[], decisions: MinutesItem[], action_items: MinutesItem[], open_items: MinutesItem[],
+ *   discussion_points: MinutesItem[] }} Minutes 會議紀錄的五段
+ * @typedef {{ task_uuid: string, audio_available: boolean }} MeetingFile
+ * @typedef {{ id: string, title: string, held_at: string, duration_seconds: number | null,
+ *   status: 'waiting' | 'organizing' | 'completed' | 'failed' | 'language_model_not_open', error_code: string | null,
+ *   files: MeetingFile[], participants: string[], minutes: Minutes | null }} Meeting
+ */
+
+/**
  * 校正頁
  *
  * @typedef {import('../utils/segmentCorrections').Segment} Segment
@@ -489,6 +504,25 @@ export const api = {
     download(model) {
       const query = model ? `?model=${encodeURIComponent(model)}` : '';
       return request(`/setting/local-models/download${query}`, { method: 'POST' });
+    },
+  },
+  /** 會議（#443）：會議的功能沒有開時都是 404 的 ApiError */
+  meetings: {
+    /**
+     * @param {string} meetingId
+     * @returns {Promise<Meeting>}
+     */
+    get(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}`);
+    },
+    /**
+     * 再整理一次；已經在排隊或整理時不多做
+     *
+     * @param {string} meetingId
+     * @returns {Promise<Meeting>}
+     */
+    organize(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}/organize`, { method: 'POST' });
     },
   },
   /** 設定頁「資料與隱私」：資料放在哪、保留音檔的設定與用量（#231 Q1、Q7） */

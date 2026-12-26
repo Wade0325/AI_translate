@@ -1,0 +1,97 @@
+/* 會議紀錄（components/meeting/minutes.jsx） */
+
+.minutes-section {
+  margin-top: 24px;
+}
+.minutes-section h2 {
+  color: #e8e8e8;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.minutes-section h3 {
+  color: #a8a8c8;
+  font-size: 14px;
+  font-weight: 500;
+  margin: 12px 0 2px;
+}
+.minutes-section ul {
+  list-style: none;
+}
+.minutes-none {
+  color: #a8a8c8;
+}
+
+.minutes-point {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: #e8e8e8;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+}
+button.minutes-point {
+  cursor: pointer;
+}
+button.minutes-point:hover,
+button.minutes-point[aria-expanded='true'] {
+  background: #252540;
+}
+.minutes-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.minutes-owner {
+  flex: 0 0 84px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.minutes-due {
+  color: #a8a8c8;
+}
+.minutes-time {
+  color: #2dd4a8;
+  font-variant-numeric: tabular-nums;
+}
+
+.minutes-quotes {
+  margin: 0 10px 10px 14px;
+  padding-left: 10px;
+  border-left: 3px solid #2dd4a8;
+  font-size: 14px;
+}
+.minutes-quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  line-height: 1.6;
+}
+.minutes-quote > button {
+  align-self: flex-start;
+  color: #2dd4a8;
+}
+/* 窄的時候換到下一行，不擠成一行一個字 */
+.minutes-quote > .minutes-text {
+  flex-basis: 10em;
+}
+.minutes-speaker {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.minutes-quote > a {
+  color: #a8a8c8;
+  white-space: nowrap;
+}
+.minutes-quote > a:hover {
+  color: #e8e8e8;
+}
