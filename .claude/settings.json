@@ -1,5 +1,18 @@
 {
   "permissions": {
-    "deny": ["Skill(review)"]
+    "deny": [
+      "Skill(review)"
+    ]
+  },
+  "extraKnownMarketplaces": {
+    "cursor-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "cursor/plugins"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "pstack@cursor-plugins": true
   }
 }
