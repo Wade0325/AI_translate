@@ -85,6 +85,12 @@ class BatchJobRepository:
         """
         return db.query(BatchJob).filter(BatchJob.batch_id == batch_id).first()
 
+    def jobs_of(self, db: Session, batch_ids: Sequence[str]) -> List[BatchJob]:
+        """幾個批次的紀錄，照開始的先後。"""
+        if not batch_ids:
+            return []
+        return db.query(BatchJob).filter(BatchJob.batch_id.in_(batch_ids)).order_by(BatchJob.created_at).all()
+
     def files(self, db: Session, batch_id: str) -> List[BatchFile]:
         """批次裡的每個檔案，依在批次裡的順序。"""
         return self.files_of(db, [batch_id]).get(batch_id, [])

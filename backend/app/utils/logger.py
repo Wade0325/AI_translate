@@ -9,6 +9,18 @@ from typing import Callable, Optional, TextIO
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
+
+def _worth_printing(record: logging.LogRecord) -> bool:
+    """uvicorn 替每個請求印的那一行要不要印：畫面每秒問一次的「現在的狀況」（app/api/tasks.py，#428）成功了就不印，不然
+    主控台很快就看不到別的；失敗的、別的請求照印。"""
+    match record.args:
+        case (_, "GET", str(path), _, int(status)) if path.partition("?")[0] == "/api/v1/tasks":
+            return status >= 400
+    return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_worth_printing)
+
 _FORMAT = '%(asctime)s - %(levelname)s - [%(path_aligned)s] - %(message)s'
 _DATE_FORMAT = '%Y-%m-%d %H:%M:%S'
 

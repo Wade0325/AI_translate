@@ -209,7 +209,7 @@ export default function TranscribePage() {
         setFileList((prev) =>
             prev.map((f) =>
                 f.uid === fileUid
-                    ? { ...f, status: "processing", statusText: "預覽去靜音與切點中...", percent: 0 }
+                    ? { ...f, status: "processing", statusText: "預覽中", percent: 0 }
                     : f
             )
         )

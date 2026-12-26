@@ -1,30 +1,40 @@
 import asyncio
 from contextlib import aclosing, suppress
-from typing import Dict, Optional
+from typing import Dict, NamedTuple, Optional
 
 from fastapi import WebSocket
 
 from app.utils.logger import setup_logger
+from app.websocket.latest_status import LatestStatuses
 
 logger = setup_logger(__name__)
 
 
+class _Connection(NamedTuple):
+    websocket: WebSocket
+    task_uuid: Optional[str]
+
+
 class ConnectionManager:
-    """管理 WebSocket 連線，並把執行模式的狀態廣播轉送給對應的連線。"""
+    """管理 WebSocket 連線，把執行模式的狀態廣播轉送給對應的連線，並記下每個任務最近的一則。"""
 
     def __init__(self):
-        self.active_connections: Dict[str, WebSocket] = {}
+        self.active_connections: Dict[str, _Connection] = {}
+        self.latest = LatestStatuses()
         self._listener_task: Optional[asyncio.Task] = None
 
-    async def connect(self, websocket: WebSocket, client_id: str):
+    async def connect(self, websocket: WebSocket, client_id: str, task_uuid: Optional[str] = None):
+        """登記這條連線。給了 ``task_uuid`` 時只轉送那個任務的廣播：同一個檔案重新轉錄時，上一個任務可能還沒停下來，
+        它遲到的進度與結果不能送到新的檔案卡。批次的連線不給，收這一批的每一則。
+        """
         await websocket.accept()
         # 若同一 client_id 已存在舊連線，先關閉避免洩漏
         old = self.active_connections.get(client_id)
-        if old is not None and old is not websocket:
+        if old is not None and old.websocket is not websocket:
             logger.info(f"偵測到重複 client_id={client_id}，關閉舊 WebSocket 連線")
             with suppress(Exception):
-                await old.close(code=1000)
-        self.active_connections[client_id] = websocket
+                await old.websocket.close(code=1000)
+        self.active_connections[client_id] = _Connection(websocket, task_uuid)
         logger.info(f"新的 WebSocket 連線: {client_id}")
 
     def disconnect(self, client_id: str, websocket: WebSocket):
@@ -33,7 +43,8 @@ class ConnectionManager:
         同一個 client_id 已經登記了之後連上的另一條連線時不動它：例如重新轉錄時，伺服器還沒發現
         舊連線斷了，新連線就連上來，舊連線之後才收尾（#203）。
         """
-        if self.active_connections.get(client_id) is websocket:
+        current = self.active_connections.get(client_id)
+        if current is not None and current.websocket is websocket:
             del self.active_connections[client_id]
             logger.info(f"WebSocket 連線關閉: {client_id}")
 
@@ -47,8 +58,11 @@ class ConnectionManager:
             await websocket.close(code=code)
 
     async def send_personal_message(self, message: dict, client_id: str):
-        websocket = self.active_connections.get(client_id)
-        if websocket is None:
+        connection = self.active_connections.get(client_id)
+        if connection is None:
+            return
+        websocket, task_uuid = connection
+        if task_uuid is not None and message.get("task_uuid") != task_uuid:
             return
         try:
             await websocket.send_json(message)
@@ -65,6 +79,8 @@ class ConnectionManager:
         async with aclosing(run_mode.get().subscribe()) as messages:
             async for data in messages:
                 try:
+                    # 先記下再轉送：畫面收到這一則之後才問的，看得到的一定不比它舊
+                    self.latest.remember(data)
                     client_id = data.get("client_id")
                     # 只記狀態碼：訊息的文字與結果帶著檔名與轉錄內容，不寫進 log（#231 Q5）
                     logger.info(f"收到狀態訊息: {data.get('status_code')} (client_id={client_id})")
@@ -88,9 +104,9 @@ class ConnectionManager:
                 await self._listener_task
 
         # 關閉所有殘餘的 WebSocket
-        for client_id, ws in list(self.active_connections.items()):
+        for client_id, connection in list(self.active_connections.items()):
             with suppress(Exception):
-                await ws.close(code=1001)
+                await connection.websocket.close(code=1001)
             self.active_connections.pop(client_id, None)
         logger.info("ConnectionManager shutdown complete")
 

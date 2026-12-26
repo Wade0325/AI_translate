@@ -1,7 +1,8 @@
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, cast
+from functools import partial
+from typing import Callable, Optional, cast
 
 from fastapi import (
     APIRouter,
@@ -19,7 +20,7 @@ from app.core.batch_state import IN_PROGRESS, BatchState
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode, Failure, describe
 from app.core.task_status import TaskStatus
-from app.database.models import BatchFile
+from app.database.models import BatchFile, BatchJob
 from app.database.session import SessionLocal, get_db, traceback_without_db_details
 from app.provider.registry import UnsupportedModelError, check_request
 from app.repositories.batch_job_repository import BatchJobRepository
@@ -51,19 +52,15 @@ TEMP_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 batch_repo = BatchJobRepository()
 
 
-SUBMITTING_TEXT = "正在送出批次..."
+SUBMITTING_TEXT = "提交中"
 """接回批次時，伺服器還在送出這個批次（驗證請求、派送）：給畫面看的狀態文字（#286）。"""
 
-QUEUED_TEXT = "批次排隊中，輪到時開始處理..."
+QUEUED_TEXT = "排隊中"
 """接回批次時，批次已經派送、還沒開始執行（還沒有批次紀錄）：給畫面看的狀態文字（#286）。"""
 
-REATTACHED_TEXT = "重新連上了，批次還在處理中..."
+REATTACHED_TEXT = "處理中"
 """接回批次時，批次已經開始、還沒送出給供應商（去靜音、上傳）：給畫面看的狀態文字，之後的進度照樣由
 批次廣播（#286）。"""
-
-SUBMITTED_TEXT = "批次已送出，等待處理中..."
-"""接回批次時，批次已經送出給供應商：和送出時一樣，畫面把還在等的檔案改成批次等待，結果到任務頁取回
-（#286）。"""
 
 NOT_SUBMITTED = Failure(
     ErrorCode.SUBMIT_FAILED,
@@ -225,6 +222,18 @@ class Submissions:
         else:
             self._remember(batch_id, Submission(run_id))
 
+    async def submit(self, batch_id: str, start: Callable[[], Dispatched]) -> Dispatched:
+        """在執行緒裡送出這個批次（``start`` 驗證請求、派送），前後都記下來。``start`` 出錯時整批都沒有派送，
+        拿掉之後往上拋。"""
+        self.submitting(batch_id)
+        run_id = None
+        try:
+            dispatched = await run_in_threadpool(start)
+            run_id = dispatched.run_id
+            return dispatched
+        finally:
+            self.dispatched(batch_id, run_id)
+
     def get(self, batch_id: str) -> Optional[Submission]:
         return self._submissions.get(batch_id)
 
@@ -240,18 +249,23 @@ submissions = Submissions()
 
 def start_batch_task_sync(payload_str: str, batch_id: str) -> Dispatched:
     """
-    同步函式：解析批次請求並派發批次轉錄任務。
+    同步函式：解析經 WebSocket 送來的批次請求，再送出（:func:`submit_batch`）。
     在獨立執行緒中執行以避免阻塞事件迴圈。
+    """
+    return submit_batch(WebSocketBatchRequest.model_validate_json(payload_str), batch_id)
+
+
+def submit_batch(request_data: WebSocketBatchRequest, batch_id: str) -> Dispatched:
+    """派發批次轉錄任務，經 WebSocket 或一般的請求（:mod:`app.api.tasks`）送來的都一樣。
 
     檔名不合法（不是 temp_uploads 內的單純檔名）或上傳檔已經不在的檔案不派發，其餘照常，
     一個都不剩時整批不派發；模型不屬於所選供應商、不支援批次或不吃提示詞，或請求帶了明文
     金鑰（#16 Q8b）時也整批不派發。回傳執行它的任務 id（整批沒有派發時是 None）與被拒檔案的
-    FAILED 訊息，由 WS 端點送回前端。
+    FAILED 訊息，由端點送回前端。
 
     派送前出了非預期的錯誤（例如讀不到設定）時往上拋：整批都沒有派送，上傳檔不會變成任務，
     刪掉不留在電腦上。
     """
-    request_data = WebSocketBatchRequest.model_validate_json(payload_str)
     try:
         return _submit_batch(request_data, batch_id)
     except BaseException:
@@ -261,7 +275,7 @@ def start_batch_task_sync(payload_str: str, batch_id: str) -> Dispatched:
 
 
 def _submit_batch(request_data: WebSocketBatchRequest, batch_id: str) -> Dispatched:
-    """驗證請求、組出批次並派送（見 :func:`start_batch_task_sync`）。"""
+    """驗證請求、組出批次並派送（見 :func:`submit_batch`）。"""
     try:
         refuse_plaintext_api_keys(request_data.api_keys)
         # 批次層級與各檔案的提示詞串在一起檢查：任一個填了，串起來就不是空白
@@ -368,15 +382,12 @@ async def batch_websocket_endpoint(
     try:
         payload_str = await websocket.receive_text()
 
-        submissions.submitting(batch_id)
         try:
-            dispatched = await run_in_threadpool(
-                start_batch_task_sync, payload_str=payload_str, batch_id=batch_id
-            )
+            dispatched = await submissions.submit(
+                batch_id, partial(start_batch_task_sync, payload_str=payload_str, batch_id=batch_id))
         except Exception as e:
-            submissions.dispatched(batch_id, None)
             # 整批沒有派送：送一則沒有 file_uid 的失敗，畫面把這批還在處理中的檔案都標成失敗，
-            # 不會停在「批次已送出」。例外不轉述（資料庫例外帶著 SQL 原文），log 只記類型與原因
+            # 不會停在「提交中」。例外不轉述（資料庫例外帶著 SQL 原文），log 只記類型與原因
             logger.error(f"提交批次失敗 (batch_id: {batch_id}):\n"
                          f"{traceback_without_db_details(e)}")
             await manager.send_personal_message(_batch_status(
@@ -385,7 +396,6 @@ async def batch_websocket_endpoint(
             # 只關、只移除這條連線：同一個 batch_id 的新連線可能已經登記上來（#203）
             await manager.close(batch_id, websocket, code=1011)
             return
-        submissions.dispatched(batch_id, dispatched.run_id)
         for message in dispatched.rejected:
             await manager.send_personal_message(message, batch_id)
 
@@ -438,15 +448,15 @@ def batch_state(batch_id: str, submission: Optional[Submission]) -> list[dict]:
 
     還沒有批次紀錄（批次還沒開始執行）時只有一則批次層級的訊息：
 
-    - 還在送出：處理中「正在送出批次...」；之後被拒的檔案或整批沒有派送的訊息，也送到接回的連線。
-    - 已經派送，執行它的任務還在（或不知道）：處理中「批次排隊中...」。
+    - 還在送出：「提交中」；之後被拒的檔案或整批沒有派送的訊息，也送到接回的連線。
+    - 已經派送，執行它的任務還在（或不知道）：「排隊中」。
     - 都不是：失敗，錯誤碼 SUBMIT_FAILED，批次沒有送出。不會當成已經送出或完成。
 
     有批次紀錄時，先補上斷線期間已經結束的檔案（每個檔案一則，照任務紀錄補上結束時的宣告，見
     :func:`~app.tasks.lifecycle.ended_status`），還有沒結束的檔案時再看批次：
 
-    - 已經送出給供應商：「批次已送出」（BATCH_SUBMITTED），和送出時一樣，結果到任務頁取回。
-    - 還沒送出、看著它的任務還在（或不知道）：處理中「重新連上了...」，之後的進度照樣由批次廣播。
+    - 已經送出給供應商：「等待批次結果」（BATCH_SUBMITTED），和送出時一樣，結果到任務頁取回。
+    - 還沒送出、看著它的任務還在（或不知道）：「處理中」，之後的進度照樣由批次廣播。
     - 還沒送出、看著它的任務已經不在了（例如上傳時應用程式重新啟動，啟動時還沒收尾）：還沒結束的
       檔案各記一則失敗，錯誤碼 INTERRUPTED，和接回單檔任務時伺服器上已經沒有這個任務一樣。
     """
@@ -458,20 +468,27 @@ def batch_state(batch_id: str, submission: Optional[Submission]) -> list[dict]:
         ended = [(row, ended_status(db, row.task_uuid)) for row in rows]
         # 讀出來的值：型別檢查把 Column 的屬性看成欄位本身，不是它的值
         status = cast(str, job.status)
-        submitted = bool(cast(Optional[str], job.gemini_job_name))
+        now = reattached_status(job)
         alive = (batch_core.watched(job) if status in IN_PROGRESS
                  else run_mode.get().is_alive(cast(Optional[str], job.celery_task_id) or ""))
     messages = [_file_status(batch_id, row, status) for row, status in ended if status is not None]
     remaining = [row for row, status in ended if status is None]
     if not remaining:
         return messages
-    if submitted:
-        return [*messages, _batch_status(batch_id, TaskStatus.BATCH_SUBMITTED, SUBMITTED_TEXT)]
-    if alive is False or status == BatchState.FAILED:
+    stopped = alive is False or status == BatchState.FAILED
+    if stopped and now["status_code"] != TaskStatus.BATCH_SUBMITTED:
         return [*messages, *(_file_status(batch_id, row, {
             "status_code": TaskStatus.FAILED, "status_text": f"任務失敗: {TASK_GONE.detail}",
             **TASK_GONE.fields()}) for row in remaining)]
-    return [*messages, _batch_status(batch_id, TaskStatus.PROCESSING, REATTACHED_TEXT)]
+    return [*messages, _batch_status(batch_id, **now)]
+
+
+def reattached_status(job: BatchJob) -> dict:
+    """還在進行的批次現在的狀態碼與文字，看送出給供應商了沒。接回批次時給這一則；問現在的狀況、還沒有更新的狀態廣播時
+    也是（:mod:`app.api.tasks`）。"""
+    if cast(Optional[str], job.gemini_job_name):
+        return {"status_code": TaskStatus.BATCH_SUBMITTED, "status_text": batch_core.SUBMITTED_TEXT}
+    return {"status_code": TaskStatus.PROCESSING, "status_text": REATTACHED_TEXT}
 
 
 def _unrecorded(batch_id: str, submission: Optional[Submission]) -> dict:

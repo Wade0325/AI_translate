@@ -183,7 +183,7 @@ def load_pretrained(repo_id: str, loader: Callable[[str], T]) -> T:
 def notice_if_missing(repo_id: str, label: str, status_callback=None) -> None:
     """首次使用時權重下載在任務內進行（無法取消），先告知使用者不是卡住。"""
     if status_callback and not repo_is_ready(repo_id):
-        status_callback(f"本機模型：首次使用，下載 {label} 權重（約 {size_gb([repo_id])} GB）...")
+        status_callback(f"下載 {label} 中（約 {size_gb([repo_id])} GB）")
 
 
 def missing_repos(model: str | None = None) -> list[str]:

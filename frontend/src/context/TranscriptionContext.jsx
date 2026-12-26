@@ -150,10 +150,10 @@ export const TranscriptionProvider = ({ children }) => {
             if (f.status !== 'batch_pending' || !f.sessionId) return f;
             const task = bySession.get(f.sessionId);
             if (!task || task.status === 'RETRIEVED') {
-              return { ...f, status: 'completed', statusText: `批次結果已儲存，可在 ${PAGES.history.name} 頁面下載` };
+              return { ...f, status: 'completed', statusText: `完成，到 ${PAGES.history.name} 下載` };
             }
             if (task.status === 'COMPLETED') {
-              return { ...f, statusText: `批次完成，請前往 ${PAGES.tasks.name} 頁面取回結果` };
+              return { ...f, statusText: `完成，到 ${PAGES.tasks.name} 取回` };
             }
             return f;
           });
@@ -224,14 +224,13 @@ export const TranscriptionProvider = ({ children }) => {
     message.success('已清除所有任務');
   }, [socketManager]);
 
-  // 取消單檔轉錄：後端設置取消旗標並 revoke，最終狀態由 WS 的 CANCELLED 訊息更新；
-  // 沒有取消時顯示的提示與檔案卡怎麼改見 utils/cancelOutcome.js
+  // 取消單檔轉錄：等回應時檔案卡是取消中，之後的提示與檔案卡怎麼改見 utils/cancelOutcome.js
   const cancelTranscription = useCallback(async (uid) => {
     const target = fileList.find((f) => f.uid === uid);
     if (!target || target.status !== 'processing') return;
 
     setFileList((current) =>
-      current.map((f) => (f.uid === uid ? { ...f, statusText: '正在取消...' } : f))
+      current.map((f) => (f.uid === uid ? { ...f, statusText: '取消中' } : f))
     );
     try {
       const { notice, apply } = await cancelFile(target, api);
@@ -246,7 +245,7 @@ export const TranscriptionProvider = ({ children }) => {
       setFileList((current) =>
         current.map((f) =>
           f.uid === uid && f.status === 'processing'
-            ? { ...f, statusText: '處理中...' }
+            ? { ...f, statusText: '處理中' }
             : f
         )
       );

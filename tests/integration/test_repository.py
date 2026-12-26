@@ -6,6 +6,7 @@
 使用 SQLite 測試資料庫（tests/conftest.py 的 test_engine），透過 db_session fixture 確保每個測試後回滾。
 """
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import pytest
@@ -41,16 +42,10 @@ def _create_transcription_log(db: Session, **kwargs) -> TranscriptionLog:
 
 
 @pytest.fixture
-def empty_db(tmp_path):
+def empty_db(own_database):
     """只給一個測試用的空資料庫：共用的測試資料庫留著別的測試 commit 的紀錄，算不出確切的統計。"""
-    from app.database.models import Base
-    from app.database.session import _create_engine
-
-    engine = _create_engine(f"sqlite:///{(tmp_path / 'stats.db').as_posix()}")
-    Base.metadata.create_all(bind=engine)
-    with sessionmaker(bind=engine)() as session:
+    with sessionmaker(bind=own_database)() as session:
         yield session
-    engine.dispose()
 
 
 # ─── ModelSettingsRepository ─────────────────────────────────────────────────
@@ -314,6 +309,7 @@ class TestTranscriptionLogRepositoryStaleSweep:
         assert stale.status == "FAILED"
         assert stale.error_message
         assert stale.completed_at is not None
+        assert stale.unseen is True  # 算還沒處理的失敗（#428）
 
     def test_recent_processing_untouched(self, db_session: Session):
         """未超過時限的 PROCESSING 紀錄不應被動到"""
@@ -385,25 +381,52 @@ class TestTranscriptionLogRepositoryStaleSweep:
         db_session.refresh(legacy)
         assert legacy.status == "FAILED"
 
-class TestTranscriptionLogRepositoryFinishing:
-    """任務收尾的條件式更新：已經結束的紀錄不再改寫；狀態一律從資料庫讀。"""
+
+class TestTranscriptionLogRepositoryCancelling:
+    """取消只改還沒結束的單檔任務；和任務自己記下結果的那一刻只有一邊成。狀態一律從資料庫讀。"""
 
     def setup_method(self):
         from app.repositories.transcription_log_repository import TranscriptionLogRepository
         self.repo = TranscriptionLogRepository()
 
-    def test_finished_record_is_not_overwritten(self, db_session: Session):
-        log = _create_transcription_log(db_session, status="CANCELLED")
+    @pytest.mark.parametrize("fields", [
+        {"status": "COMPLETED"}, {"status": "FAILED"}, {"status": "CANCELLED"},
+        {"status": "PROCESSING", "is_batch": True},  # 批次的檔案不能單獨取消
+    ], ids=["completed", "failed", "cancelled", "file-of-a-batch"])
+    def test_a_finished_task_or_a_file_of_a_batch_is_left_alone(self, db_session: Session, fields):
+        log = _create_transcription_log(db_session, **fields)
 
-        assert self.repo.update_log_if_unfinished(
-            db_session, log.task_uuid, {"status": "COMPLETED"}) is False
-        assert self.repo.current_status(db_session, log.task_uuid) == "CANCELLED"
+        assert self.repo.cancel(db_session, log.task_uuid) == []
+        assert self.repo.current_status(db_session, log.task_uuid) == fields["status"]
 
     def test_status_is_read_from_the_database_not_the_session(
             self, db_session: Session, test_engine):
         # 任務的 session 已經載入這筆紀錄；取消端點用另一個 session 把它改成已取消
         log = _create_transcription_log(db_session, status="PROCESSING")
         with sessionmaker(bind=test_engine)() as endpoint:
-            assert self.repo.mark_cancelled_if_unfinished(endpoint, log.task_uuid)
+            assert self.repo.cancel(endpoint, log.task_uuid)
 
         assert self.repo.current_status(db_session, log.task_uuid) == "CANCELLED"
+
+    @pytest.mark.parametrize("saved", [True, False], ids=["saved", "rolled-back"])
+    def test_a_cancel_waits_for_the_completion_that_is_being_saved(
+            self, db_session: Session, test_engine, saved):
+        """任務正在存完成的結果、還沒提交時按下取消：等它存好，就來不及取消了；存不進去退回時，取消照樣算數"""
+        log = _create_transcription_log(db_session, status="PROCESSING")
+        assert self.repo.update_log_unless_cancelled(
+            db_session, log.task_uuid, {"status": "COMPLETED"}, commit=False)
+
+        def cancel() -> list:
+            with sessionmaker(bind=test_engine)() as endpoint:
+                return self.repo.cancel(endpoint, log.task_uuid)
+
+        with ThreadPoolExecutor(1) as endpoint_thread:
+            pressed = endpoint_thread.submit(cancel)
+            if saved:
+                db_session.commit()
+            else:
+                db_session.rollback()
+            cancelled = pressed.result(timeout=30)
+
+        assert bool(cancelled) is not saved
+        assert self.repo.current_status(db_session, log.task_uuid) == ("COMPLETED" if saved else "CANCELLED")

@@ -75,6 +75,20 @@ class TestEachModelInItsOwnProcess:
         assert here.names == []
 
 
+class TestStatusTexts:
+    def test_status_says_what_it_is_doing_and_the_log_names_the_models(self, monkeypatch, audio, app_log):
+        # 畫面只寫現在在做什麼、轉到哪裡，用了哪個模型在日誌（#420）
+        fake.install(monkeypatch, gpus=0)
+        run_here(monkeypatch)
+        reports: list[str] = []
+
+        transcribe(audio, reports=reports)
+
+        assert reports == ["準備音檔中", "轉錄中", "轉錄中 0/1 分鐘", "強制對齊中", "強制對齊中 1/1"]
+        assert "開始用 MOSS 轉錄與分離說話者" in app_log
+        assert "開始用 Qwen3-ForcedAligner 強制對齊 1 個片段" in app_log
+
+
 class TestPriorityIsLoweredAfterLoading:
     """跑模型的行程載入完模型才調低優先順序（#404）：MOSS 在讀整段錄音（prepare_inputs）之前，強制對齊在第一個片段之前。"""
 
@@ -106,7 +120,7 @@ def fail_with(error: BaseException):
 
 
 class TestWhenTheAlignerProcessDoesNotFinish:
-    def test_a_failed_aligner_leaves_the_segments_with_their_own_times(self, monkeypatch, audio):
+    def test_a_failed_aligner_leaves_the_segments_with_their_own_times(self, monkeypatch, audio, app_log):
         # 照現在：強制對齊整個失敗時不讓任務失敗，片段沒有逐字時間，進度寫出來
         fake.install(monkeypatch, gpus=0)
         run_here(monkeypatch, instead={"強制對齊": fail_with(TaskFailedError(
@@ -116,7 +130,8 @@ class TestWhenTheAlignerProcessDoesNotFinish:
         result = transcribe(audio, reports=reports)
 
         assert result["success"] and result["segments"][0]["words"] is None
-        assert "本機模型：強制對齊不可用，改以片段為單位輸出（詳見日誌）" in reports
+        assert "強制對齊失敗，改用片段時間" in reports
+        assert any("跑強制對齊的行程沒有傳回結果就結束了" in line for line in app_log)  # 原因在日誌
 
     def test_cancelling_during_alignment_is_passed_on(self, monkeypatch, audio):
         fake.install(monkeypatch, gpus=0)
@@ -196,10 +211,10 @@ class TestLowMemoryNotice:
         result = transcribe_on(screen, audio)
 
         assert result["success"] and result["segments"][0]["words"]  # 照樣轉完
-        assert screen.reports[0] == ("本機模型：準備音訊...", None)
+        assert screen.reports[0] == ("準備音檔中", None)
         # 強制對齊的行程送回來的進度（「強制對齊中 1/1」）也帶著
-        notices = screen.notices_from("本機模型：MOSS 轉錄與說話者分離中...")
-        assert "本機模型：強制對齊中 1/1..." in [text for text, _ in screen.reports]
+        notices = screen.notices_from("轉錄中")
+        assert "強制對齊中 1/1" in [text for text, _ in screen.reports]
         assert notices == [LOW_MEMORY_NOTICE] * len(notices)
         # 這一段結束就拿掉：分段轉錄的下一段、對齊各段的說話者都不帶
         assert screen.notice is None
@@ -264,5 +279,5 @@ class TestLowMemoryNotice:
         with pytest.raises(type(error)):
             transcribe_on(screen, audio)
 
-        assert screen.notices_from("本機模型：MOSS 轉錄與說話者分離中...")[0] == LOW_MEMORY_NOTICE
+        assert screen.notices_from("轉錄中")[0] == LOW_MEMORY_NOTICE
         assert screen.notice is None

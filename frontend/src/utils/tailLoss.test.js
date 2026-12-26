@@ -28,7 +28,7 @@ describe('轉錄結果可能掉尾：寫出從哪裡起可能沒有轉錄到（#
 describe('完成的檔案卡記下可能掉尾的起點', () => {
   const file = { uid: 'f1', name: 'meeting.wav', status: 'processing' };
   const completed = (result) => ({
-    task_uuid: 'task-1', status_code: TASK_STATUS.COMPLETED, status_text: '任務完成', result,
+    task_uuid: 'task-1', status_code: TASK_STATUS.COMPLETED, status_text: '完成', result,
   });
 
   it('完成的結果帶著起點時記下來', () => {

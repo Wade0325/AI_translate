@@ -55,6 +55,39 @@ def test_standalone_app_writes_its_log_into_the_data_folder(tmp_path):
     assert str(Path.home()) not in text
 
 
+def test_the_console_leaves_out_the_question_the_page_repeats_every_second(tmp_path):
+    """另開一個行程，和啟動器一樣讓 uvicorn 載入 app：畫面每秒問一次現在的狀況（#428），成功的那一行不印在主控台；失敗的、
+    別的請求照印。"""
+    probe = textwrap.dedent("""
+        import threading, time
+        import httpx, uvicorn
+
+        server = uvicorn.Server(uvicorn.Config("main:app", host="127.0.0.1", port=0))
+        running = threading.Thread(target=server.run)
+        running.start()
+        while not server.started:
+            assert running.is_alive(), "伺服器沒有起來"
+            time.sleep(0.01)
+        [listening] = server.servers[0].sockets
+        with httpx.Client(base_url=f"http://127.0.0.1:{listening.getsockname()[1]}/api/v1", trust_env=False) as page:
+            page.get("/tasks")
+            page.get("/tasks", params={"again": 1})
+            page.get("/tasks", headers={"Host": "elsewhere.example"})  # 免安裝模式不收別的 Host
+            page.get("/version")
+        server.should_exit = True
+    """)
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "APP_MODE": "standalone",
+           "AIT_DATA_DIR": str(tmp_path / "data")}
+    env.pop("DATABASE_URL", None)
+    result = subprocess.run(
+        [sys.executable, "-c", probe], cwd=BACKEND_DIR, capture_output=True,
+        text=True, encoding="utf-8", errors="replace", timeout=120, env=env)
+
+    assert result.returncode == 0, result.stderr
+    assert re.findall(r'"GET (\S+) HTTP/1.1" (\d+)', result.stdout) == [
+        ("/api/v1/tasks", "400"), ("/api/v1/version", "200")]
+
+
 @pytest.fixture
 def api(api, fake):
     return api
@@ -103,7 +136,7 @@ def test_failed_task_is_logged_without_the_name(api, in_process_run_mode, log_fi
 
 def test_batch_is_logged_without_the_name_prompt_or_transcript(
         api, fake, in_process_run_mode, log_file, google_key, quick_transient_retries, monkeypatch):
-    # 批次的進度訊息帶著檔名（畫面要顯示），只是不寫進 log；上傳遇到暫時錯誤的重試也一樣
+    # 上傳遇到暫時錯誤的重試寫第幾個檔案，不寫檔名
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     monkeypatch.setattr(batch_core, "FIRST_POLL_SECONDS", 0.01)
     fake.script = [[(0.2, 1.5, 0, SPOKEN)]]
@@ -117,7 +150,6 @@ def test_batch_is_logged_without_the_name_prompt_or_transcript(
         messages = receive_until(ws, TaskStatus.BATCH_COMPLETED)
     wait_until(lambda: not in_process_run_mode.is_alive(messages[-1]["task_uuid"]))
 
-    assert any(NAME in m["status_text"] for m in messages)  # 畫面上照樣看得到檔名
     log = log_file()
     assert "遇到暫時錯誤" in log
     assert "batch-log-file" in log

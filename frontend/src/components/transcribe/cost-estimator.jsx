@@ -119,7 +119,7 @@ export function CostEstimator({
                     icon={isSubmitting ? <LoadingOutlined /> : <Sparkles size={14} />}
                     style={{ flexShrink: 0 }}
                 >
-                    {isSubmitting ? "Processing..." : START_LABEL}
+                    {isSubmitting ? "處理中" : START_LABEL}
                     {!isSubmitting && <ArrowRight size={14} />}
                 </Button>
             </ReasonTooltip>

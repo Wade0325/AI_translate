@@ -2,7 +2,7 @@
 
 - 派送與撤銷：Celery（Docker 模式的 gevent worker、主機端 GPU worker 的 ``local_asr`` 佇列）
 - 狀態廣播：Redis pub/sub 的 ``transcription_updates`` 頻道，訂閱端斷線時指數退避重連
-- 取消旗標與任務登記：存 Redis，橫跨 FastAPI、gevent worker 與主機端 solo GPU worker
+- 取消旗標：存 Redis，橫跨 FastAPI、gevent worker 與主機端 solo GPU worker
   三個行程共享；TTL 大於 celery visibility_timeout
 
 Celery 專用的部分只留在這個轉接器裡；celery 在派送時才 import。
@@ -17,15 +17,13 @@ from typing import Any, AsyncIterator, Callable, Optional
 
 import redis
 
-from app.runtime.run_mode import RegisteredTask
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 CHANNEL = "transcription_updates"
 
-_CANCEL_KEY = "transcription:cancel:{file_uid}"
-_TASK_ID_KEY = "transcription:task_id:{file_uid}"
+_CANCEL_KEY = "transcription:cancel:{task_id}"
 # 比 celery visibility_timeout（12h）長，確保被重派的任務啟動時旗標仍在
 _TTL_SECONDS = 24 * 60 * 60
 
@@ -38,7 +36,7 @@ class CeleryRedisRunMode:
     def __init__(self, client: Any, async_client_factory: Callable[[], Any]):
         """
         Args:
-            client: 同步 Redis 用戶端（旗標、登記、發布）。
+            client: 同步 Redis 用戶端（旗標、發布）。
             async_client_factory: 建立 ``decode_responses=True`` 的 asyncio Redis 用戶端，
                 每次（重）連線呼叫一次。
         """
@@ -155,55 +153,22 @@ class CeleryRedisRunMode:
             await asyncio.sleep(delay)
             delay = min(delay * 2, _RECONNECT_MAX_DELAY)
 
-    # ── 取消旗標與任務登記 ────────────────────────────────────────
-    def request_cancel(self, file_uid: str) -> None:
+    # ── 取消旗標 ──────────────────────────────────────────────────
+    def request_cancel(self, task_id: str) -> None:
         self._redis.set(
-            _CANCEL_KEY.format(file_uid=file_uid), "1", ex=_TTL_SECONDS)
+            _CANCEL_KEY.format(task_id=task_id), "1", ex=_TTL_SECONDS)
 
-    def is_cancel_requested(self, file_uid: str) -> bool:
+    def is_cancel_requested(self, task_id: str) -> bool:
         try:
-            return self._redis.exists(_CANCEL_KEY.format(file_uid=file_uid)) > 0
+            return self._redis.exists(_CANCEL_KEY.format(task_id=task_id)) > 0
         except redis.RedisError:
             # 查不到 Redis 時寧可讓任務繼續，也不要誤取消
             return False
 
-    def clear_cancel(self, file_uid: str) -> None:
-        self._redis.delete(_CANCEL_KEY.format(file_uid=file_uid))
-
-    def register_task(self, file_uid: str, task_id: str, *, can_terminate: bool) -> None:
-        value = json.dumps({"task_id": task_id, "can_terminate": can_terminate})
-        self._redis.set(_TASK_ID_KEY.format(file_uid=file_uid), value, ex=_TTL_SECONDS)
-
-    def registered_task(self, file_uid: str) -> Optional[RegisteredTask]:
-        return _registration(self._redis.get(_TASK_ID_KEY.format(file_uid=file_uid)))
-
-    def task_ended(self, file_uid: str, task_id: str) -> None:
-        key = _TASK_ID_KEY.format(file_uid=file_uid)
-
-        def clear(pipe) -> None:
-            # WATCH 著登記：比對與刪除之間被改掉（新任務剛登記）時整段重來
-            registered = _registration(pipe.get(key))
-            if registered is not None and registered.task_id != task_id:
-                return
-            pipe.multi()
-            pipe.delete(key, _CANCEL_KEY.format(file_uid=file_uid))
-
-        self._redis.transaction(clear, key)
+    def clear_cancel(self, task_id: str) -> None:
+        self._redis.delete(_CANCEL_KEY.format(task_id=task_id))
 
     # ── 生命週期 ──────────────────────────────────────────────────
     def close(self) -> None:
         with suppress(Exception):
             self._redis.close()
-
-
-def _registration(value: Optional[bytes]) -> Optional[RegisteredTask]:
-    """Redis 裡的任務登記；升級前登記的只有 task_id（不能強制終止）。"""
-    if not value:
-        return None
-    try:
-        data = json.loads(value)
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        return RegisteredTask(value.decode(), can_terminate=False)
-    return RegisteredTask(str(data["task_id"]), bool(data.get("can_terminate")))

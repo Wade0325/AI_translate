@@ -41,7 +41,7 @@ def transcribe_audio(
     # （缺權重、金鑰無效、選的裝置用不了）都在這裡以明確訊息失敗，不必等去靜音跑完
     adapter = open_provider(params.provider, params.model, params.api_keys, params.device)
     try:
-        progress.report("正在初始化模型...")
+        progress.report("準備中")
         logger.info(f"Starting transcription. Task ID : {task_uuid}")
         return _transcribe_speech_view(adapter, params, task_uuid, audio, progress,
                                        prompt or task_prompt(params))
@@ -73,7 +73,7 @@ def _transcribe_speech_view(
     # 暫存檔寫到那裡就清不掉
     temp_dir = get_settings().temp_uploads_path
     original_filename = params.original_filename or audio.name
-    progress.report("分析靜音位置...")
+    progress.report("分析靜音中")
     capabilities = adapter.capabilities()[params.model]
     view = speech_view(
         audio,

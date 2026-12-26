@@ -18,8 +18,8 @@ from app.core.task_status import TaskStatus
 from app.utils.binaries import ffprobe_bin
 from tests.support.fake_provider import FAKE_MODEL
 from tests.support.synthetic_video import synthetic_video, tagged_audio
-from tests.support.task_api import file_results, receive_until, task_record
-from tests.support.waiting import TIMEOUT, wait_until
+from tests.support.task_api import dispatched, file_results, receive_until, task_record
+from tests.support.waiting import TIMEOUT
 
 LINES = [(0.2, 1.5, 0, "おはよう。")]
 
@@ -89,8 +89,7 @@ def test_a_waiting_task_has_both_times_and_keeps_them_when_its_turn_comes(
         ahead.send_json({**request, **upload_file(api, tagged_audio(tmp_path / "ahead.wav", {}))})
         assert fake.started.wait(TIMEOUT)
         ws.send_json(request)
-        wait_until(lambda: in_process_run_mode.registered_task("uid-waiting") is not None)
-        waiting = in_process_run_mode.registered_task("uid-waiting").task_id
+        waiting = dispatched(ws)
         recorded = (datetime(2025, 3, 14, 2, 0, tzinfo=timezone.utc),
                     datetime(2025, 3, 20, 8, 15, 30, 250000, tzinfo=timezone.utc))
         assert times(TaskStatus.QUEUED) == recorded

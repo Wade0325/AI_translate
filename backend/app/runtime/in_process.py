@@ -3,7 +3,7 @@
 - 派送：:class:`~app.runtime.executor.LocalExecutor` 的執行緒池取代 Celery worker
 - 狀態廣播：行程內 bus，worker 執行緒的訊息經 ``call_soon_threadsafe`` 丟進
   每個訂閱者 event loop 的 :class:`asyncio.Queue`，取代 Redis pub/sub
-- 取消旗標與任務登記：記憶體 + Lock；全部在同一行程內，行程生命週期即旗標生命週期
+- 取消旗標：記憶體 + Lock；全部在同一行程內，行程生命週期即旗標生命週期
 
 不 import celery / redis / gevent，免安裝版因此不需要這些套件。
 """
@@ -17,7 +17,6 @@ import uuid
 from typing import AsyncIterator, Optional
 
 from app.runtime.executor import LocalExecutor
-from app.runtime.run_mode import RegisteredTask
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -28,7 +27,6 @@ class InProcessRunMode:
         self._executor = LocalExecutor(concurrency)
         self._lock = threading.Lock()
         self._cancel_flags: set[str] = set()
-        self._tasks: dict[str, RegisteredTask] = {}
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = []
 
     # ── 派送與控制 ────────────────────────────────────────────────
@@ -119,34 +117,18 @@ class InProcessRunMode:
             with self._lock:
                 self._subscribers.remove(subscriber)
 
-    # ── 取消旗標與任務登記 ────────────────────────────────────────
-    def request_cancel(self, file_uid: str) -> None:
+    # ── 取消旗標 ──────────────────────────────────────────────────
+    def request_cancel(self, task_id: str) -> None:
         with self._lock:
-            self._cancel_flags.add(file_uid)
+            self._cancel_flags.add(task_id)
 
-    def is_cancel_requested(self, file_uid: str) -> bool:
+    def is_cancel_requested(self, task_id: str) -> bool:
         with self._lock:
-            return file_uid in self._cancel_flags
+            return task_id in self._cancel_flags
 
-    def clear_cancel(self, file_uid: str) -> None:
+    def clear_cancel(self, task_id: str) -> None:
         with self._lock:
-            self._cancel_flags.discard(file_uid)
-
-    def register_task(self, file_uid: str, task_id: str, *, can_terminate: bool) -> None:
-        with self._lock:
-            self._tasks[file_uid] = RegisteredTask(task_id, can_terminate)
-
-    def registered_task(self, file_uid: str) -> Optional[RegisteredTask]:
-        with self._lock:
-            return self._tasks.get(file_uid)
-
-    def task_ended(self, file_uid: str, task_id: str) -> None:
-        with self._lock:
-            registered = self._tasks.get(file_uid)
-            if registered is not None and registered.task_id != task_id:
-                return
-            self._tasks.pop(file_uid, None)
-            self._cancel_flags.discard(file_uid)
+            self._cancel_flags.discard(task_id)
 
     # ── 生命週期 ──────────────────────────────────────────────────
     def close(self, wait: bool = False) -> None:

@@ -159,6 +159,17 @@ def test_single_file_completes_and_its_remote_file_is_deleted(api, in_process_ru
     assert genai.stored == {}  # 任務結束時刪掉上傳到 Gemini 的檔案
 
 
+def test_status_tells_uploading_from_waiting_for_gemini(api, in_process_run_mode, genai):
+    # 使用者分得出音檔正在上傳，還是已經送到、正在等 Gemini（#420）
+    genai.replies = [Reply(text="[00:01.00]おはよう。")]
+
+    messages = transcribe(api, in_process_run_mode, "gemini-single-status.wav")
+
+    assert messages[-1]["status_code"] == TaskStatus.COMPLETED
+    texts = [m["status_text"] for m in messages]
+    assert [text for text in texts if "Gemini" in text] == ["上傳到 Gemini 中", "Gemini 處理中"]
+
+
 def test_gemini_gets_neither_the_original_filename_nor_does_the_log(
         api, in_process_run_mode, genai, log_file):
     # 原檔名只留在任務紀錄：上傳到 Gemini 的檔案名稱由磁碟上的隨機名稱衍生，日誌檔也不寫（#231 Q5）
@@ -174,7 +185,8 @@ def test_gemini_gets_neither_the_original_filename_nor_does_the_log(
     assert genai.display_names
     assert not any("王小明" in (name or "") for name in genai.display_names)
     assert "王小明" not in log_file()
-    assert history(api, "王小明")["original_filename"] == "王小明的會議.wav"
+    recorded = api.get(f"/api/v1/history/{end['task_uuid']}").json()
+    assert recorded["original_filename"] == "王小明的會議.wav"
 
 
 def test_single_file_stores_segments_labelled_like_the_local_provider(api, in_process_run_mode, genai):
@@ -542,7 +554,7 @@ def test_speaker_numbers_follow_the_voice_across_chunks(
                for prompt in genai.prompts)
     assert speakers(api, end["task_uuid"]) == [
         ("S0", "おはよう。"), ("S1", "こんにちは。"), ("S1", "はい。"), ("S0", "またね。")]
-    assert "對齊各段的說話者..." in [m["status_text"] for m in messages]
+    assert "對齊說話者中" in [m["status_text"] for m in messages]
     assert embedder.opened == 1
     # 取嵌入的窗：沒寫結束時間的片段到下一個片段的開始，各段最後一個片段到 Gemini 寫的結束
     assert [spans for _, spans in embedder.calls] == [
@@ -552,7 +564,7 @@ def test_speaker_numbers_follow_the_voice_across_chunks(
 def test_without_the_embedder_later_chunks_get_new_numbers(
         api, in_process_run_mode, genai, embedder, two_chunks):
     # 說話者嵌入用不了（例如下載不到權重）：任務照樣完成，後一段的人都用新的編號，不沿用前一段的 S0、S1，
-    # 狀態說明寫明沒有對齊（和本機一樣，#93 第 1 題）
+    # 狀態寫明對齊失敗（和本機一樣，#93 第 1 題）
     embedder.open_error = OSError("連不上 Hugging Face")
 
     messages = transcribe_two_speakers(api, in_process_run_mode, genai, "gemini-chunks-no-embedder.wav")
@@ -561,18 +573,17 @@ def test_without_the_embedder_later_chunks_get_new_numbers(
     assert end["status_code"] == TaskStatus.COMPLETED
     assert speakers(api, end["task_uuid"]) == [
         ("S0", "おはよう。"), ("S1", "こんにちは。"), ("S2", "はい。"), ("S3", "またね。")]
-    assert ("說話者嵌入用不了：各段的說話者編號沒有對齊，後面的段改用新的編號"
-            in [m["status_text"] for m in messages])
+    assert "說話者對齊失敗" in [m["status_text"] for m in messages]
 
 
 def test_first_use_of_the_embedder_is_shown(api, in_process_run_mode, genai, embedder, two_chunks):
     # 建立說話者嵌入時回報的進度（例如第一次用時下載權重）照樣廣播給畫面
-    embedder.notice = "第一次對齊說話者：下載權重..."
+    embedder.notice = "下載 CAM++ 中（約 30 MB）"
 
     messages = transcribe_two_speakers(api, in_process_run_mode, genai, "gemini-chunks-first-use.wav")
 
     assert messages[-1]["status_code"] == TaskStatus.COMPLETED
-    assert "第一次對齊說話者：下載權重..." in [m["status_text"] for m in messages]
+    assert "下載 CAM++ 中（約 30 MB）" in [m["status_text"] for m in messages]
 
 
 def test_audio_sent_in_one_request_needs_no_embedder(api, in_process_run_mode, genai, embedder):

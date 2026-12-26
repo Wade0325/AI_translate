@@ -1,18 +1,29 @@
 import uuid
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional, Tuple
-from sqlalchemy import func
+from typing import Dict, Any, List, Literal, NamedTuple, Optional, Tuple
+from sqlalchemy import ColumnElement, Row, and_, func, null, or_, select, true, union_all, update
 from sqlalchemy.orm import Session
+from app.core.batch_state import IN_PROGRESS
 from app.core.error_codes import ErrorCode
 from app.core.task_status import UNFINISHED, TaskStatus
-from app.database.models import TranscriptionLog
+from app.database.models import BatchFile, BatchJob, TranscriptionLog
 from app.utils.identifiers import coerce_uuid
 
 
+class Current(NamedTuple):
+    """現在的狀況（:meth:`TranscriptionLogRepository.current`），都是同一刻的。"""
+
+    tasks: List[Row]
+    """還沒結束的單檔任務，以及還沒處理的失敗（批次的檔案也在內），照送出的先後。"""
+    batch_files: Dict[str, List[Row]]
+    """還在進行的每個批次，以及它的每個檔案，照在批次裡的順序。舊版留下的批次讀不出檔案時是空的。"""
+    unseen_completed: int
+    """轉好了還沒看過的有幾個，批次的檔案也算。"""
+
+
 class TranscriptionLogRepository:
-    """
-    用於處理 transcription_logs 資料表資料庫操作的 Repository。
-    """
+    """讀寫任務紀錄（``transcription_logs``）。現在的狀況（:meth:`current`）另外讀批次的兩張表（``batch_jobs``、
+    ``batch_files``）：任務與批次要是同一刻的。"""
 
     @staticmethod
     def _coerce_task_uuid(task_uuid) -> Optional[uuid.UUID]:
@@ -102,6 +113,111 @@ class TranscriptionLogRepository:
         )
         return [(row.task_uuid, row.upload_filename) for row in rows]
 
+    def current(self, db: Session) -> Current:
+        """現在的狀況：還沒結束的單檔任務、還沒處理的失敗、還在進行的批次裡的每個檔案，以及轉好了還沒看過的有幾個。
+
+        同一句 SQL 讀，剛結束的任務才不會兩邊都有、或兩邊都沒有。畫面每秒問一次：只讀用得到的欄位，不碰轉錄結果與
+        提示詞這些大的。
+        """
+        log, job, file = TranscriptionLog, BatchJob, BatchFile
+        counted = (select(func.count().label("unseen_completed"))
+                   .where(log.unseen.is_(True), log.status == TaskStatus.COMPLETED).subquery())
+        recorded = (log.error_code, log.error_message, log.provider, log.model_used, log.request_timestamp,
+                    log.completed_at)
+        # 批次開始之後、輪到檔案之前，檔案還沒有任務紀錄：狀態看它在批次裡的列
+        batch_files = (
+            select(job.batch_id.label("batch_in_progress"), file.seq, file.request_index, file.task_uuid,
+                   file.file_uid, file.batch_id, file.original_filename,
+                   func.coalesce(log.status, file.status).label("status"), *recorded)
+            .select_from(job)
+            .outerjoin(file, file.batch_id == job.batch_id)
+            .outerjoin(log, log.task_uuid == file.task_uuid)
+            .where(job.status.in_(IN_PROGRESS)))
+        tasks = (
+            select(null(), null(), null(), log.task_uuid, log.file_uid, log.batch_id, log.original_filename,
+                   log.status, *recorded)
+            .where(or_(and_(log.is_batch.isnot(True), log.status.in_(UNFINISHED)),
+                       and_(log.unseen.is_(True), log.status == TaskStatus.FAILED))))
+        listed = union_all(batch_files, tasks).subquery()
+        rows = db.execute(
+            select(counted, listed)
+            # 什麼都沒有時照樣有一列，只有數字
+            .select_from(counted.outerjoin(listed, true()))
+            .order_by(listed.c.seq, listed.c.request_timestamp)).all()
+
+        now = Current(tasks=[], batch_files={}, unseen_completed=rows[0].unseen_completed)
+        for row in rows:
+            group = (now.tasks if row.batch_in_progress is None
+                     else now.batch_files.setdefault(row.batch_in_progress, []))
+            if row.task_uuid is not None:
+                group.append(row)
+        return now
+
+    def latest_single_task(self, db: Session, file_uid: str) -> Optional[uuid.UUID]:
+        """這個檔案最近一次送出的單檔任務；沒有送出過時是 None。"""
+        return (
+            db.query(TranscriptionLog.task_uuid)
+            .filter(TranscriptionLog.file_uid == file_uid, TranscriptionLog.is_batch.isnot(True))
+            .order_by(TranscriptionLog.request_timestamp.desc())
+            .limit(1)
+            .scalar()
+        )
+
+    def cancel(self, db: Session, task_uuid) -> List[Row]:
+        """這個單檔任務還沒結束（排隊中或處理中）時記成已取消，回傳它，停下它要用的欄位都在；已經結束的不動，回空的。
+
+        判斷與改寫是同一句 SQL：任務同時記下結果時只有一邊成，先記下完成或失敗的就來不及取消了。
+        """
+        return self._cancel(db, TranscriptionLog.task_uuid == self._coerce_task_uuid(task_uuid),
+                            TranscriptionLog.status.in_(UNFINISHED))
+
+    def cancel_queued(self, db: Session) -> List[Row]:
+        """還在排隊的單檔任務都記成已取消，回傳它們（和 :meth:`cancel` 一樣）。
+
+        同一句 SQL 一次記完：一個一個記的話，前面的剛好轉完時，還沒記到的那一個會開始。
+        """
+        return self._cancel(db, TranscriptionLog.status == TaskStatus.QUEUED)
+
+    @staticmethod
+    def _cancel(db: Session, *conditions: ColumnElement[bool]) -> List[Row]:
+        log = TranscriptionLog
+        cancelled = db.execute(
+            update(log)
+            .where(log.is_batch.isnot(True), *conditions)
+            .values(status=TaskStatus.CANCELLED, error_message="使用者取消任務", completed_at=datetime.now())
+            # 沒有開始轉錄的時間（started_at）的，取消時還在排隊
+            .returning(log.task_uuid, log.file_uid, log.upload_filename, log.provider, log.model_used,
+                       log.started_at)
+            .execution_options(synchronize_session=False)).all()
+        db.commit()
+        return list(cancelled)
+
+    @staticmethod
+    def finished_fields(status: Literal[TaskStatus.COMPLETED, TaskStatus.FAILED]) -> Dict[str, Any]:
+        """任務完成或失敗時一起寫的欄位：狀態、結束的時間，以及還沒看過（失敗的是還沒處理）。
+
+        記下完成或失敗的地方都從這裡拿：少了 ``unseen``，那個任務不會出現在現在的狀況裡（:meth:`current`）。取消的不必看過，
+        不用這個。
+        """
+        return {"status": status, "unseen": True, "completed_at": datetime.now()}
+
+    def mark_seen(self, db: Session) -> int:
+        """轉好了還沒看過的都記成看過，回傳有幾個。"""
+        seen = db.query(TranscriptionLog).filter(
+            TranscriptionLog.unseen.is_(True), TranscriptionLog.status == TaskStatus.COMPLETED,
+        ).update({TranscriptionLog.unseen: False}, synchronize_session=False)
+        db.commit()
+        return seen
+
+    def dismiss_failed(self, db: Session, task_uuid) -> bool:
+        """移除一個失敗：記成處理過了，紀錄照樣留著。已經處理過的照樣回 True，不是失敗的（或沒有紀錄）回 False。"""
+        dismissed = db.query(TranscriptionLog).filter(
+            TranscriptionLog.task_uuid == self._coerce_task_uuid(task_uuid),
+            TranscriptionLog.status == TaskStatus.FAILED,
+        ).update({TranscriptionLog.unseen: False}, synchronize_session=False)
+        db.commit()
+        return bool(dismissed)
+
     def get(self, db: Session, task_uuid) -> Optional[TranscriptionLog]:
         uuid_val = self._coerce_task_uuid(task_uuid)
         if uuid_val is None:
@@ -147,41 +263,6 @@ class TranscriptionLogRepository:
             db.commit()
         return bool(updated)
 
-    def update_log_if_unfinished(
-        self, db: Session, task_uuid, update_data: Dict[str, Any]
-    ) -> bool:
-        """僅當任務還沒結束（排隊中或處理中）時更新，回傳是否有更新。
-
-        已經結束的紀錄不再改寫：例如取消端點已經記成 CANCELLED，任務之後才跑完，
-        不能把它蓋回 COMPLETED。
-        """
-        uuid_val = self._coerce_task_uuid(task_uuid)
-        if uuid_val is None:
-            return False
-        updated = (
-            db.query(TranscriptionLog)
-            .filter(
-                TranscriptionLog.task_uuid == uuid_val,
-                TranscriptionLog.status.in_(UNFINISHED),
-            )
-            .update(update_data, synchronize_session=False)
-        )
-        if updated:
-            db.commit()
-        return bool(updated)
-
-    def mark_cancelled_if_unfinished(self, db: Session, task_uuid) -> bool:
-        """僅當任務還沒結束（排隊中或處理中）時標記為 CANCELLED，回傳是否有更新。
-
-        供取消端點使用：被 revoke/terminate 掉的任務不會再回報狀態，
-        由端點直接補寫；條件式更新避免與剛完成的任務競爭時覆寫結果。
-        """
-        return self.update_log_if_unfinished(db, task_uuid, {
-            "status": TaskStatus.CANCELLED,
-            "error_message": "使用者取消任務",
-            "completed_at": datetime.now(),
-        })
-
     def mark_stale_processing_failed(self, db: Session, max_age_hours: int) -> int:
         """把開始轉錄超過 max_age_hours、還卡在 PROCESSING 的單檔紀錄標記為 FAILED，回傳筆數。
 
@@ -200,10 +281,9 @@ class TranscriptionLogRepository:
             )
             .update(
                 {
-                    TranscriptionLog.status: TaskStatus.FAILED,
-                    TranscriptionLog.error_code: ErrorCode.INTERRUPTED,
-                    TranscriptionLog.error_message: detail,
-                    TranscriptionLog.completed_at: datetime.now(),
+                    **self.finished_fields(TaskStatus.FAILED),
+                    "error_code": ErrorCode.INTERRUPTED,
+                    "error_message": detail,
                 },
                 synchronize_session=False,
             )

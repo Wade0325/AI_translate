@@ -24,7 +24,8 @@ WORDS = [{"text": "おはよう。", "start_time": 0.1, "end_time": 1.2}]
 
 PROMPT_TOKENS = 100
 GENERATED_TOKENS = 300
-"""假的 MOSS 生成幾個 token：超過 256 個，生成中看閒置顯存的那一步（``moss._IdleVramRelease``）才會到。"""
+"""假的 MOSS 生成幾個 token：超過 256 個，生成中看閒置顯存（``moss._IdleVramRelease``）與回報轉到第幾分鐘的那一步
+才會到。"""
 
 
 class Dtype:
@@ -242,9 +243,13 @@ def _moss_package(calls: LocalModelCalls, autocast: list) -> dict[str, types.Mod
         def eval(self) -> Model:
             return self
 
-        def generate(self, *, stopping_criteria: Any, **kwargs: Any) -> list[_Sequence]:
+        def generate(self, *, stopping_criteria: Any, streamer: Any = None, **kwargs: Any) -> list[_Sequence]:
             calls.generated_under = autocast[-1] if autocast else None
-            for _ in range(GENERATED_TOKENS):
+            if streamer is not None:
+                streamer.put(list(range(PROMPT_TOKENS)))
+            for token in range(PROMPT_TOKENS, PROMPT_TOKENS + GENERATED_TOKENS):
+                if streamer is not None:
+                    streamer.put([token])
                 for criterion in stopping_criteria:
                     criterion(None, None)
             return [_Sequence(list(range(PROMPT_TOKENS + GENERATED_TOKENS)))]

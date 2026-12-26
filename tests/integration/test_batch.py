@@ -7,6 +7,7 @@
 保留音檔、暫存資料夾裡還留著哪些檔案、假供應商收到了什麼，以及批次存進資料庫的樣子。
 """
 import json
+import re
 import threading
 from contextlib import ExitStack
 from dataclasses import replace
@@ -15,8 +16,7 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.batch import NOT_SUBMITTED, REATTACHED_TEXT, SUBMITTED_TEXT, SUBMITTING_TEXT
-from app.api.batch import QUEUED_TEXT as BATCH_QUEUED_TEXT
+from app.api.batch import NOT_SUBMITTED
 from app.api.transcription import SUBMISSION_FAILED_TEXT, TASK_GONE
 from app.core.default_prompt import build_prompt
 from app.core.error_codes import ErrorCode
@@ -202,6 +202,26 @@ def test_each_of_three_files_has_segments_pricing_and_broadcasts(api, in_process
         assert saved["service_tier_used"] == "batch"
         assert saved["audio_duration_seconds"] == pytest.approx(12.0, abs=0.1)
     assert codes(messages)[-1] == TaskStatus.BATCH_COMPLETED
+
+
+def test_status_says_only_what_each_step_is_doing(
+        api, in_process_run_mode, batch_fake, quick_polls, app_log):
+    # 送給畫面的文字（#420）：只寫現在在做什麼，後面接第幾個檔案；不寫檔名。供應商回報的狀態、等了多久、共花了多久
+    # 只在日誌
+    batch_fake.script = [[(0.2, 1.5, 0, "一つ目。")], [(0.2, 1.5, 1, "二つ目。")]]
+    batch_fake.batch_polls = ["RUNNING"]
+
+    messages = run_batch(api, in_process_run_mode, "batch-statuses", NAMES[:2])
+
+    assert [m["status_text"] for m in messages if not m.get("file_uid")] == [
+        "準備中", "等待批次結果", "假供應商 處理中", "整理結果中", "完成"]
+    for number, name in enumerate(NAMES[:2], start=1):
+        assert [m["status_text"] for m in of_file(messages, name)] == [
+            "準備中", f"上傳到 假供應商 中 {number}/2", f"整理結果中 {number}/2", "整理結果中", "計算費用中", "完成"]
+    log = "\n".join(app_log)
+    assert re.search(r"^批次已送出: fake-batches/1（2 個檔案）$", log, re.MULTILINE)
+    assert re.search(r"^批次 batch-statuses 還在處理，已等待 \d+ 秒，狀態: JOB_STATE_RUNNING$", log, re.MULTILINE)
+    assert re.search(r"^批次 batch-statuses: 2/2 個檔案完成，耗時 \d+\.\d 秒$", log, re.MULTILINE)
 
 
 def test_a_file_ends_like_a_single_file_task(api, in_process_run_mode, batch_fake):
@@ -762,21 +782,23 @@ def transient() -> TransientError:
     return TransientError("503 服務暫時無法使用", reason="503 UNAVAILABLE")
 
 
-@pytest.mark.parametrize("step, notice", [
-    ("upload_errors", "上傳 (1/1) 遇到暫時錯誤（503 UNAVAILABLE），0.01 秒後第 1 次重試"),
-    ("submit_errors", "送出批次遇到暫時錯誤（503 UNAVAILABLE），0.01 秒後第 1 次重試"),
-    ("batch_polls", "查詢批次狀態遇到暫時錯誤（503 UNAVAILABLE），0.01 秒後第 1 次重試"),
+@pytest.mark.parametrize("step, logged", [
+    ("upload_errors", "上傳 (1/1) 遇到暫時錯誤"),
+    ("submit_errors", "送出批次遇到暫時錯誤"),
+    ("batch_polls", "查詢批次狀態遇到暫時錯誤"),
 ])
 def test_a_transient_error_is_retried_where_it_happened(
-        api, in_process_run_mode, batch_fake, quick_transient_retries, step, notice):
-    # 暫時錯誤（429、503）：先廣播，等一段時間（這裡調成 0.01 秒）再做一次出錯的那一步，其他步驟不重做
+        api, in_process_run_mode, batch_fake, quick_transient_retries, app_log, step, logged):
+    # 暫時錯誤（429、503）：先廣播，等一段時間（這裡調成 0.01 秒）再做一次出錯的那一步，其他步驟不重做。畫面只寫
+    # 幾秒後重試、第幾次；是哪一步、供應商回了什麼在日誌（#420）
     batch_fake.script = [list(LINES)]
     getattr(batch_fake, step).append(transient())
 
     messages = run_batch(api, in_process_run_mode, f"batch-transient-{step}", ["transient.wav"])
 
     assert of_file(messages, "transient.wav")[-1]["status_code"] == TaskStatus.COMPLETED
-    assert any(m["status_text"].startswith(notice) for m in messages)
+    assert [m["status_text"] for m in messages if "暫時錯誤" in m["status_text"]] == ["暫時錯誤，0.01 秒後重試（1/3）"]
+    assert f"{logged}（503 UNAVAILABLE），0.01 秒後第 1 次重試（最多 3 次）: 503 服務暫時無法使用" in app_log
     assert len(batch_fake.calls) == (2 if step == "upload_errors" else 1)
     assert len(batch_fake.submitted) == 1
 
@@ -903,7 +925,7 @@ def test_recovery_keeps_polling_until_the_batch_ends(api, in_process_run_mode, b
     messages = recover(api, "batch-still-running")
 
     assert of_file(messages, "still-running.wav")[-1]["status_code"] == TaskStatus.COMPLETED
-    assert sum("JOB_STATE_RUNNING" in m["status_text"] for m in messages) == 2
+    assert [m["status_text"] for m in messages[:3]] == ["取回結果中", "假供應商 處理中", "假供應商 處理中"]
     assert batch_fake.polls == 4
 
 
@@ -1627,7 +1649,7 @@ def test_a_batch_still_uploading_keeps_reporting_to_the_new_connection(
         messages = receive_until(ws, TaskStatus.BATCH_COMPLETED)
     wait_until(lambda: not in_process_run_mode.is_alive(messages[-1]["task_uuid"]))
 
-    assert first == batch_level("batch-reattach-uploading", TaskStatus.PROCESSING, REATTACHED_TEXT)
+    assert first == batch_level("batch-reattach-uploading", TaskStatus.PROCESSING, "處理中")
     assert TaskStatus.BATCH_SUBMITTED in codes(messages)
     assert of_file(messages, "uploading.wav")[-1]["status_code"] == TaskStatus.COMPLETED
 
@@ -1648,7 +1670,7 @@ def test_files_that_ended_while_disconnected_are_reported_before_the_submission(
     # 已經結束的檔案照它結束時的宣告補上；還在等的檔案和送出時一樣改成批次等待，結果到任務頁取回
     assert state == [
         of_file(broadcast, "gone.wav")[-1],
-        batch_level("batch-reattach-polling", TaskStatus.BATCH_SUBMITTED, SUBMITTED_TEXT),
+        batch_level("batch-reattach-polling", TaskStatus.BATCH_SUBMITTED, "等待批次結果"),
     ]
     assert state[0]["status_code"] == TaskStatus.FAILED
 
@@ -1699,7 +1721,7 @@ def test_a_batch_still_queued_is_reported_as_queued_then_its_turn(
         receive_until(ahead, TaskStatus.BATCH_COMPLETED)
     wait_until(lambda: not in_process_run_mode.is_alive(messages[-1]["task_uuid"]))
 
-    assert first == batch_level("batch-reattach-queued", TaskStatus.PROCESSING, BATCH_QUEUED_TEXT)
+    assert first == batch_level("batch-reattach-queued", TaskStatus.PROCESSING, "排隊中")
     assert of_file(messages, "behind.wav")[-1]["status_code"] == TaskStatus.COMPLETED
 
 
@@ -1742,7 +1764,7 @@ def test_a_batch_still_being_submitted_reports_how_the_submission_ends(
     if dispatched:
         wait_until(lambda: not in_process_run_mode.is_alive(messages[-1]["task_uuid"]))
 
-    assert first == batch_level(batch_id, TaskStatus.PROCESSING, SUBMITTING_TEXT)
+    assert first == batch_level(batch_id, TaskStatus.PROCESSING, "提交中")
     if dispatched:
         assert of_file(messages, "submitting.wav")[-1]["status_code"] == TaskStatus.COMPLETED
     else:

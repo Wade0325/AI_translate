@@ -51,7 +51,7 @@ export const startTranscription = (page) => startButton(page).click()
 
 /** 等 count 個檔案轉好。 */
 export async function waitUntilDone(page, count = 1) {
-    const done = page.getByText(COMPLETED_TEXT)
+    const done = page.getByText(COMPLETED_TEXT, { exact: true })
     await expect(done).toHaveCount(count)
     await expect(done.first()).toBeVisible()
 }

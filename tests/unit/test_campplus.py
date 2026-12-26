@@ -47,9 +47,7 @@ class TestFirstUse:
 
         campplus.CamPlusPlus(events.append)
 
-        assert events == [
-            "第一次對齊各段的說話者：從 Hugging Face 下載說話者嵌入（CAM++）的權重，約 30 MB...",
-            "取得權重 funasr/campplus"]
+        assert events == ["下載 CAM++ 中（約 30 MB）", "取得權重 funasr/campplus"]
 
     def test_says_nothing_when_the_weights_are_already_there(self, monkeypatch, events):
         from app.transcription.local import campplus, weights

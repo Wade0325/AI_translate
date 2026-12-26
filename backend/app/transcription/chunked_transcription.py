@@ -250,7 +250,7 @@ class _ChunkedTranscription:
         if halves is None:
             raise _Failed(self._failure(
                 chunk, ErrorCode.AUDIO_UNREADABLE, "音檔較長，卻切不開，無法分段轉錄"))
-        self._progress.report(f"音檔較長（{chunk.duration / 60:.1f} 分鐘），分段轉錄...")
+        self._progress.report("分段轉錄中")
         for half in halves:
             self._transcribe_in_order(half)
 
@@ -327,10 +327,8 @@ class _ChunkedTranscription:
                 break
             logger.info(f"{self._where(chunk, stopped)}提早停止，從 {self._clock_at(chunk, start)} 起"
                         f"接續（第 {attempt} 次）")
-            # 轉接器的進度從接續段的開頭重新算起，先說明為什麼；接續了幾次只寫進 log（#94 第 3 題）
-            which = self._which(chunk)
-            self._progress.report(f"{which + '：' if which else ''}"
-                                  f"接續轉錄 {self._clock_at(chunk, start)} 之後的部分...")
+            # 轉接器的進度從接續段的開頭重新算起，先說明為什麼；第幾段、接續了幾次只寫進 log（#94 第 3 題、#420）
+            self._progress.report(f"從 {self._clock_at(chunk, start)} 接續轉錄")
             more = self._resent_from(chunk, start, attempt)
             if more is None:
                 break
@@ -407,15 +405,14 @@ class _ChunkedTranscription:
                 self._wait_before_retrying(chunk, error, retries)
 
     def _wait_before_retrying(self, chunk: _Chunk, error: TransientError, retry: int) -> None:
-        """第 ``retry`` 次重試之前：先廣播要等多久（見 :meth:`TransientError.wait_seconds`）、為什麼，
-        再等；期間取消就停。"""
+        """第 ``retry`` 次重試之前：先廣播要等多久（見 :meth:`TransientError.wait_seconds`），是哪一段、為什麼
+        寫進日誌，再等；期間取消就停。"""
         seconds = error.wait_seconds(retry)
         # 使用者已經取消（例如 503 剛好在取消之後回來）：不再宣告要重試
         self._progress.raise_if_cancelled()
-        notice = (f"{self._which(chunk)}遇到暫時錯誤（{_why(error)}），{seconds:g} 秒後第 {retry} 次"
-                  f"重試（最多 {get_settings().transient_error_retries} 次）...")
-        logger.warning(f"{notice} {error}")
-        self._progress.report(notice)
+        logger.warning(f"{self._which(chunk)}遇到暫時錯誤（{_why(error)}），{seconds:g} 秒後第 {retry} 次"
+                       f"重試（最多 {get_settings().transient_error_retries} 次）: {error}")
+        self._progress.report(error.retry_text(retry))
         self._progress.wait(seconds)
 
     def _send_once(self, audio: Path) -> TranscriptionTaskResult:
@@ -499,7 +496,7 @@ class _ChunkedTranscription:
         segments = [speaker_confidence.settled(segment)
                     for segment in _merge(self._transcribed, self._speaker_mappings())]
         if self._view.removed_silence:
-            self._progress.report("時間還原回原音檔...")
+            self._progress.report("還原時間中")
             logger.info("片段的時間還原回原音檔的時間軸")
         why = _why_no_segments(segments, self._transcribed)
         return self._result(success=True, text=why.text if why else "",
@@ -524,7 +521,7 @@ class _ChunkedTranscription:
         :func:`speaker_alignment.separate`：後面的段的每個人都拿新的編號。"""
         if not self._align_speakers or not speaker_alignment.needs_alignment(pieces):
             return None
-        self._progress.report("對齊各段的說話者...")
+        self._progress.report("對齊說話者中")
         try:
             readable = [replace(piece, audio=self._as_wav(piece.audio)) for piece in pieces]
             return speaker_alignment.align(readable, self._open_embedder,
@@ -536,7 +533,7 @@ class _ChunkedTranscription:
             self._embedder_unusable = True
             logger.warning(f"說話者嵌入用不了，各段的說話者編號沒有對齊，後面的段改用新的編號: "
                            f"{type(e).__name__}: {e}", exc_info=True)
-            self._progress.report("說話者嵌入用不了：各段的說話者編號沒有對齊，後面的段改用新的編號")
+            self._progress.report("說話者對齊失敗")
             return speaker_alignment.separate(pieces)
 
     def _converged(self, pieces: Sequence[speaker_alignment.Piece],
@@ -558,7 +555,7 @@ class _ChunkedTranscription:
         if self._embedder_unusable:
             self._not_converged("對齊時已經失敗過")
             return aligned
-        self._progress.report("照所選人數收斂說話者...")
+        self._progress.report("收斂說話者中")
         try:
             # 換成對齊後的編號，各段的同一個人是同一個編號
             readable = [replace(piece, audio=self._as_wav(piece.audio),
@@ -577,7 +574,7 @@ class _ChunkedTranscription:
     def _not_converged(self, why: str, *, exc_info: bool = False) -> None:
         """說話者嵌入用不了、沒有照所選人數收斂：寫進日誌（``why`` 是原因）與處理中的狀態說明。"""
         logger.warning(f"說話者嵌入用不了，說話者沒有照所選人數收斂: {why}", exc_info=exc_info)
-        self._progress.report("說話者嵌入用不了：說話者沒有照所選人數收斂")
+        self._progress.report("說話者收斂失敗")
 
     def _open_embedder(self, report: speaker_alignment.Report) -> speaker_alignment.SpeakerEmbedder:
         """對齊與收斂共用的說話者嵌入：第一次用到時建立（:func:`speaker_alignment.open_embedder`）。"""

@@ -7,7 +7,7 @@
 import ast
 import functools
 import textwrap
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -226,12 +226,30 @@ def _is_true_or_false(node: ast.AST) -> bool:
             and node.func.id == "isinstance")
 
 
-def _caught(handler: ast.ExceptHandler) -> list[str]:
-    """except 接的例外類別：``except (A, errors.B)`` 是 A 與 B；``except:`` 是空的。"""
+def _exception_names(types: Iterable[ast.expr]) -> list[str]:
+    """例外類別的名稱：``A`` 與 ``errors.A`` 都是 A。"""
+    return [t.attr if isinstance(t, ast.Attribute) else ast.unparse(t) for t in types]
+
+
+def _exception_groups(trees: Iterable[ast.Module]) -> dict[str, list[str]]:
+    """把幾種例外收在一起的常數（模組層級的 ``REFUSALS = (A, errors.B)``）：名稱 → 裡面的例外類別。"""
+    groups: dict[str, list[str]] = {}
+    for tree in trees:
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple):
+                for target in node.targets:
+                    # 別的模組有同名的也合起來：每一種都要能給使用者看
+                    groups.setdefault(ast.unparse(target), []).extend(_exception_names(node.value.elts))
+    return groups
+
+
+def _caught(handler: ast.ExceptHandler, groups: dict[str, list[str]]) -> list[str]:
+    """except 接的例外類別：``except (A, errors.B)`` 是 A 與 B；接的是常數（``except REFUSALS``）時是它裡面的
+    每一種；``except:`` 是空的。"""
     if handler.type is None:
         return []
     types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-    return [t.attr if isinstance(t, ast.Attribute) else ast.unparse(t) for t in types]
+    return [name for caught in _exception_names(types) for name in groups.get(caught, [caught])]
 
 
 def _forwarding_statements(handler: ast.ExceptHandler) -> set[ast.stmt]:
@@ -261,8 +279,9 @@ def _forwarding_statements(handler: ast.ExceptHandler) -> set[ast.stmt]:
     return found
 
 
-def _forwarded_exceptions(rel: str, tree: ast.Module) -> Iterator[tuple[_ExceptSite, ast.stmt]]:
-    """把接到的例外放進回應的敘述，連同它所在的 except。
+def _forwarded_exceptions(rel: str, tree: ast.Module,
+                          groups: dict[str, list[str]]) -> Iterator[tuple[_ExceptSite, ast.stmt]]:
+    """把接到的例外放進回應的敘述，連同它所在的 except；``groups`` 見 :func:`_exception_groups`。
 
     例外用在 log、``raise … from`` 與真假判斷以外的地方都算：HTTP 的 detail、回傳的內容、
     WebSocket 的訊息，以及之後才回傳的狀態。只接 USER_FACING_ERRORS 的 except 不算。
@@ -274,7 +293,7 @@ def _forwarded_exceptions(rel: str, tree: ast.Module) -> Iterator[tuple[_ExceptS
     for function, node in _nodes_by_function(tree):
         if not isinstance(node, ast.ExceptHandler):
             continue
-        caught = _caught(node)
+        caught = _caught(node, groups)
         if caught and all(name in USER_FACING_ERRORS for name in caught):
             continue
         site = _ExceptSite(rel, function, ast.unparse(node.type) if node.type else "")
@@ -285,8 +304,9 @@ def _forwarded_exceptions(rel: str, tree: ast.Module) -> Iterator[tuple[_ExceptS
 def test_api_never_puts_caught_exceptions_in_responses():
     violations: set[str] = set()
     forwarding: set[_ExceptSite] = set()
+    groups = _exception_groups(_tree(path) for path in _api_files())
     for path in _api_files():
-        for site, statement in _forwarded_exceptions(_rel(path), _tree(path)):
+        for site, statement in _forwarded_exceptions(_rel(path), _tree(path), groups):
             forwarding.add(site)
             if site not in FORWARDING_HANDLERS:
                 violations.add(f"  {site.path}:{statement.lineno}  "
@@ -364,7 +384,7 @@ def _endpoint_catching(except_block: str) -> ast.Module:
 ])
 def test_forwarding_check_catches_each_way_into_a_response(except_block):
     assert list(_forwarded_exceptions("backend/app/api/example.py",
-                                      _endpoint_catching(except_block))), (
+                                      _endpoint_catching(except_block), {})), (
         "這段 except 把例外放進了回應，檢查卻沒抓到：改 _forwarding_statements，讓它認得這種寫法")
 
 
@@ -398,9 +418,23 @@ def test_forwarding_check_catches_each_way_into_a_response(except_block):
 ])
 def test_forwarding_check_allows_what_never_reaches_a_response(except_block):
     assert not list(_forwarded_exceptions("backend/app/api/example.py",
-                                          _endpoint_catching(except_block))), (
+                                          _endpoint_catching(except_block), {})), (
         "這段 except 沒有把例外放進回應，檢查卻擋下了：改 _forwarding_statements，別擋 log、"
         "raise … from 與只判斷真假的寫法")
+
+
+@pytest.mark.parametrize("group, forwarded", [
+    pytest.param("(UnsafeUploadFilenameError, paths.MissingUploadError)", False, id="all-user-facing"),
+    pytest.param("(UnsafeUploadFilenameError, OSError)", True, id="partly-user-facing"),
+])
+def test_forwarding_check_looks_at_every_exception_in_a_shared_constant(group, forwarded):
+    endpoint = _endpoint_catching("""
+        except REFUSALS as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        """)
+    groups = _exception_groups([ast.parse(f"REFUSALS = {group}")])
+
+    assert bool(list(_forwarded_exceptions("backend/app/api/example.py", endpoint, groups))) is forwarded
 
 
 # ── 兩種執行模式 ────────────────────────────────────────────────────────

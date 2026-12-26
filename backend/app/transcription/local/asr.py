@@ -343,7 +343,7 @@ def _transcribe_segments(
                     "speaker_probs": seg.get("SpeakerProbs"),
                 })
             if i % 10 == 0 or i == total:
-                progress.report(f"本機模型：Qwen3-ASR 轉錄中 {i}/{total}...")
+                progress.report(f"轉錄中 {i}/{total}")
     finally:
         _free_model(model, processor)
         segment_wav.unlink(missing_ok=True)
@@ -430,7 +430,7 @@ def _align_segments(
             except Exception as e:
                 logger.warning(f"片段 {i}/{total} 強制對齊失敗，退回片段時間戳: {e}")
             if i % 10 == 0 or i == total:
-                progress.report(f"本機模型：強制對齊中 {i}/{total}...")
+                progress.report(f"強制對齊中 {i}/{total}")
     finally:
         device.free_memory()
         segment_wav.unlink(missing_ok=True)
@@ -447,7 +447,8 @@ def _align_with_fallback(
 
     取消與 app 關閉照樣往外丟：不然關 app 時正在對齊的任務會被記成完成、卻沒有逐字時間。"""
     try:
-        progress.report("本機模型：Qwen3-ForcedAligner 強制對齊中...")
+        progress.report("強制對齊中")
+        logger.info(f"開始用 Qwen3-ForcedAligner 強制對齊 {len(entries)} 個片段")
         if device.is_gpu:
             _align_segments(wav_path, entries, progress, device)
         else:
@@ -464,7 +465,7 @@ def _align_with_fallback(
             raise
         logger.warning(f"強制對齊不可用，全部退回片段時間戳: {e}")
         # 結果仍可用但少了斷行與逐字時間（例如對齊器首次下載失敗），讓使用者看得到
-        progress.report("本機模型：強制對齊不可用，改以片段為單位輸出（詳見日誌）")
+        progress.report("強制對齊失敗，改用片段時間")
 
 
 @dataclass(frozen=True)
@@ -542,18 +543,20 @@ def transcribe_with_local_models(
     noticed = False
 
     try:
-        progress.report("本機模型：準備音訊...")
+        progress.report("準備音檔中")
         wav = _to_mono(audio_path, MOSS_SAMPLE_RATE if use_moss else DIARIZATION_SAMPLE_RATE)
         progress.raise_if_cancelled()
 
         if use_moss:
             # 每段開始前看可用的記憶體（#409）：提示和下面這一則同時出現，跟著這一段的每一則進度
             noticed = _set_notice_if_memory_is_low(progress, device)
-            progress.report("本機模型：MOSS 轉錄與說話者分離中...")
+            progress.report("轉錄中")
+            logger.info("開始用 MOSS 轉錄與分離說話者")
             output = _run_moss(wav, progress, device)
             segments, covered_until, truncated = output.segments, output.covered_until, output.truncated
         else:
-            progress.report("本機模型：VibeVoice-ASR 說話者分離中（長檔需較久）...")
+            progress.report("說話者分離中")
+            logger.info("開始用 VibeVoice-ASR 分離說話者")
             segments = _run_diarization(wav, progress)
         speakers = {int(s.get("Speaker", 0)) for s in segments}
         logger.info(f"說話者分離完成: {len(segments)} 段, {len(speakers)} 位說話者 (model={model})")
@@ -562,8 +565,8 @@ def transcribe_with_local_models(
             entries = _entries_from_segments(segments)
             source = "moss"
         else:
-            progress.report(
-                f"本機模型：說話者分離完成（{len(speakers)} 位說話者），Qwen3-ASR 轉錄中...")
+            progress.report("轉錄中")
+            logger.info(f"開始用 Qwen3-ASR 轉錄 {len(segments)} 段")
             entries = _transcribe_segments(wav, segments, language, progress)
             source = "qwen"
         if entries:

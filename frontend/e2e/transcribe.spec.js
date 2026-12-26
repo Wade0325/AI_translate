@@ -237,7 +237,7 @@ test('選本機送出一個檔案，顯示處理中，完成後到結果頁下�
     await addAudio(page)
     await startTranscription(page)
 
-    await expect(page.getByText('轉錄中...')).toBeVisible()
+    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
     finish()
     await waitUntilDone(page)
     // 轉到了結尾：沒有掉尾的提示（#257）
@@ -344,14 +344,14 @@ test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫�
         // 任務 id 跟著每個檔案的上傳進度送來：還沒收到連線就斷了，接回時這一批已經送出給 Gemini，就沒有 id
         batch: async (request, send, close) => close(),
         batchReattach: async (batchId, send) => send({
-            client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '批次已送出，等待處理中...',
+            client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '等待批次結果',
         }),
     })
     const downloads = []
     page.on('download', (d) => downloads.push(d.suggestedFilename()))
     await startBatchOfTwo(page)
     // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
-    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toHaveCount(2)
+    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toHaveCount(2)
 
     await pickCardFormat(page, 'SRT')
 
@@ -396,16 +396,18 @@ test('檔案卡的下載：批次裡轉錄失敗的檔案，取回之後請使�
     page.on('download', (d) => downloads.push(d.suggestedFilename()))
     await page.clock.install()
     await startBatchOfTwo(page)
-    await expect(page.getByText('批次已送出，等待處理中...')).toHaveCount(2)
+    await expect(page.getByText('等待批次結果', { exact: true })).toHaveCount(2)
 
     // 整批結束了，其中 meeting.wav 失敗：送出之後就不再聽這一批的消息，轉錄頁不知道
     status = 'COMPLETED'
+    await page.clock.runFor(30_000)
+    await expect(page.getByText(`完成，到 ${PAGES.tasks.name} 取回`, { exact: true })).toHaveCount(2)
     await switchPage(page, PAGES.tasks)
     await page.getByRole('button', { name: '取回結果' }).click()
     await expect(page.getByText(/^已取回 1 /)).toBeVisible()
     await switchPage(page, PAGES.transcribe)
     await page.clock.runFor(30_000)
-    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toHaveCount(2)
+    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toHaveCount(2)
 
     await pickCardFormat(page, 'SRT')
 
@@ -441,12 +443,12 @@ async function resendAsBatchAfterFailure(page, mockBackend, batch) {
     await page.getByLabel('處理模式').selectOption('batch')
     await startTranscription(page)
     // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
-    await expect(page.getByText(`批次結果已儲存，可在 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toBeVisible()
 }
 
 /** 批次送出給供應商了（批次層級，形狀照後端的廣播）。 */
 const batchSubmitted = (batchId) => ({
-    client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '批次已送出，等待處理中...',
+    client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '等待批次結果',
 })
 
 test('檔案卡的下載：失敗過的檔案改用批次再送，還沒收到新的任務 id 連線就斷了，請使用者到 History 頁面下載（#423）', async ({ page, mockBackend }) => {
@@ -639,6 +641,33 @@ test('排在別的任務後面時，檔案卡顯示排隊中，輪到時接著�
     await waitUntilDone(page)
 })
 
+test('送出一個檔案時的狀態：檔案卡寫上傳中，送出後還沒收到回應時是提交中，接著照後端的；按鈕寫處理中（#420）', async ({ page, mockBackend }) => {
+    const uploaded = gate()
+    const answered = gate()
+    await mockBackend({
+        routes: {
+            'POST /upload': async () => {
+                await uploaded.opened
+                return { filename: 'meeting_1.wav' }
+            },
+        },
+        transcribe: async (request, send) => {
+            await answered.opened
+            send(transcriptionMessages(request).queued)
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+
+    await expect(page.getByText('上傳中', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '處理中' })).toBeDisabled()
+    uploaded.open()
+    await expect(page.getByText('提交中', { exact: true })).toBeVisible()
+    answered.open()
+    await expect(page.getByText(QUEUED_TEXT, { exact: true })).toBeVisible()
+})
+
 test('伺服器還沒回應就關掉連線時，檔案卡顯示提交失敗，可以重新轉錄（#24 門檻 4）', async ({ page, mockBackend }) => {
     await mockBackend({
         routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
@@ -689,7 +718,7 @@ test('排隊中之後連線斷了：檔案卡寫出連線中斷，不再停在�
     const notice = page.getByTestId('connection-notice')
     await expect(notice.getByText('和伺服器的連線中斷了')).toBeVisible()
     await expect(notice.getByText(/連線中斷不會停止任務，不必重新轉錄/)).toBeVisible()
-    await expect(page.getByText('連線中斷，正在重新連線...')).toBeVisible()
+    await expect(page.getByText('重新連線中', { exact: true })).toBeVisible()
     await expect(page.getByText(QUEUED_TEXT)).toHaveCount(0)
     // 接回的是同一個檔案送出的同一個任務
     expect(backend.reattachments).toEqual([{ file_uid: messages.queued.file_uid, task_uuid: messages.queued.task_uuid }])
@@ -711,14 +740,14 @@ test('斷線期間任務完成了：接回之後顯示結果，Result 頁看得�
             close()
         },
         // 伺服器照任務紀錄補上結束時的宣告，和完成時廣播的一樣帶著結果
-        reattach: async (task, send) => send({ ...messages.completed, status_text: '任務完成' }),
+        reattach: async (task, send) => send(messages.completed),
     })
     await openPage(page, PAGES.transcribe)
 
     await addAudio(page)
     await startTranscription(page)
 
-    await expect(page.getByText('任務完成', { exact: true })).toBeVisible()
+    await waitUntilDone(page)
     await expect(page.getByTestId('connection-notice')).toHaveCount(0)
     await expect(page.getByText('1 個任務已完成')).toBeVisible()
 
@@ -767,8 +796,8 @@ test('連不上伺服器時說明要重新開啟 Mimiji；重新開啟之後自�
     await expect(notice.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toBeVisible()
     await expect(notice.getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
     await expect(notice.getByRole('link', { name: PAGES.history.zhName })).toHaveAttribute('href', PAGES.history.path)
-    await expect(page.getByText('連線中斷，連不上伺服器')).toBeVisible()
-    await expect(page.getByText('轉錄中...')).toHaveCount(0)
+    await expect(page.getByText('連不上伺服器', { exact: true })).toBeVisible()
+    await expect(page.getByText('轉錄中')).toHaveCount(0)
 
     restarted.open()
     const failure = page.getByTestId('failure-notice')
@@ -808,11 +837,34 @@ async function startBatchOfTwo(page) {
     await startTranscription(page)
 }
 
+test('送出批次時檔案卡的狀態：傳好的檔案寫已上傳，整批送出後還沒收到回應時是提交中（#420）', async ({ page, mockBackend }) => {
+    const secondUploaded = gate()
+    let uploads = 0
+    await mockBackend({
+        routes: {
+            'POST /upload': async () => {
+                uploads += 1
+                if (uploads === 2) await secondUploaded.opened
+                return { filename: `upload_${uploads}.wav` }
+            },
+        },
+        // 伺服器還沒回應
+        batch: async () => {},
+    })
+    await startBatchOfTwo(page)
+
+    // 一個一個上傳：第一個傳好了，第二個還在傳
+    await expect(page.getByText('已上傳', { exact: true })).toHaveCount(1)
+    await expect(page.getByText('上傳中', { exact: true })).toHaveCount(1)
+    secondUploaded.open()
+    await expect(page.getByText('提交中', { exact: true })).toHaveCount(2)
+})
+
 /** 批次送出時每個檔案的進度（檔案層級，形狀照後端的廣播）。 */
 const uploadProgress = (request) => request.files.map((file, index) => ({
     client_id: request.batch_id, batch_id: request.batch_id, task_uuid: `task-${file.file_uid}`,
     status_code: 'PROCESSING',
-    status_text: `前處理與上傳 (${index + 1}/${request.files.length}): ${file.original_filename}`,
+    status_text: `上傳到 Gemini 中 ${index + 1}/${request.files.length}`,
     file_uid: file.file_uid,
 }))
 
@@ -837,10 +889,10 @@ test('批次送出後連線斷了：檔案卡寫出連線中斷，不再停在�
         // 接回時批次還在上傳；等畫面上看到連線中斷，才回狀態、之後送出給供應商
         batchReattach: async (batchId, send) => {
             await reconnected.opened
-            send({ client_id: batchId, status_code: 'PROCESSING', status_text: '重新連上了，批次還在處理中...' })
+            send({ client_id: batchId, status_code: 'PROCESSING', status_text: '處理中' })
             send({
                 client_id: batchId, batch_id: batchId, task_uuid: 'run-1', status_code: 'BATCH_SUBMITTED',
-                status_text: '批次已送出給 Gemini，共 2 個檔案，等待處理中...',
+                status_text: '等待批次結果',
             })
         },
     })
@@ -849,14 +901,14 @@ test('批次送出後連線斷了：檔案卡寫出連線中斷，不再停在�
     const notices = page.getByTestId('connection-notice')
     await expect(notices.getByText('和伺服器的連線中斷了')).toHaveCount(2)
     await expect(notices.getByText(/連線中斷不會停止任務，不必重新轉錄/)).toHaveCount(2)
-    await expect(page.getByText('連線中斷，正在重新連線...')).toHaveCount(2)
-    await expect(page.getByText(/前處理與上傳/)).toHaveCount(0)
+    await expect(page.getByText('重新連線中', { exact: true })).toHaveCount(2)
+    await expect(page.getByText(/上傳到 Gemini 中/)).toHaveCount(0)
     // 接回的是畫面送出的同一批
     expect(backend.batchReattachments).toEqual([submitted.batch_id])
 
     // 和連線沒斷時一樣：檔案卡改成批次等待，結果到任務頁取回
     reconnected.open()
-    await expect(page.getByText('批次已送出給 Gemini，共 2 個檔案，等待處理中...')).toHaveCount(2)
+    await expect(page.getByText('等待批次結果', { exact: true })).toHaveCount(2)
     await expect(notices).toHaveCount(0)
     await expect(page.getByText(/批次已送出，可繼續其他操作/)).toBeVisible()
 })
@@ -879,7 +931,7 @@ test('還沒派送就斷線的批次，不會被當成已經送出或已經完�
     await expect(page.getByTestId('failure-notice').getByText('任務沒有送出')).toHaveCount(2)
     await expect(page.getByText(/^錯誤碼 SUBMIT_FAILED · 伺服器上沒有這個批次/)).toHaveCount(2)
     await expect(page.getByText('2 個任務失敗')).toBeVisible()
-    await expect(page.getByText(/批次已送出|批次結果已儲存/)).toHaveCount(0)
+    await expect(page.getByText(/批次已送出|等待批次結果|^完成/)).toHaveCount(0)
     expect(backend.batchReattachments).toHaveLength(1)
 })
 
@@ -914,7 +966,7 @@ test('批次上傳時連不上伺服器：說明要重新開啟 Mimiji；重新�
     await expect(notices.getByText('連不上伺服器，Mimiji 可能已經關閉')).toHaveCount(2)
     await expect(notices.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toHaveCount(2)
     await expect(notices.first().getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
-    await expect(page.getByText('連線中斷，連不上伺服器')).toHaveCount(2)
+    await expect(page.getByText('連不上伺服器', { exact: true })).toHaveCount(2)
 
     restarted.open()
     const failures = page.getByTestId('failure-notice')
@@ -1481,12 +1533,12 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
     await mockBackend({
         routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: async (request, send) => {
-            send(cpuProgress(request, '本機模型：MOSS 轉錄與說話者分離中...', LOW_MEMORY))
+            send(cpuProgress(request, '轉錄中', LOW_MEMORY))
             await step[0].opened
-            send(cpuProgress(request, '本機模型：MOSS 轉錄中 2/5 分鐘...', LOW_MEMORY))
+            send(cpuProgress(request, '轉錄中 2/5 分鐘', LOW_MEMORY))
             await step[1].opened
             // 這一段結束、下一段開始：可用的記憶體夠了，伺服器帶 null 拿掉提示
-            send(cpuProgress(request, '本機模型：準備音訊...'))
+            send(cpuProgress(request, '準備音檔中'))
             await step[2].opened
             send(transcriptionMessages(request).completed)
         },
@@ -1499,11 +1551,11 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
     await expect(notice).toHaveText(LOW_MEMORY)
     step[0].open()
     // 狀態照樣顯示最新一則進度，提示還在
-    await expect(page.getByText('本機模型：MOSS 轉錄中 2/5 分鐘...')).toBeVisible()
+    await expect(page.getByText('轉錄中 2/5 分鐘', { exact: true })).toBeVisible()
     await expect(notice).toHaveText(LOW_MEMORY)
     step[1].open()
     // 任務還在處理中，提示已經拿掉（完成的檔案卡本來就不顯示提示，要在完成之前看）
-    await expect(page.getByText('本機模型：準備音訊...')).toBeVisible()
+    await expect(page.getByText('準備音檔中', { exact: true })).toBeVisible()
     await expect(notice).toHaveCount(0)
     step[2].open()
     await waitUntilDone(page)
@@ -1513,7 +1565,7 @@ test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409�
     await page.setViewportSize({ width: 640, height: 900 })
     await mockBackend({
         routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
-        transcribe: (request, send) => send(cpuProgress(request, '本機模型：MOSS 轉錄中 2/5 分鐘...', LOW_MEMORY)),
+        transcribe: (request, send) => send(cpuProgress(request, '轉錄中 2/5 分鐘', LOW_MEMORY)),
     })
     await openPage(page, PAGES.transcribe)
     await addAudio(page)
@@ -1530,7 +1582,7 @@ test('帶著記憶體的提示時連線斷了：接回之後提示還在，不�
     await mockBackend({
         routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: async (request, send, close) => {
-            send(cpuProgress(request, '本機模型：MOSS 轉錄中 1/5 分鐘...', LOW_MEMORY))
+            send(cpuProgress(request, '轉錄中 1/5 分鐘', LOW_MEMORY))
             await disconnecting.opened
             close()
         },
@@ -1539,7 +1591,7 @@ test('帶著記憶體的提示時連線斷了：接回之後提示還在，不�
             await reconnected.opened
             send({
                 client_id: task.file_uid, file_uid: task.file_uid, task_uuid: task.task_uuid,
-                status_code: 'PROCESSING', status_text: '重新連上了，任務還在處理中...',
+                status_code: 'PROCESSING', status_text: '處理中',
             })
         },
     })
@@ -1552,7 +1604,7 @@ test('帶著記憶體的提示時連線斷了：接回之後提示還在，不�
     await expect(page.getByTestId('connection-notice')).toBeVisible()
     reconnected.open()
 
-    await expect(page.getByText('重新連上了，任務還在處理中...')).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^處理中$/ })).toBeVisible()
     await expect(page.getByTestId('connection-notice')).toHaveCount(0)
     await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 })
@@ -1563,7 +1615,7 @@ test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的�
     await mockBackend({
         routes: { ...CPU_ONLY, 'POST /upload': { filename: 'meeting_1.wav' } },
         transcribe: async (request, send) => {
-            send(cpuProgress(request, '本機模型：MOSS 轉錄中 1/5 分鐘...', LOW_MEMORY))
+            send(cpuProgress(request, '轉錄中 1/5 分鐘', LOW_MEMORY))
             await failing.opened
             send({
                 task_uuid: `task-${request.file_uid}`, status_code: 'FAILED', status_text: `任務失敗: ${detail}`,
@@ -1581,6 +1633,59 @@ test('帶著記憶體的提示時任務失敗：提示消失，只留失敗的�
     await expect(page.getByTestId('progress-notice')).toHaveCount(0)
 })
 
+/** 按檔案卡上的取消，在確認框按確定。 */
+async function cancelOnCard(page) {
+    await page.getByRole('button', { name: '取消任務' }).click()
+    const confirm = page.locator('.ant-popconfirm').filter({ visible: true })
+    await expect(confirm).toContainText('確定取消此任務？')
+    // 滑鼠移開，取消鈕的 Tooltip 收起來：不然它疊在確認框的按鈕上
+    await page.mouse.move(0, 0)
+    await expect(page.getByRole('tooltip', { name: '取消任務' })).toHaveCount(0)
+    // antd 在兩個中文字的按鈕中間補空格
+    await confirm.getByRole('button', { name: /^確\s?定$/ }).click()
+}
+
+test('取消時檔案卡的狀態：等回應時是取消中，請求失敗就改回處理中，取消了是已取消（#420）', async ({ page, mockBackend }) => {
+    // 兩次取消都先停住，等畫面上看到取消中才回：第一次請求失敗，第二次取消了
+    const answers = [gate(), gate()]
+    const cancelled = gate()
+    let attempts = 0
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'meeting_1.wav' },
+            'POST /transcription/:file_uid/cancel': async ({ params }) => {
+                attempts += 1
+                const attempt = attempts
+                await answers[attempt - 1].opened
+                if (attempt === 1) return reply(500, { detail: '伺服器出錯了' })
+                cancelled.open()
+                return { file_uid: params.file_uid, cancelled: true }
+            },
+        },
+        transcribe: async (request, send) => {
+            const { processing } = transcriptionMessages(request)
+            send(processing)
+            await cancelled.opened
+            send({ ...processing, status_code: 'CANCELLED', status_text: '已取消' })
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+
+    await cancelOnCard(page)
+    await expect(page.getByText('取消中', { exact: true })).toBeVisible()
+    answers[0].open()
+    await expect(page.getByText('取消失敗: 伺服器出錯了')).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^處理中$/ })).toBeVisible()
+
+    await cancelOnCard(page)
+    await expect(page.getByText('取消中', { exact: true })).toBeVisible()
+    answers[1].open()
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
+})
+
 test('帶著記憶體的提示時按取消：提示消失，不留在已取消的檔案卡上（#409）', async ({ page, mockBackend }) => {
     const cancelled = gate()
     await mockBackend({
@@ -1593,9 +1698,9 @@ test('帶著記憶體的提示時按取消：提示消失，不留在已取消�
             },
         },
         transcribe: async (request, send) => {
-            send(cpuProgress(request, '本機模型：MOSS 轉錄中 1/5 分鐘...', LOW_MEMORY))
+            send(cpuProgress(request, '轉錄中 1/5 分鐘', LOW_MEMORY))
             await cancelled.opened
-            send({ task_uuid: `task-${request.file_uid}`, status_code: 'CANCELLED', status_text: '任務已取消', file_uid: request.file_uid })
+            send({ task_uuid: `task-${request.file_uid}`, status_code: 'CANCELLED', status_text: '已取消', file_uid: request.file_uid })
         },
     })
     await openPage(page, PAGES.transcribe)
@@ -1603,16 +1708,201 @@ test('帶著記憶體的提示時按取消：提示消失，不留在已取消�
     await startTranscription(page)
     await expect(page.getByTestId('progress-notice')).toHaveText(LOW_MEMORY)
 
-    await page.getByRole('button', { name: '取消任務' }).click()
-    const confirm = page.locator('.ant-popconfirm').filter({ visible: true })
-    await expect(confirm).toContainText('確定取消此任務？')
-    // 滑鼠移開，取消鈕的 Tooltip 收起來：不然它疊在確認框的按鈕上
-    await page.mouse.move(0, 0)
-    await expect(page.getByRole('tooltip', { name: '取消任務' })).toHaveCount(0)
-    // antd 在兩個中文字的按鈕中間補空格
-    await confirm.getByRole('button', { name: /^確\s?定$/ }).click()
-    await expect(page.getByText('任務已取消', { exact: true })).toBeVisible()
+    await cancelOnCard(page)
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
     await expect(page.getByTestId('progress-notice')).toHaveCount(0)
+})
+
+/**
+ * 放一個檔案、開始轉錄，轉到一半按取消，等檔案卡變成已取消。伺服器這時只是先說已取消：供應商手上的這一段還沒轉完，舊任務
+ * 照樣報進度，過一陣子才停下來，在同一條連線上再說一次已取消（backend/app/tasks/lifecycle.py）。
+ *
+ * 回傳 { oldTaskStops, uploaded }：oldTaskStops() 讓舊任務送出那兩則；同一個檔案再送一次時停在上傳，直到 uploaded.open()。
+ * options 和 mockBackend 相同，其中的 transcribe 是再送一次時怎麼回。
+ */
+async function cancelBeforeTheTaskStops(page, mockBackend, { transcribe, ...options } = {}) {
+    const uploaded = gate()
+    let oldTask = null
+    let uploads = 0
+    let cancels = 0
+    await mockBackend({
+        ...options,
+        routes: {
+            'POST /upload': async () => {
+                uploads += 1
+                if (uploads > 1) await uploaded.opened
+                return { filename: `upload_${uploads}.wav` }
+            },
+            'POST /transcription/:file_uid/cancel': ({ params }) => {
+                cancels += 1
+                // 再送的那一次還在上傳：沒有任務可以取消
+                if (cancels > 1) return { file_uid: params.file_uid, cancelled: false, reason: 'not-started' }
+                oldTask('CANCELLED', '已取消')
+                return { file_uid: params.file_uid, cancelled: true }
+            },
+        },
+        transcribe: async (request, send) => {
+            if (oldTask) return transcribe(request, send)
+            oldTask = (status_code, status_text) => send({
+                task_uuid: 'task-old', file_uid: request.file_uid, status_code, status_text,
+            })
+            oldTask('PROCESSING', '轉錄中')
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    if (options.batch) await page.getByLabel('供應商').selectOption('google')
+    await addAudio(page)
+    await startTranscription(page)
+    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+    await cancelOnCard(page)
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
+    return {
+        uploaded,
+        oldTaskStops: () => {
+            oldTask('PROCESSING', '轉錄中 2/5 分鐘')
+            oldTask('CANCELLED', '已取消')
+        },
+    }
+}
+
+test('取消之後馬上重新轉錄，新的音檔還在上傳時舊任務才停下來：檔案卡照樣上傳、轉錄這一次的（#428）', async ({ page, mockBackend }) => {
+    const finished = gate()
+    const { oldTaskStops, uploaded } = await cancelBeforeTheTaskStops(page, mockBackend, {
+        transcribe: async (request, send) => {
+            const { processing, completed } = transcriptionMessages(request)
+            send({ ...processing, status_text: '轉錄中 1/5 分鐘' })
+            await finished.opened
+            send(completed)
+        },
+    })
+
+    await startTranscription(page)
+    await expect(page.getByText('上傳中', { exact: true })).toBeVisible()
+    oldTaskStops()
+    // 這時又按取消：說的是這一次的，還沒送出；不拿上一個任務的結果回答
+    await cancelOnCard(page)
+    await expect(page.getByText('任務尚未提交到佇列（可能還在上傳），請稍後再試。')).toBeVisible()
+
+    uploaded.open()
+    await expect(page.getByText('轉錄中 1/5 分鐘', { exact: true })).toBeVisible()
+    // 還在處理中：不能再按一次開始，把同一個檔案又送出去
+    await expect(page.getByRole('button', { name: '處理中' })).toBeDisabled()
+    finished.open()
+    await waitUntilDone(page)
+})
+
+/** 按檔案卡上的重新轉錄，放回清單。 */
+async function putBack(page) {
+    await page.locator('button:has(svg.lucide-rotate-ccw)').click()
+    await expect(page.getByText('等待處理', { exact: true })).toHaveCount(1)
+}
+
+/** 再加一個檔案，等它出現：在這之前伺服器送來的訊息，畫面都已經收到了。 */
+async function addAnother(page) {
+    await page.locator('input[type=file][multiple]').setInputFiles(audioFile('interview.wav'))
+    await expect(page.getByText('interview.wav')).toBeVisible()
+}
+
+test('取消之後放回清單、還沒按開始時舊任務才停下來：檔案卡照樣等待處理（#428）', async ({ page, mockBackend }) => {
+    const { oldTaskStops } = await cancelBeforeTheTaskStops(page, mockBackend)
+
+    await putBack(page)
+    oldTaskStops()
+
+    await addAnother(page)
+    await expect(page.getByText('等待處理', { exact: true })).toHaveCount(2)
+})
+
+/** 放一個檔案、開始轉錄，按取消時任務剛好轉完：已經記下完成、正在收尾。回傳的 gate 打開之後才宣告完成。 */
+async function cancelAsItFinishes(page, mockBackend, routes = {}) {
+    const announced = gate()
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'meeting_1.wav' },
+            'POST /transcription/:file_uid/cancel': ({ params }) => (
+                { file_uid: params.file_uid, cancelled: false, reason: 'finished' }),
+            'GET /history/:task_uuid': ({ params }) => ({ task_uuid: params.task_uuid, status: 'COMPLETED' }),
+            ...routes,
+        },
+        transcribe: async (request, send) => {
+            const { processing, completed } = transcriptionMessages(request)
+            send(processing)
+            await announced.opened
+            send(completed)
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+    await cancelOnCard(page)
+    return announced
+}
+
+test('按取消時任務剛好轉完，照任務紀錄改成完成的檔案卡放回清單之後，才收到完成：照樣等待處理（#428）', async ({ page, mockBackend }) => {
+    const announced = await cancelAsItFinishes(page, mockBackend)
+    await waitUntilDone(page)
+
+    await putBack(page)
+    announced.open()
+
+    await addAnother(page)
+    await expect(page.getByText('等待處理', { exact: true })).toHaveCount(2)
+})
+
+test('按取消時任務剛好轉完、轉錄結果取不回來：收到完成時檔案卡補上結果（#428）', async ({ page, mockBackend }) => {
+    const announced = await cancelAsItFinishes(page, mockBackend, {
+        'GET /history/:task_uuid/download/:fmt': reply(500, { detail: '伺服器出錯了' }),
+    })
+    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toBeVisible()
+
+    announced.open()
+
+    await waitUntilDone(page)
+})
+
+test('伺服器說取消了、已取消的廣播卻沒有送到（Docker 模式連不上 Redis）：檔案卡馬上變成已取消，之後才到的進度不改它（#428）', async ({ page, mockBackend }) => {
+    let lateProgress = null
+    await mockBackend({
+        routes: {
+            'POST /upload': { filename: 'meeting_1.wav' },
+            'POST /transcription/:file_uid/cancel': ({ params }) => ({ file_uid: params.file_uid, cancelled: true }),
+        },
+        transcribe: async (request, send) => {
+            const { processing } = transcriptionMessages(request)
+            send(processing)
+            lateProgress = () => send({ ...processing, status_text: '轉錄中 2/5 分鐘' })
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+
+    await cancelOnCard(page)
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
+
+    // Redis 又連得上了，舊任務還沒停下來
+    lateProgress()
+    await addAnother(page)
+    await expect(page.getByText('已取消', { exact: true })).toBeVisible()
+})
+
+test('取消之後改用批次再送，送出之後舊任務才停下來：檔案卡照樣等到這一批的結果（#428）', async ({ page, mockBackend }) => {
+    const { oldTaskStops, uploaded } = await cancelBeforeTheTaskStops(page, mockBackend, {
+        batch: async (request, send) => {
+            oldTaskStops()
+            uploadProgress(request).forEach(send)
+            send(batchSubmitted(request.batch_id))
+        },
+    })
+    uploaded.open()
+
+    await page.getByLabel('處理模式').selectOption('batch')
+    await startTranscription(page)
+
+    // 任務頁的批次清單上沒有這一批了（取回或歸檔了）：檔案卡改成完成
+    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toBeVisible()
 })
 
 test('選本機時，檔案卡不提供附加使用者文稿的按鈕；選 Gemini 時有（#66）', async ({ page, mockBackend }) => {
@@ -1730,13 +2020,25 @@ const VAD_PREVIEW_ROUTES = {
 }
 
 test('開了開發者工具時，預覽一個檔案並顯示找到的切點', async ({ page, mockBackend }) => {
-    const backend = await mockBackend({ routes: VAD_PREVIEW_ROUTES })
+    // 預覽先停住，等檔案卡寫出預覽中
+    const previewed = gate()
+    const backend = await mockBackend({
+        routes: {
+            ...VAD_PREVIEW_ROUTES,
+            'POST /vad/test': async () => {
+                await previewed.opened
+                return VAD_PREVIEW_ROUTES['POST /vad/test']
+            },
+        },
+    })
     await openPage(page, PAGES.transcribe)
     // Gemini 的模型去靜音
     await page.getByLabel('供應商').selectOption('google')
     await addAudio(page)
 
     await page.getByRole('button', { name: '去靜音與切點預覽' }).click()
+    await expect(page.getByText('預覽中', { exact: true })).toBeVisible()
+    previewed.open()
 
     const dialog = page.getByRole('dialog', { name: '去靜音與切點預覽' })
     await expect(dialog.getByText('去靜音（speech_only）')).toBeVisible()
