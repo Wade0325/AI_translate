@@ -487,13 +487,11 @@ class TaskLifecycle:
         # （app.repositories.correction_repository 的 _lock_task），下面判斷時才不會漏掉剛記下的校正紀錄。
         # 標確認狀態的寫入也要先鎖這一列，才同樣不會漏掉
         completed = self._records.update_log_unless_cancelled(db, self._task_uuid, {
-            "status": TaskStatus.COMPLETED,
-            "unseen": True,
+            **self._records.finished_fields(TaskStatus.COMPLETED),
             "audio_duration_seconds": self._duration,
             "processing_time_seconds": elapsed,
             "total_tokens": tokens,
             "cost": cost,
-            "completed_at": datetime.now(),
             "service_tier_used": result.service_tier_used or "standard",
         }, commit=False)
         # 只有取消不蓋掉；其他狀態照實記成完成（例如啟動清掃把還在跑的任務記成了失敗）
@@ -565,10 +563,8 @@ class TaskLifecycle:
                   else "應用程式關閉時任務還在排隊，沒有開始轉錄")
         logger.warning(f"任務 {self._task_uuid} 沒有做完就停了: {detail}")
         self._end_abandoned(db, {
-            "status": TaskStatus.FAILED,
-            "unseen": True,
+            **self._records.finished_fields(TaskStatus.FAILED),
             **Failure(ErrorCode.INTERRUPTED, detail).fields(),
-            "completed_at": datetime.now(),
             **({"audio_filename": retained} if retained else {}),
         })
 
@@ -604,11 +600,9 @@ class TaskLifecycle:
             f"{''.join(traceback.format_exception(error))}")
         failure = describe(error)
         failed = self._records.update_log_unless_cancelled(db, self._task_uuid, {
-            "status": TaskStatus.FAILED,
-            "unseen": True,
+            **self._records.finished_fields(TaskStatus.FAILED),
             **failure.fields(),
             "processing_time_seconds": self._elapsed(),
-            "completed_at": datetime.now(),
             **self._usage(usage),
         })
         if not failed and self._is_record_cancelled(db):

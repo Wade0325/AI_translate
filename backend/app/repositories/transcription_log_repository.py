@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, NamedTuple, Optional, Tuple
+from typing import Dict, Any, List, Literal, NamedTuple, Optional, Tuple
 from sqlalchemy import ColumnElement, Row, and_, func, null, or_, select, true, union_all, update
 from sqlalchemy.orm import Session
 from app.core.batch_state import IN_PROGRESS
@@ -192,6 +192,15 @@ class TranscriptionLogRepository:
         db.commit()
         return list(cancelled)
 
+    @staticmethod
+    def finished_fields(status: Literal[TaskStatus.COMPLETED, TaskStatus.FAILED]) -> Dict[str, Any]:
+        """任務完成或失敗時一起寫的欄位：狀態、結束的時間，以及還沒看過（失敗的是還沒處理）。
+
+        記下完成或失敗的地方都從這裡拿：少了 ``unseen``，那個任務不會出現在現在的狀況裡（:meth:`current`）。取消的不必看過，
+        不用這個。
+        """
+        return {"status": status, "unseen": True, "completed_at": datetime.now()}
+
     def mark_seen(self, db: Session) -> int:
         """轉好了還沒看過的都記成看過，回傳有幾個。"""
         seen = db.query(TranscriptionLog).filter(
@@ -272,11 +281,9 @@ class TranscriptionLogRepository:
             )
             .update(
                 {
-                    TranscriptionLog.status: TaskStatus.FAILED,
-                    TranscriptionLog.unseen: True,
-                    TranscriptionLog.error_code: ErrorCode.INTERRUPTED,
-                    TranscriptionLog.error_message: detail,
-                    TranscriptionLog.completed_at: datetime.now(),
+                    **self.finished_fields(TaskStatus.FAILED),
+                    "error_code": ErrorCode.INTERRUPTED,
+                    "error_message": detail,
                 },
                 synchronize_session=False,
             )

@@ -56,6 +56,9 @@ TASK_GONE = Failure(
     ErrorCode.INTERRUPTED, "伺服器上已經沒有這個任務：可能是紀錄已經刪掉，或任務還沒做完應用程式就關閉了")
 """接回任務或批次時，伺服器上已經沒有這個任務（執行模式裡不在了，任務紀錄也沒有結束）時的錯誤碼與細節。"""
 
+REFUSALS = (UnsafeUploadFilenameError, MissingUploadError, UnsupportedModelError, PlaintextApiKeyError)
+"""請求被拒絕：:func:`submit_task` 丟出這些例外時，訊息就是給使用者看的原因。其他的例外都是非預期的錯誤，原因只記在 log。"""
+
 
 def start_transcription_task_sync(
         payload_str: str, file_uid: str, task_uuid: str, announce_queued: Callable[[], None]) -> None:
@@ -195,8 +198,7 @@ async def websocket_endpoint(
         try:
             await run_in_threadpool(start_transcription_task_sync, payload_str=payload_str, file_uid=file_uid,
                                     task_uuid=task_uuid, announce_queued=announce_queued)
-        except (UnsafeUploadFilenameError, MissingUploadError, UnsupportedModelError,
-                PlaintextApiKeyError) as e:
+        except REFUSALS as e:
             log_refusal(file_uid, e)
             await _not_submitted(websocket, file_uid, str(e), describe(e), code=1008)
             return

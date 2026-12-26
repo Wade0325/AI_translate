@@ -22,6 +22,7 @@ from app.api import batch
 from app.api.transcription import (
     QUEUED_TEXT,
     REATTACHED_TEXT,
+    REFUSALS,
     SUBMISSION_FAILED,
     SUBMISSION_FAILED_TEXT,
     log_refusal,
@@ -31,7 +32,6 @@ from app.core.error_codes import describe
 from app.core.task_status import TaskStatus
 from app.database.models import BatchJob, TranscriptionLog
 from app.database.session import get_db, traceback_without_db_details
-from app.provider.registry import UnsupportedModelError
 from app.repositories.batch_job_repository import BatchJobRepository
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.schemas.schemas import (
@@ -49,13 +49,11 @@ from app.schemas.schemas import (
     SubmittedTask,
     TaskRequest,
 )
-from app.services.api_keys import PlaintextApiKeyError
 from app.tasks import batch_core
 from app.tasks.lifecycle import failed_status
 from app.tasks.transcribe_core import cancel_queued_tasks, cancel_task
 from app.utils.identifiers import coerce_uuid
 from app.utils.logger import setup_logger
-from app.utils.paths import MissingUploadError, UnsafeUploadFilenameError
 from app.websocket.manager import manager
 
 logger = setup_logger(__name__)
@@ -76,7 +74,7 @@ def submit(request: TaskRequest):
     task_uuid = str(uuid4())
     try:
         submit_task(request, request.file_uid, task_uuid)
-    except (UnsafeUploadFilenameError, MissingUploadError, UnsupportedModelError, PlaintextApiKeyError) as e:
+    except REFUSALS as e:
         log_refusal(request.file_uid, e)
         return _not_submitted(400, str(e), **describe(e).fields())
     except Exception as e:
