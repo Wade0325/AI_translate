@@ -106,7 +106,7 @@ due 期限、value 數字、retraction 後來改口。
 - settled：agreed 說定、proposed 只是提議、undecided 還沒決定、unclear 聽不出來。
 
 待辦事項另外寫：
-- assignee：負責人的代號，例如 P1；不在場的人寫名字；沒有指名就不寫。提到一件事不代表他要做。
+- assignee：負責人的代號，例如 P1；不在場的人寫名字；不只一位時都寫，用頓號分開；沒有指名就不寫。提到一件事不代表他要做。
 - assignee_basis：volunteered 自己答應、assigned_acknowledged 別人指派而本人回應了、assigned_unacknowledged 別人指派而本人沒回應、\
 inferred 推測。
 - due_text：期限，照原話；沒有說就不寫。text 裡不要重複寫負責人和期限。
@@ -157,7 +157,8 @@ def _line(line: Line, several_files: bool) -> str:
 
 
 def _item(number: int, item: Item) -> str:
-    assignee = f"[{item.assignee_code}]" if item.assignee_code else item.assignee_name
+    who = item.assignee
+    assignee = who and (f"[{who.code}]" if who.code else who.name)
     details = "，".join(part for part in (
         f"負責人 {assignee}" if assignee else "", f"期限 {item.due_text}" if item.due_text else "") if part)
     return f"{number} {_KIND_NAMES[item.kind]}：{item.text}{f'（{details}）' if details else ''}"

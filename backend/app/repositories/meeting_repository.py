@@ -19,7 +19,7 @@ from app.core.error_codes import ErrorCode
 from app.database.models import (
     Meeting, MeetingFile, MeetingMinutes, MinutesCitation, MinutesFile, MinutesItem, MinutesOutput,
     MinutesParticipant, TranscriptionLog)
-from app.meetings.items import UNFINISHED, Author, Item, MinutesStatus
+from app.meetings.items import UNFINISHED, Assignee, Author, Item, MinutesStatus
 from app.meetings.transcript import Participant
 
 
@@ -147,11 +147,12 @@ class MeetingRepository:
             db.rollback()
             return
         for seq, item in enumerate(items):
+            assignee = item.assignee or Assignee()
             row = MinutesItem(
                 minutes_id=minutes_id, seq=seq, kind=item.kind, text=item.text, matter=item.matter,
                 aspect=item.aspect, value_text=item.value_text, value_number=item.value_number,
-                value_unit=item.value_unit, settled=item.settled, assignee_code=item.assignee_code,
-                assignee_name=item.assignee_name, assignee_basis=item.assignee_basis, due_text=item.due_text,
+                value_unit=item.value_unit, settled=item.settled, assignee_code=assignee.code,
+                assignee_name=assignee.name, assignee_basis=assignee.basis, due_text=item.due_text,
                 author=Author.LANGUAGE_MODEL)
             db.add(row)
             db.flush()

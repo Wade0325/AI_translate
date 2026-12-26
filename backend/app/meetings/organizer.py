@@ -24,10 +24,10 @@ from app.core.error_codes import ErrorCode, TaskFailedError
 from app.database.models import MinutesOutput
 from app.database.session import SessionLocal
 from app.language_model import LanguageModel, LanguageModelCancelled, LanguageModelNotOpen, Message
-from app.meetings import prompts, transcript
+from app.meetings import prompts
 from app.meetings.items import MinutesStatus, Step
 from app.meetings.merging import Reader, merged
-from app.meetings.transcript import FIRST_PASS, Line, Transcript
+from app.meetings.transcript import FIRST_PASS, Language, Line, Transcript, chunks, read, written_language
 from app.repositories.meeting_repository import MeetingRepository
 from app.runtime import run_mode
 from app.runtime.run_mode import RunModeClosedError
@@ -110,16 +110,16 @@ class _Organizing:
         self._id = minutes_id
 
     def run(self) -> None:
-        words, language = self._start()
-        reader = Reader(words)
+        transcript, language = self._start()
+        reader = Reader(transcript)
         model = language_model.current()
         if model is None:
             # 排隊時還開著，輪到時設定不見了：只有測試做得到，和沒有開一樣
             raise LanguageModelNotOpen()
         found = []
-        chunks = transcript.chunks(words.lines, FIRST_PASS)
-        for seq, chunk in enumerate(chunks):
-            reply = self._ask(model, Step.EXTRACTION, prompts.extraction(words, chunk, language),
+        parts = chunks(transcript.lines, FIRST_PASS)
+        for seq, chunk in enumerate(parts):
+            reply = self._ask(model, Step.EXTRACTION, prompts.extraction(transcript, chunk, language),
                               prompts.Extraction, seq=seq, chunk=chunk)
             found.append(reader.items(reply))
         items = merged(found)
@@ -129,22 +129,22 @@ class _Organizing:
             sentences = reader.summary(reply, items)
         with SessionLocal() as db:
             MeetingRepository.complete(db, self._id, [*sentences, *items])
-        logger.info(f"會議紀錄 {self._id}：{len(words.lines)} 個片段分 {len(chunks)} 塊，整理出 {len(items)} 項")
+        logger.info(f"會議紀錄 {self._id}：{len(transcript.lines)} 個片段分 {len(parts)} 塊，整理出 {len(items)} 項")
 
-    def _start(self) -> tuple[Transcript, transcript.Language]:
+    def _start(self) -> tuple[Transcript, Language]:
         with SessionLocal() as db:
             meeting = MeetingRepository.start(db, self._id)
             if meeting is None:
                 raise _Gone()
-            words = transcript.read(db, cast(datetime, meeting.held_at),
-                                    MeetingRepository.logs(db, cast(uuid.UUID, meeting.id)))
-            language = transcript.written_language(line.text for line in words.lines)
+            transcript = read(db, cast(datetime, meeting.held_at),
+                              MeetingRepository.logs(db, cast(uuid.UUID, meeting.id)))
+            language = written_language(line.text for line in transcript.lines)
             MeetingRepository.still_organizing(
                 db, self._id, prompt_version=prompts.PROMPT_VERSION, language=language,
                 chunking=json.dumps({Step.EXTRACTION: asdict(FIRST_PASS)}))
-            MeetingRepository.add_sources(db, self._id, words.task_uuids, words.participants)
+            MeetingRepository.add_sources(db, self._id, transcript.task_uuids, transcript.participants)
             db.commit()
-        return words, language
+        return transcript, language
 
     def _ask(self, model: LanguageModel, step: Step, messages: List[Message], reply_format: type[Format], *,
              seq: int = 0, chunk: Optional[Sequence[Line]] = None) -> Format:

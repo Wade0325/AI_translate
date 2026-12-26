@@ -398,7 +398,7 @@ class MinutesItem(Base):
     value_number = Column(Float, nullable=True)
     value_unit = Column(String, nullable=True)
     settled = Column(String, nullable=True)       # 說定了沒：app.meetings.items.Settled
-    assignee_code = Column(String, nullable=True) # 負責人的代號；不在場的人沒有代號，只有名字
+    assignee_code = Column(String, nullable=True) # 負責人的代號；不在場或不只一位時寫在 assignee_name
     assignee_name = Column(Text, nullable=True)
     assignee_basis = Column(String, nullable=True)  # 負責人的依據：app.meetings.items.AssigneeBasis
     due_text = Column(Text, nullable=True)        # 期限，照原話

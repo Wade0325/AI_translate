@@ -14,7 +14,7 @@ from difflib import SequenceMatcher
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 from app.meetings import prompts
-from app.meetings.items import Citation, Item, Kind, Supports
+from app.meetings.items import Assignee, AssigneeBasis, Citation, Item, Kind, Supports
 from app.meetings.transcript import Line, Transcript
 
 _CODE = re.compile(r"\[(P\d+)\]")
@@ -84,9 +84,8 @@ class Reader:
                     value_text=_filled(written.value_text), value_number=written.value_number,
                     value_unit=_filled(written.value_unit), settled=written.settled)
         if isinstance(written, prompts.ExtractedActionItem):
-            code, name = self._assignee(written.assignee)
-            item = replace(item, assignee_code=code, assignee_name=name, due_text=self._optional(written.due_text),
-                           assignee_basis=written.assignee_basis if code or name else None)
+            item = replace(item, assignee=self._assignee(written.assignee, written.assignee_basis),
+                           due_text=self._optional(written.due_text))
         return item
 
     def _text(self, written: str) -> str:
@@ -102,15 +101,21 @@ class Reader:
     def _optional(self, written: Optional[str]) -> Optional[str]:
         return self._text(written or "") or None
 
-    def _assignee(self, written: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
-        """（代號, 不在場的人的名字）；看不出是誰時都是 None。"""
-        assignee = (written or "").strip().strip("[]").strip()
-        if assignee in self._codes:
-            return assignee, None
-        if assignee in self._people:
-            return self._people[assignee], None
-        # 不存在的代號不是名字
-        return None, None if re.fullmatch(r"P\d+", assignee) else assignee or None
+    def _assignee(self, written: Optional[str], basis: Optional[AssigneeBasis]) -> Optional[Assignee]:
+        """看不出是誰時是 None。"""
+        text = (written or "").strip()
+        if whole := re.fullmatch(r"\[([^\[\]]*)\]", text):
+            text = whole[1].strip()
+        if text in self._people:
+            return Assignee(code=self._people[text], basis=basis)
+        # 這一欄寫的是人，沒加方括號的 P1 一定是代號
+        text = self._text(re.sub(rf"(?<![\[{_LATIN}])(P\d+)(?![\]{_LATIN}])", r"[\1]", text))
+        codes = set(_CODE.findall(text))
+        others = re.search(r"\w", _CODE.sub("", text))
+        if len(codes) == 1 and not others:
+            return Assignee(code=codes.pop(), basis=basis)
+        # 都是不存在的代號：不知道是誰
+        return Assignee(name=text, basis=basis) if codes or others else None
 
 
 def _mention(written: str) -> str:
@@ -169,7 +174,7 @@ def _same(a: Item, b: Item) -> bool:
     寧可留兩項：把「預算通過」和「沒有預算」合成一項，比同一件事列兩次嚴重。
     """
     lines = {citation.line.number for citation in a.citations}
-    assignees = {item.assignee_code or item.assignee_name for item in (a, b)} - {None}
+    assignees = {(item.assignee.code, item.assignee.name) for item in (a, b) if item.assignee}
     return (a.kind == b.kind and any(citation.line.number in lines for citation in b.citations)
             and len(assignees) < 2
             and _numbers(a.text) == _numbers(b.text) and _negations(a.text) == _negations(b.text))
@@ -177,11 +182,9 @@ def _same(a: Item, b: Item) -> bool:
 
 def _together(a: Item, b: Item) -> Item:
     """留先抽到的寫法，出處合在一起；負責人與期限，先抽到的沒有寫才用另一項的。"""
-    owned = a if a.assignee_code or a.assignee_name else b
     return replace(
         a, citations=_citations((citation.line, citation.supports) for citation in [*a.citations, *b.citations]),
-        assignee_code=owned.assignee_code, assignee_name=owned.assignee_name, assignee_basis=owned.assignee_basis,
-        due_text=a.due_text or b.due_text)
+        assignee=a.assignee or b.assignee, due_text=a.due_text or b.due_text)
 
 
 _NEGATIONS = re.compile(r"取り?消し?|取消|中止|ない|なし|ません|[不沒无無未]")

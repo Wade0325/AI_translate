@@ -31,7 +31,11 @@ class _File:
 
     def speaker(self, number: Optional[str]) -> Optional[str]:
         """說話者現在的名字；還沒取名是說話者編號。"""
-        return None if number is None or self.one_speaker else self.names.get(number, number)
+        return None if number is None or self.one_speaker else self.name(number)
+
+    def name(self, number: str) -> str:
+        """文字裡與負責人的名字。整理之後才改成同一位說話者時照樣寫出來：拿掉就看不出誰要做什麼。"""
+        return self.names.get(number, number)
 
     def end(self, index: int) -> Optional[float]:
         """這個片段播到哪裡：沒有結束時間的播到下一個片段開始；後面沒有片段時是 None，播到檔案結束。"""
@@ -80,7 +84,7 @@ def _minutes(db: Session, minutes: MeetingMinutes, files: Dict[uuid.UUID, _File]
     for person in MeetingRepository.participants(db, minutes_id):
         file = files.get(cast(uuid.UUID, person.task_uuid))
         speaker = cast(str, person.speaker)
-        names[cast(str, person.code)] = file.names.get(speaker, speaker) if file is not None else speaker
+        names[cast(str, person.code)] = file.name(speaker) if file is not None else speaker
     where = {(task_uuid, segment["seg_key"]): (file, index)
              for task_uuid, file in files.items() for index, segment in enumerate(file.segments)}
     citations = MeetingRepository.citations(db, minutes_id)
@@ -107,7 +111,7 @@ def _item(row: MinutesItem, citations: Sequence[MinutesCitation], names: Dict[st
         id=cast(int, row.id),
         text=with_names(cast(str, row.text), names),
         matter=shown(row.matter),
-        assignee=names.get(code) if code is not None else cast(Optional[str], row.assignee_name),
+        assignee=names.get(code) if code is not None else shown(row.assignee_name),
         due=shown(row.due_text),
         citations=[_citation(citation, where) for citation in reversed(cited.values())],
     )

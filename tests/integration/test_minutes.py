@@ -201,6 +201,29 @@ def test_every_text_on_the_page_follows_a_new_name(api, fake, fake_language_mode
     assert minutes["discussion_points"][0]["matter"] == "陳怡君的報告"
 
 
+@pytest.mark.parametrize("written, shown", [
+    ("P1、P2", "王大明、S1"),
+    ("[P1]、[P2]", "王大明、S1"),
+    ("[P1、P2]", "王大明、S1"),
+    ("王小明和林志偉", "王大明和林志偉"),
+    ("P1 王小明", "王大明"),
+    ("P8、P9", None),
+])
+def test_however_the_people_to_do_it_are_written_they_are_shown_by_name(
+        api, fake, fake_language_model, written, shown):
+    # 會議裡有人說過 P1：文字裡沒加方括號的 P1 分不出是不是人，負責人那一欄的一定是
+    task = transcribe(api, fake, [(0.5, 2.0, 0, "P1 的问题先修。"), (2.2, 3.0, 1, "好。")])
+    name(api, task, "S0", "王小明")
+    fake_language_model.script = [extraction(action_items=[item("修問題", 1, assignee=written)]), summary()]
+    meeting_id = add_meeting(api, task)
+    organized(api, meeting_id)
+
+    name(api, task, "S0", "王大明")
+
+    [action] = meeting(api, meeting_id)["minutes"]["action_items"]
+    assert action["assignee"] == shown
+
+
 def test_a_one_character_name_is_still_the_person_in_the_meeting(api, fake, fake_language_model):
     task = transcribe(api, fake, LINES)
     name(api, task, "S0", "王")

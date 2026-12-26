@@ -99,6 +99,17 @@ class Citation:
     supports: Supports
 
 
+@dataclass(frozen=True)
+class Assignee:
+    """待辦事項的負責人：``code`` 與 ``name`` 恰好有一個。"""
+
+    code: Optional[str] = None
+    """參加的一位。"""
+    name: Optional[str] = field(default=None, repr=False)
+    """不在場的人的名字，或不只一位；裡面參加的人是代號，例如 ``[P1]、林志偉``。"""
+    basis: Optional[AssigneeBasis] = None
+
+
 @dataclass
 class Item:
     """一項；``text`` 裡參加的人是代號。"""
@@ -112,8 +123,6 @@ class Item:
     value_number: Optional[float] = field(default=None, repr=False)
     value_unit: Optional[str] = None
     settled: Optional[Settled] = None
-    assignee_code: Optional[str] = None
-    assignee_name: Optional[str] = field(default=None, repr=False)
-    """不在場的負責人：沒有代號，只有名字。"""
-    assignee_basis: Optional[AssigneeBasis] = None
+    assignee: Optional[Assignee] = None
+    """待辦事項才有；沒有指名是 None。"""
     due_text: Optional[str] = field(default=None, repr=False)
