@@ -87,7 +87,10 @@ def receive_until_text(ws, text: str) -> dict:
 
 
 def dispatched(ws) -> str:
-    """等到這條連線剛送出的任務派送好了（執行模式裡有它了），回傳任務 id。排隊中的那一則由這裡收。"""
+    """等到這條連線剛送出的任務派送好了（執行模式裡有它了），回傳任務 id。排隊中的那一則由這裡收。
+
+    這個任務要停著，或排在停著的任務後面：轉完之後執行模式裡就沒有它了，會等不到。
+    """
     task_uuid = receive(ws)["task_uuid"]
     wait_until(lambda: run_mode.get().is_alive(task_uuid))
     return task_uuid

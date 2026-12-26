@@ -185,7 +185,8 @@ def test_gemini_gets_neither_the_original_filename_nor_does_the_log(
     assert genai.display_names
     assert not any("王小明" in (name or "") for name in genai.display_names)
     assert "王小明" not in log_file()
-    assert history(api, "王小明")["original_filename"] == "王小明的會議.wav"
+    recorded = api.get(f"/api/v1/history/{end['task_uuid']}").json()
+    assert recorded["original_filename"] == "王小明的會議.wav"
 
 
 def test_single_file_stores_segments_labelled_like_the_local_provider(api, in_process_run_mode, genai):

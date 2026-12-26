@@ -20,7 +20,7 @@ from app.core.batch_state import IN_PROGRESS, BatchState
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode, Failure, describe
 from app.core.task_status import TaskStatus
-from app.database.models import BatchFile
+from app.database.models import BatchFile, BatchJob
 from app.database.session import SessionLocal, get_db, traceback_without_db_details
 from app.provider.registry import UnsupportedModelError, check_request
 from app.repositories.batch_job_repository import BatchJobRepository
@@ -61,10 +61,6 @@ QUEUED_TEXT = "排隊中"
 REATTACHED_TEXT = "處理中"
 """接回批次時，批次已經開始、還沒送出給供應商（去靜音、上傳）：給畫面看的狀態文字，之後的進度照樣由
 批次廣播（#286）。"""
-
-SUBMITTED_TEXT = "等待批次結果"
-"""接回批次時，批次已經送出給供應商：和送出時一樣，畫面把還在等的檔案改成批次等待，結果到任務頁取回
-（#286）。"""
 
 NOT_SUBMITTED = Failure(
     ErrorCode.SUBMIT_FAILED,
@@ -472,20 +468,27 @@ def batch_state(batch_id: str, submission: Optional[Submission]) -> list[dict]:
         ended = [(row, ended_status(db, row.task_uuid)) for row in rows]
         # 讀出來的值：型別檢查把 Column 的屬性看成欄位本身，不是它的值
         status = cast(str, job.status)
-        submitted = bool(cast(Optional[str], job.gemini_job_name))
+        now = reattached_status(job)
         alive = (batch_core.watched(job) if status in IN_PROGRESS
                  else run_mode.get().is_alive(cast(Optional[str], job.celery_task_id) or ""))
     messages = [_file_status(batch_id, row, status) for row, status in ended if status is not None]
     remaining = [row for row, status in ended if status is None]
     if not remaining:
         return messages
-    if submitted:
-        return [*messages, _batch_status(batch_id, TaskStatus.BATCH_SUBMITTED, SUBMITTED_TEXT)]
-    if alive is False or status == BatchState.FAILED:
+    stopped = alive is False or status == BatchState.FAILED
+    if stopped and now["status_code"] != TaskStatus.BATCH_SUBMITTED:
         return [*messages, *(_file_status(batch_id, row, {
             "status_code": TaskStatus.FAILED, "status_text": f"任務失敗: {TASK_GONE.detail}",
             **TASK_GONE.fields()}) for row in remaining)]
-    return [*messages, _batch_status(batch_id, TaskStatus.PROCESSING, REATTACHED_TEXT)]
+    return [*messages, _batch_status(batch_id, **now)]
+
+
+def reattached_status(job: BatchJob) -> dict:
+    """還在進行的批次現在的狀態碼與文字，看送出給供應商了沒。接回批次時給這一則；問現在的狀況、還沒有更新的狀態廣播時
+    也是（:mod:`app.api.tasks`）。"""
+    if cast(Optional[str], job.gemini_job_name):
+        return {"status_code": TaskStatus.BATCH_SUBMITTED, "status_text": batch_core.SUBMITTED_TEXT}
+    return {"status_code": TaskStatus.PROCESSING, "status_text": REATTACHED_TEXT}
 
 
 def _unrecorded(batch_id: str, submission: Optional[Submission]) -> dict:

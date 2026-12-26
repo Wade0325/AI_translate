@@ -10,6 +10,8 @@ Redis 換成 fakeredis；Celery 的 broker 與結果後端放記憶體，任務�
 worker 照 Docker 模式分開：單檔的本機任務只由消費 ``local_asr`` 的 worker（主機的 GPU worker，
 ``local_worker.bat``）執行，批次只由消費預設佇列的 worker（celery-worker 容器）執行；
 佇列路由錯了，任務就沒有 worker 拿，測試等不到結果。
+
+每個測試用自己的資料庫：現在的狀況（``GET /tasks``）是整個資料庫的，別的測試留下的紀錄會混進來。
 """
 import os
 import threading
@@ -53,6 +55,12 @@ FILE_TIMES = {"recorded_at": "2025-03-14T10:00:00", "file_modified_at": "2025-03
 
 
 # ─── fixtures ────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def test_engine(own_database):
+    """每個測試用自己的資料庫。"""
+    return own_database
+
 
 @pytest.fixture
 def redis_server():
@@ -115,9 +123,7 @@ def worker(app, fake, queue: str):
         try:
             yield
         finally:
-            for hold in (fake.hold, *fake.poll_holds):
-                if hold is not None:
-                    hold.set()
+            fake.release_holds()
 
 
 @pytest.fixture
@@ -221,15 +227,14 @@ def test_cancelling_a_running_task_stops_it_at_the_next_check(api, fake, gpu_wor
     wait_until(lambda: record(api, cancelled["task_uuid"]).get("status") == TaskStatus.CANCELLED)
 
 
-def test_cancelling_a_queued_task_revokes_it_and_the_worker_discards_it(
+def test_cancelling_one_or_all_of_the_queue_revokes_them_and_the_worker_discards_them(
         api, fake, gpu_worker, celery_app, data_dir):
-    # GPU worker 只有一個：第一個任務停在供應商時，第二個排在佇列裡
+    # GPU worker 只有一個：第一個任務停在供應商時，之後送出的都排在佇列裡
     fake.script = [list(LINES)]
     fake.hold = threading.Event()
-    first, second = upload(api, "first.wav"), upload(api, "second.wav")
-    with api.websocket_connect("/api/v1/ws/uid-docker-first") as ws:
-        submit(ws, first)
-        assert fake.started.wait(TIMEOUT)
+    running = send_task(api, "uid-docker-first", "first.wav")
+    assert fake.started.wait(TIMEOUT)
+    second = upload(api, "second.wav")
     with api.websocket_connect("/api/v1/ws/uid-docker-queued") as ws:
         submit(ws, second)
         # 排在佇列裡的任務，畫面看得到排隊中
@@ -242,14 +247,22 @@ def test_cancelling_a_queued_task_revokes_it_and_the_worker_discards_it(
     # Celery 查不出排隊中的任務在不在（PENDING），不必等 worker：馬上就是已取消，錄音也收好了
     assert record(api, queued)["status"] == TaskStatus.CANCELLED
     assert second not in leftovers(data_dir)
+
+    # 再排兩個，一次全部取消：正在轉的不停
+    rest = [send_task(api, f"uid-docker-{name}", name) for name in ("third.wav", "fourth.wav")]
+    assert api.post("/api/v1/tasks/cancel-queued").json() == {"cancelled": rest}
+    now = current_tasks(api)
+    assert ([task["task_uuid"] for task in now["processing"]], now["queued"]) == ([running], [])
     fake.hold.set()
 
-    # worker 輪到它時直接丟掉、再收尾一次：Celery 記成已撤銷（不是開始之後看到取消旗標才停下），
+    # worker 輪到它們時直接丟掉、再收尾一次：Celery 記成已撤銷（不是開始之後看到取消旗標才停下），
     # 供應商只轉了第一個，錄音還在
-    wait_until(lambda: AsyncResult(queued, app=celery_app).state == "REVOKED")
-    assert record(api, queued)["status"] == TaskStatus.CANCELLED
+    for task_uuid in (queued, *rest):
+        wait_until(lambda task_uuid=task_uuid: AsyncResult(task_uuid, app=celery_app).state == "REVOKED")
+        assert record(api, task_uuid)["status"] == TaskStatus.CANCELLED
+        assert api.get(f"/api/v1/transcripts/{task_uuid}/audio").content == synthetic_audio()
+    assert record(api, running)["status"] == TaskStatus.COMPLETED
     assert len(fake.calls) == 1
-    assert api.get(f"/api/v1/transcripts/{queued}/audio").content == synthetic_audio()
 
 
 def test_a_queued_task_whose_queue_is_gone_is_cancelled_at_once(api, celery_app, data_dir):

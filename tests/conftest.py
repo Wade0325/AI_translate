@@ -10,7 +10,7 @@
 import logging
 import sys
 import pytest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from unittest.mock import MagicMock
 from sqlalchemy.orm import sessionmaker
 
@@ -34,23 +34,43 @@ sys.modules["silero_vad"] = None
 
 # ─── 2. SQLite 測試資料庫 ───────────────────────────────────────────────────
 
+@contextmanager
+def _database(path):
+    """在 path 建一個 SQLite 檔案資料庫，引擎與免安裝模式用同一個工廠建立；離開時關掉它的連線。"""
+    from app.database.models import Base
+    from app.database.session import _create_engine
+
+    engine = _create_engine(f"sqlite:///{path.as_posix()}")
+    Base.metadata.create_all(bind=engine)
+    yield engine
+    engine.dispose()
+
+
 @pytest.fixture(scope="session")
 def test_engine(tmp_path_factory):
-    """整個測試 session 共用的 SQLite 檔案資料庫，引擎與免安裝模式用同一個工廠建立。
+    """整個測試 session 共用的 SQLite 檔案資料庫。
 
     每個 session 各用自己的連線，和真的資料庫一樣：背景任務的執行緒與 API 請求不會
     共用交易，一邊收尾的 rollback 不會丟掉另一邊還沒 commit 的寫入。in-memory 資料庫
     得靠 StaticPool 讓所有執行緒共用一條連線，就會出這種事（見
     tests/integration/test_test_database.py）。
     """
-    from app.database.models import Base
-    from app.database.session import _create_engine
+    with _database(tmp_path_factory.mktemp("db") / "test.db") as engine:
+        yield engine
 
-    path = tmp_path_factory.mktemp("db") / "test.db"
-    engine = _create_engine(f"sqlite:///{path.as_posix()}")
-    Base.metadata.create_all(bind=engine)
-    yield engine
-    engine.dispose()
+
+@pytest.fixture
+def own_database(tmp_path):
+    """這個測試自己的空資料庫：看的是整個資料庫的清單與數字時，別的測試 commit 的紀錄會混進來。
+
+    整個測試檔都要用自己的，就在檔案裡換掉 ``test_engine``，其他 fixture 跟著用它::
+
+        @pytest.fixture
+        def test_engine(own_database):
+            return own_database
+    """
+    with _database(tmp_path / "own.db") as engine:
+        yield engine
 
 
 @pytest.fixture
@@ -293,10 +313,7 @@ def fake():
     provider = FakeProvider()
     previous = registry.register("fake", provider)
     yield provider
-    for hold in (provider.hold, *provider.holds, *provider.poll_holds):
-        if hold is not None:
-            # 放行還停在 hold 的轉錄與查詢，worker 執行緒才結束得了
-            hold.set()
+    provider.release_holds()
     registry.register("fake", previous)
 
 

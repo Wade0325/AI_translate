@@ -2,6 +2,8 @@
 
 和 test_provider_seam.py 同一個接縫。每個測試用自己的資料庫：清單與數字是整個資料庫的，別的測試留下的紀錄會混進來。
 需要一個接一個放行的，用假供應商的 ``holds`` 決定誰先誰後，不等時間。
+
+任務在背景一直往前走，每問一次答案都可能不同：要一起比的從同一次的答案拿，等也等一個成立之後就不會再變的條件。
 """
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +22,7 @@ from app.core.batch_state import BatchState
 from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import BatchFile, BatchJob, TranscriptionLog
 from app.database.session import _create_engine
+from app.exceptions import TransientError
 from app.repositories.batch_job_repository import BatchJobRepository
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.runtime import run_mode
@@ -48,14 +51,9 @@ LINES = [(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]
 # ─── fixtures ────────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def test_engine(tmp_path):
-    """這個測試自己的資料庫，換掉整個 session 共用的那一個。"""
-    from app.database.models import Base
-
-    engine = _create_engine(f"sqlite:///{(tmp_path / 'tasks.db').as_posix()}")
-    Base.metadata.create_all(bind=engine)
-    yield engine
-    engine.dispose()
+def test_engine(own_database):
+    """每個測試用自己的資料庫。"""
+    return own_database
 
 
 @pytest.fixture
@@ -102,13 +100,15 @@ def test_three_files_are_transcribed_in_order_and_counted_until_they_are_seen(ap
 
     # GPU 佇列只有一個 worker：第一個在轉，後面兩個照送出的先後排隊
     wait_until(lambda: ids(now()["processing"]) == [first])
-    listed = now()["processing"] + now()["queued"]
-    assert [(task["task_uuid"], task["file_uid"], task["original_filename"]) for task in listed] == [
+    listed = now()
+    assert [(task["task_uuid"], task["file_uid"], task["original_filename"])
+            for task in listed["processing"] + listed["queued"]] == [
         (task_uuid, f"uid-{name}", name) for task_uuid, name in zip((first, second, third), names, strict=True)]
 
     holds[0].set()
     wait_until(lambda: ids(now()["processing"]) == [second])
-    assert (ids(now()["queued"]), now()["unseen_completed"]) == ([third], 1)
+    listed = now()
+    assert (ids(listed["queued"]), listed["unseen_completed"]) == ([third], 1)
 
     holds[1].set()
     holds[2].set()
@@ -119,9 +119,12 @@ def test_three_files_are_transcribed_in_order_and_counted_until_they_are_seen(ap
 
 def test_another_browser_gets_the_same_answer(api, fake):
     holds = held(fake, 3)
+    fake.reports = ["轉到一半了"]
     sent = [send_task(api, f"uid-{number}") for number in range(3)]
     holds[0].set()
-    wait_until(lambda: ids(current_tasks(api)["processing"]) == [sent[1]])
+    # 第二個轉到一半停住了，答案才不會再變
+    wait_until(lambda: [(task["task_uuid"], task["status_text"]) for task in current_tasks(api)["processing"]]
+               == [(sent[1], fake.reports[-1])])
     other = TestClient(api.app)
 
     assert current_tasks(other) == current_tasks(api)
@@ -328,12 +331,13 @@ def test_what_ends_after_the_cancel_stays_cancelled(api, fake, end):
     assert stored_segments(api, unwanted) == []
 
 
-@pytest.mark.parametrize("end", [LINES, Fail("模型壞掉了")], ids=["completed", "failed"])
-def test_a_task_that_already_ended_cannot_be_cancelled(api, fake, end):
+@pytest.mark.parametrize("end, ended", [
+    (LINES, TaskStatus.COMPLETED), (Fail("模型壞掉了"), TaskStatus.FAILED),
+], ids=["completed", "failed"])
+def test_a_task_that_already_ended_cannot_be_cancelled(api, fake, end, ended):
     fake.script = [end]
     task_uuid = send_task(api, "uid-ended")
-    wait_until(lambda: not current_tasks(api)["processing"] and not current_tasks(api)["queued"])
-    ended = status_of(api, task_uuid)
+    wait_until(lambda: status_of(api, task_uuid) == ended)
     before = current_tasks(api)
 
     assert cancel(api, task_uuid) == {"task_uuid": task_uuid, "cancelled": False, "reason": "finished"}
@@ -501,6 +505,16 @@ def follow_batch(api, batch_id: str):
     return api.websocket_connect(f"/api/v1/batch/ws/{batch_id}/reattach")
 
 
+def shown_status(api) -> tuple[str, str]:
+    """清單上唯一的批次現在的狀態碼與文字。"""
+    [batch] = current_tasks(api)["batches"]
+    return batch["status_code"], batch["status_text"]
+
+
+def heard_status(message: dict) -> tuple[str, str]:
+    return message["status_code"], message["status_text"]
+
+
 def test_a_batch_is_listed_with_its_files_until_they_have_all_ended(api, batch_fake):
     batch_fake.script = [list(LINES), Fail("模型壞掉了")]
     batch_fake.poll_holds = [threading.Event()]  # 送出了，第一次去查就停著
@@ -509,12 +523,13 @@ def test_a_batch_is_listed_with_its_files_until_they_have_all_ended(api, batch_f
     send_batch(api, "batch-here", names)
 
     assert batch_fake.polling.wait(TIMEOUT)
-    [batch] = current_tasks(api)["batches"]
+    now = current_tasks(api)
+    # 一批自成一組：它的檔案不列在一個一個轉的裡面
+    assert {**now, "batches": []} == NOTHING
+    [batch] = now["batches"]
     assert (batch["batch_id"], batch["is_alive"], batch["recoverable"]) == ("batch-here", True, False)
     assert [(file["file_uid"], file["original_filename"], file["status_code"]) for file in batch["files"]] == [
         (name, name, TaskStatus.PROCESSING) for name in names]
-    # 一批自成一組：它的檔案不列在一個一個轉的裡面
-    assert current_tasks(api) == {**NOTHING, "batches": [batch]}
 
     batch_fake.poll_holds[0].set()
     wait_until(lambda: current_tasks(api)["batches"] == [])
@@ -572,7 +587,9 @@ def test_a_batch_reads_the_same_here_as_on_its_websocket(api, batch_fake, monkey
     batch_fake.batch_polls = ["RUNNING"]
     batch_fake.poll_holds = [threading.Event(), threading.Event()]
     send_batch(api, "batch-both", ["both.wav"])
-    assert batch_fake.started.wait(TIMEOUT)  # 停在上傳
+    assert batch_fake.started.wait(TIMEOUT)
+    # 停在上傳：這一則已經送出去了，接上之後不會再收到
+    wait_until(lambda: shown_status(api) == (TaskStatus.PROCESSING, "上傳到 假供應商 中 1/1"))
     heard = []
 
     with follow_batch(api, "batch-both") as ws:
@@ -580,12 +597,34 @@ def test_a_batch_reads_the_same_here_as_on_its_websocket(api, batch_fake, monkey
         batch_fake.hold.set()
         for poll in batch_fake.poll_holds:
             heard.append(receive(ws))
-            [batch] = current_tasks(api)["batches"]
-            assert (batch["status_code"], batch["status_text"]) == (heard[-1]["status_code"], heard[-1]["status_text"])
+            assert shown_status(api) == heard_status(heard[-1])
             poll.set()
 
     # 送出了；然後查過一次，還在處理
     assert [message["status_code"] for message in heard] == [TaskStatus.BATCH_SUBMITTED, TaskStatus.PROCESSING]
+
+
+def test_a_batch_shows_its_latest_text_whether_it_is_about_the_batch_or_one_file(
+        api, batch_fake, quick_transient_retries):
+    # 第一個檔案上傳時碰到一次暫時錯誤（整批的文字），第三個停在上傳（那個檔案的文字），放行之後失敗；要送出時停住了
+    batch_fake.holds = [threading.Event() for _ in range(4)]  # 第一個上傳兩次，另外兩個各一次
+    batch_fake.upload_errors = [TransientError("忙線中"), None, None, RuntimeError("讀不到檔案")]
+    batch_fake.submit_errors = [Restart()]
+    *before, third = batch_fake.holds
+    send_batch(api, "batch-moving", ["busy.wav", "fine.wav", "broken.wav"])
+
+    with follow_batch(api, "batch-moving") as ws:
+        receive(ws)  # 接回時先補的那一則：收到就接上了
+        for hold in before:
+            hold.set()
+        latest = receive_until_text(ws, "上傳到 假供應商 中 3/3")
+        assert shown_status(api) == heard_status(latest)
+        third.set()
+        assert receive_until(ws, TaskStatus.FAILED)[-1]["file_uid"] == "broken.wav"
+
+    wait_until(lambda: not current_tasks(api)["batches"][0]["is_alive"])
+    # 一個檔案結束了，整批的文字還是原來那一則
+    assert shown_status(api) == heard_status(latest)
 
 
 def test_a_waiting_batch_can_be_followed_by_its_id(api, batch_fake):

@@ -106,6 +106,10 @@ class _Interrupted(_BatchError):
     """輪詢中斷：送出的檔案都照失敗結束、批次記成失敗了，之後還能從復原入口接手。"""
 
 
+SUBMITTED_TEXT = "等待批次結果"
+"""批次已經送出給供應商：給畫面看的狀態文字，畫面把還在等的檔案改成批次等待，結果到任務頁取回。送出時廣播，之後接回批次、
+問現在的狀況時也給這一句（:func:`app.api.batch.reattached_status`）。"""
+
 STOPPED_WHILE_UPLOADING = "上傳時服務停止了，批次沒有送出"
 """上傳時停住的批次，還沒結束的檔案失敗的原因（:func:`end_stopped_uploads`）。"""
 
@@ -431,7 +435,7 @@ class _Run:
                 return
             name = self._submit(adapter, uploaded)
             self._save_submitted(name, uploaded)
-            self._publish("等待批次結果", TaskStatus.BATCH_SUBMITTED)
+            self._publish(SUBMITTED_TEXT, TaskStatus.BATCH_SUBMITTED)
 
             _Watch(self._batch_id, self._publish, self._own_lifecycle,
                    started_at=self._started_at).until_done(adapter, name, label)

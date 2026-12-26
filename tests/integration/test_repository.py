@@ -42,16 +42,10 @@ def _create_transcription_log(db: Session, **kwargs) -> TranscriptionLog:
 
 
 @pytest.fixture
-def empty_db(tmp_path):
+def empty_db(own_database):
     """只給一個測試用的空資料庫：共用的測試資料庫留著別的測試 commit 的紀錄，算不出確切的統計。"""
-    from app.database.models import Base
-    from app.database.session import _create_engine
-
-    engine = _create_engine(f"sqlite:///{(tmp_path / 'stats.db').as_posix()}")
-    Base.metadata.create_all(bind=engine)
-    with sessionmaker(bind=engine)() as session:
+    with sessionmaker(bind=own_database)() as session:
         yield session
-    engine.dispose()
 
 
 # ─── ModelSettingsRepository ─────────────────────────────────────────────────

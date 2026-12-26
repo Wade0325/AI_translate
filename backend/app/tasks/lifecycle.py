@@ -178,6 +178,15 @@ def _failed(failure: Failure, error: Exception) -> _Outcome:
     return _Outcome(TaskStatus.FAILED, _failed_text(failure.detail), error=error, failure=failure)
 
 
+@contextmanager
+def best_effort(step: str, task_uuid) -> Iterator[None]:
+    """收尾或取消這個任務的一步：失敗只記 log，接著做下一步。"""
+    try:
+        yield
+    except Exception as e:
+        logger.warning(f"{step}失敗 (task={task_uuid}): {without_db_details(e)}")
+
+
 class _Submissions:
     """單檔任務一個一個送出：寫下排隊中的紀錄、交給執行模式之後，才輪到下一個，紀錄的先後就是佇列的先後。"""
 
@@ -342,7 +351,7 @@ class TaskLifecycle:
         """
         with SessionLocal() as db:
             if not cancelled:
-                with self._best_effort("收拾沒有做完的任務"):
+                with best_effort("收拾沒有做完的任務", self._task_uuid):
                     self._interrupt(db)
                 return
             try:
@@ -577,10 +586,10 @@ class TaskLifecycle:
         才斷線），任務已經開始了，紀錄與上傳檔都是它的。紀錄收不掉時上傳檔也留著，之後和它一起收拾。
         """
         withdrawn = False
-        with self._best_effort("收掉排隊中的任務紀錄"), SessionLocal() as db:
+        with best_effort("收掉排隊中的任務紀錄", self._task_uuid), SessionLocal() as db:
             withdrawn = self._records.withdraw_queued(db, self._task_uuid)
         if withdrawn and self._input is not None:
-            with self._best_effort("清理上傳檔"):
+            with best_effort("清理上傳檔", self._task_uuid):
                 _delete_upload(self._input)
 
     def _fail(self, db: Session, error: Exception,
@@ -619,10 +628,10 @@ class TaskLifecycle:
         # 使用者刪掉的任務沒有紀錄可以掛，不留
         retained = None
         if self._input is not None and not self._deleted:
-            with self._best_effort("保留音檔"):
+            with best_effort("保留音檔", self._task_uuid):
                 retained = audio_store.retain(self._input, self._task_uuid)
         if retained:
-            with self._best_effort("記下保留音檔"):
+            with best_effort("記下保留音檔", self._task_uuid):
                 # 前面失敗的寫入可能讓 session 停在 pending rollback，先復原才寫得進去
                 db.rollback()
                 self._records.update_log(db, self._task_uuid, {"audio_filename": retained})
@@ -634,20 +643,12 @@ class TaskLifecycle:
                 logger.warning(
                     f"音檔沒保留成，上傳檔留在暫存區 (task={self._task_uuid}): {self._input}")
             else:
-                with self._best_effort("清理上傳檔"):
+                with best_effort("清理上傳檔", self._task_uuid):
                     _delete_upload(self._input)
         # 任務結束之後沒有人再看取消旗標。應用程式正在關閉時，旗標已經跟著執行模式沒了，不必清
-        with self._best_effort("清除取消旗標"), suppress(run_mode.RunModeClosedError):
+        with best_effort("清除取消旗標", self._task_uuid), suppress(run_mode.RunModeClosedError):
             run_mode.get().clear_cancel(self._task_uuid)
         return retained
-
-    @contextmanager
-    def _best_effort(self, step: str) -> Iterator[None]:
-        """收尾的一步：失敗只記 log。"""
-        try:
-            yield
-        except Exception as e:
-            logger.warning(f"{step}失敗 (task={self._task_uuid}): {without_db_details(e)}")
 
     # ── 進度與廣播 ────────────────────────────────────────────────
     def _report(self, text: str) -> None:

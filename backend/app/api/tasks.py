@@ -191,13 +191,11 @@ def _status(row: Row) -> dict:
 
 
 def _batch(job: BatchJob, files: Sequence[Row]) -> CurrentBatch:
-    """還在進行的一個批次。文字是批次層級最近的一則狀態廣播，還沒有時和接回批次時送的那一則相同。"""
+    """還在進行的一個批次。文字是這一批最近的一則狀態廣播，整批的或其中一個檔案的進度都算；還沒有時和接回批次時送的那一則
+    相同。"""
     batch_id = cast(str, job.batch_id)
     alive = batch_core.watched(job)
-    latest = manager.latest.of(batch_id) or (
-        {"status_code": TaskStatus.BATCH_SUBMITTED, "status_text": batch.SUBMITTED_TEXT}
-        if cast(Optional[str], job.gemini_job_name)
-        else {"status_code": TaskStatus.PROCESSING, "status_text": batch.REATTACHED_TEXT})
+    latest = manager.latest.of(batch_id) or batch.reattached_status(job)
     return CurrentBatch(
         batch_id=batch_id, status_code=latest["status_code"], status_text=latest["status_text"],
         is_alive=alive, recoverable=batch_core.recoverable(job, files, alive=alive),

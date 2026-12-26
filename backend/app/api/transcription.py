@@ -261,6 +261,9 @@ def task_state(file_uid: str, task_uuid: str) -> dict:
       錯誤碼是 INTERRUPTED，畫面請使用者重新轉錄。
 
     執行模式說不在了之後再讀一次紀錄：任務可能剛好在這之間結束，紀錄在它離開執行模式之前就寫好了。
+
+    排隊中的任務從 #426 起才有紀錄。升級之前就排在 Docker 模式的佇列裡的沒有，接回時也說伺服器上已經沒有它；worker
+    輪到它時照樣轉完、寫進歷史紀錄。免安裝模式不會有這種任務：佇列跟著行程一起沒了。
     """
     with SessionLocal() as db:
         recorded = TranscriptionLogRepository().current_status(db, task_uuid)

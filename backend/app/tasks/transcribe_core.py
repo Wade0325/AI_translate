@@ -6,8 +6,7 @@ Docker 模式由 `app.celery.task.transcribe_media_task` 包裝執行，免安�
 怎麼轉錄在 :mod:`app.transcription.pipeline`。
 """
 
-from contextlib import contextmanager
-from typing import Iterator, List, Optional, Sequence
+from typing import List, Optional, Sequence
 
 from sqlalchemy import Row
 
@@ -23,7 +22,7 @@ from app.provider.registry import UnsupportedModelError, model_capabilities
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.runtime import keep_awake, run_mode
 from app.runtime.run_mode import RunModeClosedError, publish_status
-from app.tasks.lifecycle import CANCELLED_TEXT, Task, TaskLifecycle
+from app.tasks.lifecycle import CANCELLED_TEXT, Task, TaskLifecycle, best_effort
 from app.transcription.pipeline import task_prompt, transcribe_audio
 from app.utils.logger import setup_logger
 
@@ -139,31 +138,22 @@ def _stop(cancelled: Sequence[Row]) -> None:
     mode = run_mode.get()
     for task in cancelled:
         # 全部立好旗標才撤銷：撤銷到一半輪到的那一個，才不會先請語言模型讓出顯示卡
-        with _logged_only("通知任務停下", task.task_uuid):
+        with best_effort("通知任務停下", task.task_uuid):
             mode.request_cancel(str(task.task_uuid))
     for task in cancelled:
         task_id = str(task.task_uuid)
         # 先問再撤銷：免安裝模式撤銷時就地收尾，之後一定是不在了
         alive = mode.is_alive(task_id)
-        with _logged_only("撤銷任務", task_id):
+        with best_effort("撤銷任務", task_id):
             mode.revoke(task_id, terminate=_can_terminate(task.provider, task.model_used))
         if alive is False or (alive is None and task.started_at is None):
             # 不在執行模式裡，或還在排隊而 Docker 模式答不出來（佇列可能已經不在了，worker 可能沒有開著）：在這裡收尾。
             # 佇列還在時，worker 輪到它會再收一次；錄音已經搬進保留區，再收一次沒有影響
-            with _logged_only("收尾取消的任務", task_id):
+            with best_effort("收尾取消的任務", task_id):
                 _abandon_recorded(task_id, task.upload_filename, cancelled=True)
         publish_status(task.file_uid, task_id, CANCELLED_TEXT,
                        status_code=TaskStatus.CANCELLED, file_uid=task.file_uid)
         logger.info(f"已取消任務 {task_id} (file_uid={task.file_uid})")
-
-
-@contextmanager
-def _logged_only(step: str, task_uuid) -> Iterator[None]:
-    """取消的一步：失敗只記 log。"""
-    try:
-        yield
-    except Exception as e:
-        logger.warning(f"{step}失敗 (task={task_uuid}): {without_db_details(e)}")
 
 
 def _can_terminate(provider: str, model: str) -> bool:

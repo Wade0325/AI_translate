@@ -22,9 +22,8 @@ class Current(NamedTuple):
 
 
 class TranscriptionLogRepository:
-    """
-    用於處理 transcription_logs 資料表資料庫操作的 Repository。
-    """
+    """讀寫任務紀錄（``transcription_logs``）。現在的狀況（:meth:`current`）另外讀批次的兩張表（``batch_jobs``、
+    ``batch_files``）：任務與批次要是同一刻的。"""
 
     @staticmethod
     def _coerce_task_uuid(task_uuid) -> Optional[uuid.UUID]:

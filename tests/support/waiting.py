@@ -16,7 +16,7 @@ def wait_until(condition, timeout: float = TIMEOUT) -> None:
 
 
 def cancel_when_dispatched(api, file_uid: str, timeout: float = TIMEOUT) -> dict:
-    """派送本身不廣播：輪詢取消端點，直到任務登記好、取消真的送出，回傳取消端點的回應。"""
+    """畫面收到排隊中的時候，任務可能還沒寫下紀錄：重複按取消，直到真的取消了，回傳取消端點的回應。"""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         response = api.post(f"/api/v1/transcription/{file_uid}/cancel")

@@ -169,9 +169,9 @@ class FakeProvider:
         # 例如 {"S0": {"S0": 0.9, "S1": 0.1}}。轉錄結果裡說話者是這個編號的片段都附上這一份（各段、各次接續
         # 用的是同一份），沒列到的片段不附
         self.speaker_probs: Dict[str, Dict[str, float]] = {}
-        # hold 設定後，轉錄會停在這裡直到 hold 被 set 或使用者取消
+        # hold 設定後，轉錄與批次的上傳會停在這裡直到 hold 被 set（轉錄也停到使用者取消為止）
         self.hold: Optional[threading.Event] = None
-        # holds[i] 擋下第 i 段轉錄（從 0 數），一段一段放行；沒列到的照 hold
+        # holds[i] 擋下第 i 段轉錄或第 i 次上傳（從 0 數），一個一個放行；沒列到的照 hold
         self.holds: List[threading.Event] = []
         self.started = threading.Event()
         # 不理會取消：照樣等到 hold 放行、回傳結果
@@ -187,10 +187,10 @@ class FakeProvider:
         # 依序收到的提示詞：每一段轉錄一則，送出的批次每個請求一則
         self.prompts: List[str] = []
         # 批次：上傳時依序拋的錯（None 代表那一個照常上傳，Restart 代表上傳時重啟）、送出時依序拋的
-        # 錯，以及每次查詢依序的結果；查詢用完之後一律回報 batch_outcome，"SUCCEEDED" 時附上送出時
+        # 錯（也可以是 Restart），以及每次查詢依序的結果；查詢用完之後一律回報 batch_outcome，"SUCCEEDED" 時附上送出時
         # 照劇本轉錄的結果
         self.upload_errors: List[Optional[BaseException]] = []
-        self.submit_errors: List[Exception] = []
+        self.submit_errors: List[BaseException] = []
         self.batch_polls: List[BatchPoll] = []
         self.batch_outcome = "SUCCEEDED"
         # 查了幾次批次。poll_holds[i] 擋下第 i 次查詢（從 0 數），直到它被 set；沒列到的查詢不擋。
@@ -202,6 +202,12 @@ class FakeProvider:
         self.missing_results = 0
         self.submitted: Dict[str, Tuple[TranscriptionTaskResult, ...]] = {}
         """送出的批次：名稱 → 每個請求的結果。"""
+
+    def release_holds(self) -> None:
+        """放行還停著的每一步（轉錄、批次的上傳與查詢）：測試結束時都要放，任務才跑得完、執行緒才結束得了。"""
+        for hold in (self.hold, *self.holds, *self.poll_holds):
+            if hold is not None:
+                hold.set()
 
     # ── ProviderFactory ──────────────────────────────────────────
     def capabilities(self):
@@ -238,8 +244,7 @@ class FakeProvider:
         self.started.set()
         for text in self.reports:
             progress.report(text)
-        position = len(self.calls) - 1
-        hold = self.holds[position] if position < len(self.holds) else self.hold
+        hold = self._hold_for_this_one()
         if hold is not None:
             while not hold.wait(0.02):
                 if not self.ignores_cancel and progress.cancel_requested():
@@ -270,11 +275,12 @@ class FakeProvider:
 
     # ── BatchProvider ────────────────────────────────────────────
     def upload(self, audio_path: Path) -> Any:
-        """批次的上傳：和轉錄一樣記下收到的音檔與它的長度；hold 設定後停在這裡直到放行。"""
+        """批次的上傳：和轉錄一樣記下收到的音檔與它的長度，設定了 hold 或 holds 就停在這裡直到放行。"""
         self._received(audio_path)
         self.started.set()
-        if self.hold is not None:
-            self.hold.wait(30)
+        hold = self._hold_for_this_one()
+        if hold is not None:
+            hold.wait(30)
         error = self.upload_errors.pop(0) if self.upload_errors else None
         if error is not None:
             raise error
@@ -313,6 +319,11 @@ class FakeProvider:
         self.durations.append(get_audio_duration(audio_path))
         if self.examine is not None:
             self.examined.append(self.examine(audio_path))
+
+    def _hold_for_this_one(self) -> Optional[threading.Event]:
+        """擋下剛收到的這個音檔的：holds 裡它的那一個，沒列到的照 hold。"""
+        position = len(self.calls) - 1
+        return self.holds[position] if position < len(self.holds) else self.hold
 
     def _listened(self, audio_path: Path, listen: Listen) -> TranscriptionTaskResult:
         """照收到的音檔回答（見 :class:`Listen`）。"""
