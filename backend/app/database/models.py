@@ -60,6 +60,9 @@ class BatchJob(Base):
 
 
 class BatchFile(Base):
+    """不設外鍵到 transcription_logs：這些列寫進來時還沒有任務紀錄，Postgres 會拒絕；
+    測試用的 SQLite 預設不強制外鍵，看不出來。
+    """
     __tablename__ = 'batch_files'
     __table_args__ = (
         UniqueConstraint('batch_id', 'seq', name='uq_batch_files_seq'),

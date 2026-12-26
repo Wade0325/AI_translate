@@ -28,6 +28,7 @@ def _to_row_values(seg: Dict[str, Any], seq: int) -> Dict[str, Any]:
 class TranscriptSegmentRepository:
     @staticmethod
     def replace_for_task(db: Session, task_uuid, segments: List[Dict[str, Any]]) -> int:
+        """只給沒有校正紀錄與確認狀態的任務用：校正紀錄照片段鍵對回片段，換掉片段就會套到別的文字上。"""
         uuid_val = coerce_uuid(task_uuid)
         if uuid_val is None:
             return 0

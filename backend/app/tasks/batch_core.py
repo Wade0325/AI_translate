@@ -179,7 +179,10 @@ def run_recover(batch_id: str, api_key: str) -> None:
 
 
 def end_stopped_uploads() -> int:
-    """Celery 收到任務就確認（沒有開 ``acks_late``），被砍掉的 worker 在跑的批次不會再派給別人。API 啟動時不收：
+    """只能在執行批次的行程啟動時、開始執行任何批次之前呼叫。Docker 模式只能有一個消費預設佇列的 worker：
+    這裡把上傳中的批次全部記成失敗，不看是哪個行程在跑。
+
+    Celery 收到任務就確認（沒有開 ``acks_late``），被砍掉的 worker 在跑的批次不會再派給別人。API 啟動時不收：
     API 單獨重啟（例如 ``--reload``）時 worker 可能還在上傳。
     """
     jobs = BatchJobRepository()

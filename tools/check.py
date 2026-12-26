@@ -1,3 +1,5 @@
+"""CI 的 job 照名稱挑項目（.github/workflows/ci.yml）：加了新項目，也要把名稱加進對應的 job，不然 CI 不會跑它。"""
+
 from __future__ import annotations
 
 import argparse

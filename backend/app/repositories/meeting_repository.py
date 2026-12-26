@@ -105,6 +105,9 @@ class MeetingRepository:
 
     @staticmethod
     def still_organizing(db: Session, minutes_id: uuid.UUID, **values: Any) -> bool:
+        """寫會議的內容之前先問，和寫入同一個交易。False 是會議已經刪掉或這一版已經結束，不要再寫；
+        True 時，交易結束之前別人刪不掉它。
+        """
         return _changed(db, minutes_id, MinutesStatus.ORGANIZING, status=MinutesStatus.ORGANIZING, **values)
 
     @staticmethod
