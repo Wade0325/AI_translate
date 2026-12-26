@@ -32,7 +32,7 @@ logger = setup_logger(__name__)
 
 ATTN_IMPLEMENTATION = "sdpa_win"
 SAMPLE_RATE = 16000
-MAX_LENGTH = 131072
+MAX_LENGTH = 131072  # 模型上下文上限（prompt + 生成）
 AUDIO_TOKENS_PER_SECOND = 12.5
 # 多人快速對答的立法院質詢 1,815.6 秒生成了 23,132 token（每秒約 12.7），原本的 12 不夠、用完預算掉了結尾（#326）。
 OUTPUT_TOKENS_PER_SECOND = 16

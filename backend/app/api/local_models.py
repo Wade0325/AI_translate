@@ -133,6 +133,7 @@ def _target_repos(model: Optional[str]) -> tuple[str, ...]:
 
 
 def _devices(model: Optional[str], menu: device_menu.DeviceMenu) -> dict:
+    """畫面照 ``id`` 記住使用者選的裝置，選的用不了時改回 ``default_device``；``vram_notice`` 只提示、不擋。"""
     return {
         "devices": [{
             "id": option.id,

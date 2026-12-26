@@ -31,7 +31,7 @@ class TestRejectsForeignOrigin:
     @pytest.mark.parametrize("path", WS_PATHS)
     @pytest.mark.parametrize("origin", [
         "http://evil.example",
-        "null",                              # sandbox iframe / file:// 頁面
+        "null",  # sandbox iframe / file:// 頁面
         "http://testserver.evil.example",
         "http://localhost:5173.evil.example",
         "http://testserver:8080",

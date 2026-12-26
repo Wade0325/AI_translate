@@ -113,7 +113,7 @@ class TestStandaloneWritesOnlyFromOwnPage:
     @pytest.mark.parametrize("content_type", [
         None,
         "application/json",
-        "text/plain",                          # 以下三種瀏覽器跨站送出時不必預檢
+        "text/plain",  # 以下三種瀏覽器跨站送出時不必預檢
         "application/x-www-form-urlencoded",
         "multipart/form-data; boundary=x",
     ])
@@ -132,7 +132,7 @@ class TestStandaloneWritesOnlyFromOwnPage:
         "http://127.0.0.1:8001",
         "https://127.0.0.1:8000",
         "http://127.0.0.1:8000.other.example",
-        "null",                                 # 沙箱化的 iframe、本機檔案打開的頁面
+        "null",  # 沙箱化的 iframe、本機檔案打開的頁面
         "not a url",
     ])
     @pytest.mark.parametrize("method", WRITE_METHODS)

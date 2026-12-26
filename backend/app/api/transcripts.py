@@ -131,6 +131,9 @@ def _single_speaker(log: TranscriptionLog) -> bool:
 
 
 def _set_single_speaker(db: Session, log: TranscriptionLog, single_speaker: bool) -> Optional[TranscriptionLog]:
+    """整份當成同一位說話者寫 1 人，照模型分出的說話者顯示寫照模型判斷。
+    本來就照模型分出的說話者顯示的任務不改，所選的人數留著，校正頁照它提醒人數不同。
+    """
     if not single_speaker and not _single_speaker(log):
         return log
     count = 1 if single_speaker else speakers.AUTO

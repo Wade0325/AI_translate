@@ -1,3 +1,5 @@
+"""VRAM 策略：各模型依序載入、用完即釋放，不可同時常駐。"""
+
 from __future__ import annotations
 
 import gc
@@ -47,7 +49,7 @@ logging.getLogger("accelerate.big_modeling").setLevel(logging.ERROR)
 warnings.filterwarnings(
     "ignore", category=FutureWarning, message=r".*acoustic_tokenizer_chunk_size.*")
 
-DIARIZATION_SAMPLE_RATE = 24000   # VibeVoice 要求 24 kHz
+DIARIZATION_SAMPLE_RATE = 24000  # VibeVoice 要求 24 kHz
 MOSS_SAMPLE_RATE = 16000
 
 # 內建斷詞把假名視為空白分隔文字、標點僅丟棄不切分，假名串會跨標點黏成一詞；在斷行標點後補空白強制切開

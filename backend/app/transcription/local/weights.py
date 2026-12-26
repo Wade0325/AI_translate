@@ -180,6 +180,8 @@ class Gpu:
 
 
 class LocalNotReady(ValueError):
+    """``reason`` 讓轉錄頁決定下一步：``missing_weights`` 到設定頁下載模型權重就能用；其餘是這台電腦現在跑不了。"""
+
     def __init__(self, reason: str, message: str):
         super().__init__(message)
         self.reason = reason

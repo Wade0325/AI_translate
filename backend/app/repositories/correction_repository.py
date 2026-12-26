@@ -1,3 +1,12 @@
+"""校正後版本不另外存，由原始轉錄套上最新的校正紀錄算出來（ADR 0011）：
+
+1. 一個片段的文字，是它最新一筆「文字」紀錄的改後；沒有紀錄就是原始轉錄。說話者同理。
+2. 刪掉片段是一筆「文字」紀錄，改後是空字串。還原是再記一筆。
+3. 一個說話者編號現在的名稱，是它最新一筆「說話者名稱」紀錄的改後；空的就是沒有名稱。
+
+「最新」看紀錄的編號（自動遞增的 ``id``），不看時間。
+"""
+
 from __future__ import annotations
 
 import re
@@ -349,6 +358,9 @@ class CorrectionRepository:
 
     @staticmethod
     def set_speaker_name(db: Session, task_uuid, speaker: str, name: str) -> Optional[uuid.UUID]:
+        """另一位說話者現在的名稱和 ``name`` 看起來一樣時，那一位還有片段就丟 :class:`SpeakerNameTaken`；
+        已經沒有片段時名稱從它移過來，和這一筆記在同一次操作裡，一次復原兩筆都回去。
+        """
         operation_id = uuid.uuid4()
         with _CurrentContent(db, _task_uuid(task_uuid)) as content:
             present = {segment.speaker for segment in content.segments()}

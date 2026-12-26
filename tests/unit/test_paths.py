@@ -45,7 +45,7 @@ class TestRejectsUnsafeFilename:
         "\\Windows\\win.ini",
         "C:\\Windows\\win.ini",
         "C:/Windows/win.ini",
-        "C:secret.txt",          # 磁碟機相對路徑：Windows 上會跳到 C: 的目前目錄
+        "C:secret.txt",  # 磁碟機相對路徑：Windows 上會跳到 C: 的目前目錄
         "\\\\server\\share\\a.mp3",
         "a.mp3\x00.txt",
     ])

@@ -1,3 +1,10 @@
+"""一般文字比對，不支援正規表示式；從左到右找，找到的不重疊。
+英文不分大小寫，全形的 Ａ–Ｚ 也是；全形與半形當成不同的字。
+
+前端照同一套規則算（``frontend/src/utils/segmentSearch.js``），兩邊用同一份案例測試
+（``tests/fixtures/replace_all/cases.json``）。
+"""
+
 from __future__ import annotations
 
 from typing import List, Tuple
