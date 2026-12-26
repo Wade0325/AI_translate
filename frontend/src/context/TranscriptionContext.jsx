@@ -150,10 +150,10 @@ export const TranscriptionProvider = ({ children }) => {
             if (f.status !== 'batch_pending' || !f.sessionId) return f;
             const task = bySession.get(f.sessionId);
             if (!task || task.status === 'RETRIEVED') {
-              return { ...f, status: 'completed', statusText: `批次結果已儲存，可在 ${PAGES.history.name} 頁面下載` };
+              return { ...f, status: 'completed', statusText: `完成，到 ${PAGES.history.name} 下載` };
             }
             if (task.status === 'COMPLETED') {
-              return { ...f, statusText: `批次完成，請前往 ${PAGES.tasks.name} 頁面取回結果` };
+              return { ...f, statusText: `完成，到 ${PAGES.tasks.name} 取回` };
             }
             return f;
           });
@@ -231,7 +231,7 @@ export const TranscriptionProvider = ({ children }) => {
     if (!target || target.status !== 'processing') return;
 
     setFileList((current) =>
-      current.map((f) => (f.uid === uid ? { ...f, statusText: '正在取消...' } : f))
+      current.map((f) => (f.uid === uid ? { ...f, statusText: '取消中' } : f))
     );
     try {
       const { notice, apply } = await cancelFile(target, api);
@@ -246,7 +246,7 @@ export const TranscriptionProvider = ({ children }) => {
       setFileList((current) =>
         current.map((f) =>
           f.uid === uid && f.status === 'processing'
-            ? { ...f, statusText: '處理中...' }
+            ? { ...f, statusText: '處理中' }
             : f
         )
       );

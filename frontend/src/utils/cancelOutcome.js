@@ -39,7 +39,7 @@ export async function cancelFile(file, api) {
   }
   return {
     notice: notCancelledNotice(response?.reason),
-    apply: (f) => ({ ...f, statusText: '處理中...' }),
+    apply: (f) => ({ ...f, statusText: '處理中' }),
   };
 }
 
@@ -71,7 +71,7 @@ async function endedTask(file, api) {
         message: {
           ...message,
           // 取不回轉錄結果時檔案卡沒有東西可以預覽、下載；批次完成時也是請使用者到 History 頁面下載
-          status_text: transcripts ? '任務完成' : `任務完成，結果請到 ${PAGES.history.name} 頁面下載`,
+          status_text: transcripts ? '完成' : `完成，到 ${PAGES.history.name} 下載`,
           result: {
             transcripts,
             tokens_used: record.total_tokens,
@@ -97,7 +97,7 @@ async function endedTask(file, api) {
     case TASK_STATUS.CANCELLED:
       return {
         notice: { type: 'info', content: `任務已經取消：${file.name}` },
-        message: { ...message, status_text: '任務已取消' },
+        message: { ...message, status_text: '已取消' },
       };
     default:
       return null;

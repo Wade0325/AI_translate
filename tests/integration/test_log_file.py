@@ -103,7 +103,7 @@ def test_failed_task_is_logged_without_the_name(api, in_process_run_mode, log_fi
 
 def test_batch_is_logged_without_the_name_prompt_or_transcript(
         api, fake, in_process_run_mode, log_file, google_key, quick_transient_retries, monkeypatch):
-    # 批次的進度訊息帶著檔名（畫面要顯示），只是不寫進 log；上傳遇到暫時錯誤的重試也一樣
+    # 上傳遇到暫時錯誤的重試寫第幾個檔案，不寫檔名
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     monkeypatch.setattr(batch_core, "FIRST_POLL_SECONDS", 0.01)
     fake.script = [[(0.2, 1.5, 0, SPOKEN)]]
@@ -117,7 +117,6 @@ def test_batch_is_logged_without_the_name_prompt_or_transcript(
         messages = receive_until(ws, TaskStatus.BATCH_COMPLETED)
     wait_until(lambda: not in_process_run_mode.is_alive(messages[-1]["task_uuid"]))
 
-    assert any(NAME in m["status_text"] for m in messages)  # 畫面上照樣看得到檔名
     log = log_file()
     assert "遇到暫時錯誤" in log
     assert "batch-log-file" in log

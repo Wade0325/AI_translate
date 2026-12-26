@@ -197,7 +197,7 @@ class BatchStatus:
     """查一次批次的結果。"""
 
     state: str
-    """供應商回報的狀態名稱，原樣放進狀態文字與 log。"""
+    """供應商回報的狀態名稱，原樣放進 log 與整批失敗的原因。"""
     done: bool
     """批次已經結束（成功或失敗），不必再查。"""
     succeeded: bool = False

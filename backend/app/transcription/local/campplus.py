@@ -45,8 +45,7 @@ class CamPlusPlus:
 
         repo = weights.CAMPPLUS_MODEL_ID
         if not weights.repo_is_ready(repo):
-            report(f"第一次對齊各段的說話者：從 Hugging Face 下載說話者嵌入（CAM++）的權重，"
-                   f"約 {round(weights.REPO_SIZE_GB[repo] * 1000)} MB...")
+            report(f"下載 CAM++ 中（約 {round(weights.REPO_SIZE_GB[repo] * 1000)} MB）")
         path = Path(weights.resolve_repo(repo)) / weights.WEIGHTS_FILES[repo]
         state = torch.load(path, map_location="cpu", weights_only=True)
         model = _network()

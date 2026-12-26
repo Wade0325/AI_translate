@@ -50,12 +50,12 @@ def test_the_result_and_progress_come_back_in_order():
 
     result = model_process.run(
         fake_model_work.report_and_return,
-        {"reports": ["本機模型：MOSS 轉錄中 0/1 分鐘...", "本機模型：MOSS 轉錄中 1/1 分鐘..."],
+        {"reports": ["轉錄中 0/1 分鐘", "轉錄中 1/1 分鐘"],
          "result": {"segments": [{"Start": 0.5, "End": 2.0, "Speaker": 1, "Content": "おはよう。"}]}},
         progress(reports), name="MOSS")
 
     assert result == {"segments": [{"Start": 0.5, "End": 2.0, "Speaker": 1, "Content": "おはよう。"}]}
-    assert reports == ["本機模型：MOSS 轉錄中 0/1 分鐘...", "本機模型：MOSS 轉錄中 1/1 分鐘..."]
+    assert reports == ["轉錄中 0/1 分鐘", "轉錄中 1/1 分鐘"]
 
 
 @pytest.mark.parametrize("error, reason, code", [

@@ -39,7 +39,7 @@ TEMP_UPLOADS_DIR = settings.temp_uploads_path
 TEMP_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 
-QUEUED_TEXT = "排隊中，輪到時開始轉錄..."
+QUEUED_TEXT = "排隊中"
 """任務派送之前送給畫面的狀態文字：任務開始之前一直顯示這句（#24 門檻 4）。
 
 本機一次只轉錄一個檔案，後面的檔案要等前面的轉完；Gemini 也有同時轉錄的上限。"""
@@ -50,7 +50,7 @@ SUBMISSION_FAILED_TEXT = "提交任務失敗，任務沒有開始。請重新轉
 SUBMISSION_FAILED = Failure(ErrorCode.SUBMIT_FAILED)
 """派送前出了非預期的錯誤時的錯誤碼；細節是空的，原因只記在 log。"""
 
-REATTACHED_TEXT = "重新連上了，任務還在處理中..."
+REATTACHED_TEXT = "處理中"
 """接回任務時任務已經開始、還沒結束：給畫面看的狀態文字，之後的進度與結果照樣由任務廣播（#280）。"""
 
 TASK_GONE = Failure(
@@ -175,7 +175,7 @@ def cancel_transcription(file_uid: str):
     mode.revoke(task_id, terminate=task.can_terminate)
 
     publish_status(
-        file_uid, task_id, "任務已取消",
+        file_uid, task_id, "已取消",
         status_code=TaskStatus.CANCELLED, file_uid=file_uid,
     )
     logger.info(f"已送出取消請求 file_uid={file_uid} task_id={task_id}")
@@ -198,7 +198,7 @@ async def websocket_endpoint(
     """
     為每個轉錄任務建立一個獨立的 WebSocket 連線，提供即時進度更新。
 
-    收到請求之後，畫面一定會收到下面其中一則，不會停在「正在提交任務」：
+    收到請求之後，畫面一定會收到下面其中一則，不會停在「提交中」：
 
     - 排隊中（PROCESSING，帶 task_uuid）：任務派送了，之後的進度與結果由任務廣播。
     - 失敗（FAILED）之後關閉連線：任務沒有派送。請求被拒絕時給拒絕的原因（1008），
