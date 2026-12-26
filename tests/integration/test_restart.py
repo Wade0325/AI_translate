@@ -105,6 +105,10 @@ class Server:
         """歷史紀錄，照送出的先後。"""
         return self.http.get("/history").json()["items"][::-1]
 
+    def now(self) -> dict:
+        """現在的狀況。"""
+        return self.http.get("/tasks").json()
+
     def audio(self, task: dict) -> bytes:
         """重播這個任務的錄音。"""
         response = self.http.get(f"/transcripts/{task['task_uuid']}/audio")
@@ -165,6 +169,8 @@ def test_tasks_left_unfinished_are_interrupted_and_their_audio_can_be_played(tmp
             ("queued-1.wav", "FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄"),
             ("queued-2.wav", "FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄")]
         assert all(task["completed_at"] for task in tasks)
+        # 沒轉完的這幾個，打開之後列在失敗的裡（#428）
+        assert [task["original_filename"] for task in server.now()["failed"]] == list(recordings)
         assert {task["original_filename"]: server.audio(task) for task in tasks} == recordings
     assert list(uploads.iterdir()) == []
 
@@ -188,6 +194,10 @@ def test_a_database_from_an_older_version_keeps_working(tmp_path):
         assert {task["original_filename"]: (task["status"], task["error_code"]) for task in server.tasks()} == {
             "old-running.wav": ("FAILED", "INTERRUPTED"), "old-done.wav": ("COMPLETED", None),
             "new.wav": ("PROCESSING", None)}
+        # 之前轉好的當成看過；升級時還沒轉完的收成一筆新的失敗（#428）
+        now = server.now()
+        assert (now["unseen_completed"], [task["original_filename"] for task in now["failed"]]) == (
+            0, ["old-running.wav"])
         [day] = server.http.get("/history/usage").json()["daily"]
         assert (day["date"], day["tokens"], day["files"]) == (yesterday.date().isoformat(), 700, 1)
 

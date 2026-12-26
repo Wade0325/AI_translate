@@ -171,6 +171,8 @@ class FakeProvider:
         self.speaker_probs: Dict[str, Dict[str, float]] = {}
         # hold 設定後，轉錄會停在這裡直到 hold 被 set 或使用者取消
         self.hold: Optional[threading.Event] = None
+        # holds[i] 擋下第 i 段轉錄（從 0 數），一段一段放行；沒列到的照 hold
+        self.holds: List[threading.Event] = []
         self.started = threading.Event()
         # 不理會取消：照樣等到 hold 放行、回傳結果
         self.ignores_cancel = False
@@ -236,8 +238,10 @@ class FakeProvider:
         self.started.set()
         for text in self.reports:
             progress.report(text)
-        if self.hold is not None:
-            while not self.hold.wait(0.02):
+        position = len(self.calls) - 1
+        hold = self.holds[position] if position < len(self.holds) else self.hold
+        if hold is not None:
+            while not hold.wait(0.02):
                 if not self.ignores_cancel and progress.cancel_requested():
                     break
         # 取消只能從進度與取消物件得知

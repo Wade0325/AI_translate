@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 from app.core.task_status import TaskStatus
 from app.database.models import BatchJob, TranscriptionLog
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
+from app.runtime import run_mode
+from tests.support.fake_provider import FAKE_MODEL
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.synthetic_video import synthetic_video
-from tests.support.waiting import TIMEOUT
+from tests.support.waiting import TIMEOUT, wait_until
 
 _reader = ThreadPoolExecutor(max_workers=4)
 
@@ -58,6 +60,44 @@ def upload(api: TestClient, name: str = "voice.wav", voiced=VOICED,
     response = api.post("/api/v1/upload", files={"file": (name, content, content_type)})
     assert response.status_code == 200, response.text
     return response.json()["filename"]
+
+
+def send_task(api: TestClient, file_uid: str, name: str = "voice.wav", **fields) -> str:
+    """用一般的請求送出一個單檔任務（#428），回傳任務 id；fields 是請求的其他欄位，預設上傳一個合成音檔、用假供應商。"""
+    if "filename" not in fields:
+        fields["filename"] = upload(api, name)
+    response = api.post("/api/v1/tasks", json={
+        "file_uid": file_uid, "original_filename": name, "provider": "fake", "model": FAKE_MODEL,
+        "source_lang": "ja", **fields})
+    assert response.status_code == 200, response.text
+    assert response.json()["file_uid"] == file_uid
+    return response.json()["task_uuid"]
+
+
+def follow(api: TestClient, file_uid: str, task_uuid: str):
+    """畫面經 WebSocket 接上一個已經送出的任務。"""
+    return api.websocket_connect(f"/api/v1/ws/{file_uid}/tasks/{task_uuid}")
+
+
+def receive_until_text(ws, text: str) -> dict:
+    """收廣播直到狀態文字是 text 的那一則。"""
+    while (message := receive(ws))["status_text"] != text:
+        pass
+    return message
+
+
+def dispatched(ws) -> str:
+    """等到這條連線剛送出的任務派送好了（執行模式裡有它了），回傳任務 id。排隊中的那一則由這裡收。"""
+    task_uuid = receive(ws)["task_uuid"]
+    wait_until(lambda: run_mode.get().is_alive(task_uuid))
+    return task_uuid
+
+
+def current_tasks(api: TestClient) -> dict:
+    """現在的狀況（#428）：還沒結束的任務、還沒處理的失敗、進行中的批次，以及轉好了還沒看過的有幾個。"""
+    response = api.get("/api/v1/tasks")
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def file_results(messages: list[dict]) -> dict[str, dict]:

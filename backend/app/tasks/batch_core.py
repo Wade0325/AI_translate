@@ -43,6 +43,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence, Tuple, TypeVar, Union, cast
 
+from sqlalchemy import Row
 from sqlalchemy.orm import Session
 
 from app.celery.models import BatchFileItemParams, BatchTranscriptionTaskParams
@@ -170,23 +171,24 @@ def watched(job: BatchJob) -> Optional[bool]:
     return alive
 
 
-def recoverable(job: BatchJob, files: Sequence[BatchFile], *, alive: Optional[bool]) -> bool:
+def recoverable(job: BatchJob, files: Sequence[Union[BatchFile, Row]], *, alive: Optional[bool]) -> bool:
     """任務頁要不要給這個批次「恢復」：沒有任務看著它，而且可以從復原入口接手
     （:func:`recovery_refusal`）。沒有任務看著的是失敗了（例如輪詢中斷），或還在進行的狀態、看著它的
     任務卻不在了（例如應用程式重啟了、Docker 模式的 worker 被砍掉了）。
 
-    ``files`` 是這個批次每個檔案的列；``alive`` 是看著它的任務還在不在（:func:`watched`），不知道時
-    是 None（不給）。誤判成不在時給了「恢復」也無妨：重複接手是安全的（見 :func:`start_recovery`）。
+    ``files`` 是這個批次每個檔案的列，只看它是第幾個請求；``alive`` 是看著它的任務還在不在
+    （:func:`watched`），不知道時是 None（不給）。誤判成不在時給了「恢復」也無妨：重複接手是安全的
+    （見 :func:`start_recovery`）。
     """
     unwatched = job.status == BatchState.FAILED or (job.status in IN_PROGRESS and alive is False)
     return unwatched and _refusal(job, files) is None
 
 
-def _refusal(job: BatchJob, files: Sequence[BatchFile]) -> Optional[str]:
+def _refusal(job: BatchJob, files: Sequence[Union[BatchFile, Row]]) -> Optional[str]:
     """:func:`recovery_refusal`，用已經讀出來的檔案的列。"""
     if not job.gemini_job_name:
         return "此任務尚未建立 Gemini batch job，無法恢復"
-    if not _submitted(files):
+    if all(row.request_index is None for row in files):
         return "這個批次是舊版送出的，讀不出它的檔案清單，無法恢復"
     return None
 

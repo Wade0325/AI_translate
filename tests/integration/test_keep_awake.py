@@ -16,10 +16,9 @@ import pytest
 
 import app.runtime.keep_awake  # noqa: F401  app_log 只接得到 fixture 啟動前已經建立的 logger
 from app.core.task_status import TaskStatus
-from app.runtime import run_mode
 from tests.support.fake_provider import FAKE_MODEL, Fail
-from tests.support.task_api import receive_until, upload
-from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
+from tests.support.task_api import dispatched, receive_until, upload
+from tests.support.waiting import TIMEOUT, cancel_when_dispatched
 
 SCRIPT = [[(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]]
 ENDED = (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
@@ -126,8 +125,7 @@ def test_two_local_tasks_in_a_row_keep_the_computer_awake_without_a_gap(api, fak
         submit(first, first_file)
         assert fake.started.wait(TIMEOUT)
         submit(second, second_file)
-        # 派送好了（登記了）才放行：第二個排在佇列裡，前一個一結束就開始
-        wait_until(lambda: run_mode.get().registered_task("uid-awake-second") is not None)
+        dispatched(second)  # 派送好了才放行：第二個排在佇列裡，前一個一結束就開始
         fake.hold.set()
         ends = [receive_until(ws, *ENDED)[-1] for ws in (first, second)]
 

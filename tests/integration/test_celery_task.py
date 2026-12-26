@@ -190,14 +190,13 @@ def test_transient_error_reaching_the_task_is_a_failure_and_celery_does_not_reru
 
 
 def test_cancel_after_the_task_completed_finds_nothing_to_cancel(
-        transcribe_media_task, uploads, fake, redis_run_mode, client):
+        transcribe_media_task, uploads, fake, client):
     fake.script = [list(LINES)]
     task_id = str(uuid.uuid4())
-    redis_run_mode.register_task("uid-done", task_id, can_terminate=False)  # 派送時登記
 
     transcribe_media_task.apply(args=[task_params(uploads, "uid-done")], task_id=task_id)
 
-    # 任務結束時清掉登記：之後按取消，不會找到這個早已結束的任務，紀錄維持完成
+    # Celery 只記得 24 小時內結束的任務，之後答不出來：之後按取消不去動這個早已結束的任務，紀錄維持完成
     response = client.post("/api/v1/transcription/uid-done/cancel").json()
     assert response == {"file_uid": "uid-done", "cancelled": False, "reason": "not-started"}
     assert client.get(f"/api/v1/history/{task_id}").json()["status"] == TaskStatus.COMPLETED
@@ -262,12 +261,11 @@ def test_task_revoked_before_it_runs_is_recorded_and_its_upload_handled(
     task_id = str(uuid.uuid4())
     params = task_params(uploads, "uid-revoked")
     # 取消端點設好旗標、送出撤銷；worker 收到這個還在佇列裡的任務時直接丟掉
-    redis_run_mode.register_task("uid-revoked", task_id, can_terminate=True)
-    redis_run_mode.request_cancel("uid-revoked")
+    redis_run_mode.request_cancel(task_id)
 
     worker_discards_revoked(transcribe_media_task, params, task_id)
 
-    # 和免安裝模式一樣照樣收尾：記成已取消，上傳檔照保留設定處理，登記與旗標清掉
+    # 和免安裝模式一樣照樣收尾：記成已取消，上傳檔照保留設定處理，旗標清掉
     assert fake.calls == []
     assert client.get(f"/api/v1/history/{task_id}").json()["status"] == TaskStatus.CANCELLED
     audio = client.get(f"/api/v1/transcripts/{task_id}/audio")
@@ -276,15 +274,13 @@ def test_task_revoked_before_it_runs_is_recorded_and_its_upload_handled(
     else:
         assert audio.status_code == 404
     assert list(uploads.iterdir()) == []
-    again = client.post("/api/v1/transcription/uid-revoked/cancel").json()
-    assert again["reason"] == "not-started"
-    assert redis_run_mode.is_cancel_requested("uid-revoked") is False
+    assert redis_run_mode.is_cancel_requested(task_id) is False
 
 
 class QueuedInBroker:
     """派送的任務都還排在 broker 裡、沒有 worker 拿走；撤銷只記下參數，其餘照轉。
 
-    撤銷時帶不帶強制終止，在 worker 上看不出來（本機的任務一律不強制終止）：取消端點依登記
+    撤銷時帶不帶強制終止，在 worker 上看不出來（本機的任務一律不強制終止）：取消端點依模型能力
     決定，在這個接縫上看。
     """
 
@@ -318,7 +314,7 @@ def test_cancelling_a_queued_gemini_task_still_terminates_it(
                       "provider": "Google", "model": "gemini-4-hydrogen", "source_lang": "ja"})
         cancel_when_dispatched(client, "uid-gemini-queued")
 
-    # 還在排隊，可能下一刻就開始：照派送時登記的模型能力送出強制終止
+    # 還在排隊，可能下一刻就開始：照模型能力送出強制終止
     assert [terminate for _, terminate in queued.revoked] == [True]
 
 

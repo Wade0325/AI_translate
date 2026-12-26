@@ -19,7 +19,7 @@ from app.provider.base import DEFAULT_QUEUE
 from app.runtime import run_mode
 from tests.support.fake_provider import CAPABILITIES, FAKE_MODEL
 from tests.support.synthetic_audio import synthetic_audio
-from tests.support.task_api import leftovers, receive_until, task_record, upload
+from tests.support.task_api import dispatched, leftovers, receive_until, task_record, upload
 from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
 
 SCRIPT = [[(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]]
@@ -49,12 +49,6 @@ def run(api, uid: str, **fields) -> dict:
     with api.websocket_connect(f"/api/v1/ws/{uid}") as ws:
         submit(ws, filename, **fields)
         return receive_until(ws, *ENDED)[-1]
-
-
-def dispatched(file_uid: str) -> str:
-    """等到這個檔案的任務派送好了，回傳任務 id。登記在派送之後，任務可能已經先開始等了。"""
-    wait_until(lambda: run_mode.get().registered_task(file_uid) is not None)
-    return run_mode.get().registered_task(file_uid).task_id
 
 
 @pytest.mark.parametrize("device", [None, "cpu"], ids=["default-device", "cpu"])
@@ -139,7 +133,7 @@ def test_a_task_cancelled_while_waiting_for_the_card_never_starts(api, fake, loa
     with api.websocket_connect("/api/v1/ws/uid-release-cancelled") as ws:
         submit(ws, filename)
         assert loaded.waiting.wait(TIMEOUT)
-        task_uuid = dispatched("uid-release-cancelled")
+        task_uuid = dispatched(ws)
         # 還沒開始轉錄：等的時候紀錄是排隊中（#426）
         assert task_record(db_session, task_uuid).status == TaskStatus.QUEUED
         assert cancel_when_dispatched(api, "uid-release-cancelled")["cancelled"]
@@ -186,7 +180,7 @@ def test_closing_the_app_while_waiting_ends_the_task_like_one_still_in_the_queue
     with api.websocket_connect("/api/v1/ws/uid-release-closing") as ws:
         submit(ws, filename)
         assert loaded.waiting.wait(TIMEOUT)
-        task_uuid = dispatched("uid-release-closing")
+        task_uuid = dispatched(ws)
         run_mode.close()
         # 行程要等這個任務結束才關得掉
         started = time.monotonic()

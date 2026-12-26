@@ -1,7 +1,8 @@
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, cast
+from functools import partial
+from typing import Callable, Optional, cast
 
 from fastapi import (
     APIRouter,
@@ -225,6 +226,18 @@ class Submissions:
         else:
             self._remember(batch_id, Submission(run_id))
 
+    async def submit(self, batch_id: str, start: Callable[[], Dispatched]) -> Dispatched:
+        """在執行緒裡送出這個批次（``start`` 驗證請求、派送），前後都記下來。``start`` 出錯時整批都沒有派送，
+        拿掉之後往上拋。"""
+        self.submitting(batch_id)
+        run_id = None
+        try:
+            dispatched = await run_in_threadpool(start)
+            run_id = dispatched.run_id
+            return dispatched
+        finally:
+            self.dispatched(batch_id, run_id)
+
     def get(self, batch_id: str) -> Optional[Submission]:
         return self._submissions.get(batch_id)
 
@@ -240,18 +253,23 @@ submissions = Submissions()
 
 def start_batch_task_sync(payload_str: str, batch_id: str) -> Dispatched:
     """
-    同步函式：解析批次請求並派發批次轉錄任務。
+    同步函式：解析經 WebSocket 送來的批次請求，再送出（:func:`submit_batch`）。
     在獨立執行緒中執行以避免阻塞事件迴圈。
+    """
+    return submit_batch(WebSocketBatchRequest.model_validate_json(payload_str), batch_id)
+
+
+def submit_batch(request_data: WebSocketBatchRequest, batch_id: str) -> Dispatched:
+    """派發批次轉錄任務，經 WebSocket 或一般的請求（:mod:`app.api.tasks`）送來的都一樣。
 
     檔名不合法（不是 temp_uploads 內的單純檔名）或上傳檔已經不在的檔案不派發，其餘照常，
     一個都不剩時整批不派發；模型不屬於所選供應商、不支援批次或不吃提示詞，或請求帶了明文
     金鑰（#16 Q8b）時也整批不派發。回傳執行它的任務 id（整批沒有派發時是 None）與被拒檔案的
-    FAILED 訊息，由 WS 端點送回前端。
+    FAILED 訊息，由端點送回前端。
 
     派送前出了非預期的錯誤（例如讀不到設定）時往上拋：整批都沒有派送，上傳檔不會變成任務，
     刪掉不留在電腦上。
     """
-    request_data = WebSocketBatchRequest.model_validate_json(payload_str)
     try:
         return _submit_batch(request_data, batch_id)
     except BaseException:
@@ -261,7 +279,7 @@ def start_batch_task_sync(payload_str: str, batch_id: str) -> Dispatched:
 
 
 def _submit_batch(request_data: WebSocketBatchRequest, batch_id: str) -> Dispatched:
-    """驗證請求、組出批次並派送（見 :func:`start_batch_task_sync`）。"""
+    """驗證請求、組出批次並派送（見 :func:`submit_batch`）。"""
     try:
         refuse_plaintext_api_keys(request_data.api_keys)
         # 批次層級與各檔案的提示詞串在一起檢查：任一個填了，串起來就不是空白
@@ -368,13 +386,10 @@ async def batch_websocket_endpoint(
     try:
         payload_str = await websocket.receive_text()
 
-        submissions.submitting(batch_id)
         try:
-            dispatched = await run_in_threadpool(
-                start_batch_task_sync, payload_str=payload_str, batch_id=batch_id
-            )
+            dispatched = await submissions.submit(
+                batch_id, partial(start_batch_task_sync, payload_str=payload_str, batch_id=batch_id))
         except Exception as e:
-            submissions.dispatched(batch_id, None)
             # 整批沒有派送：送一則沒有 file_uid 的失敗，畫面把這批還在處理中的檔案都標成失敗，
             # 不會停在「批次已送出」。例外不轉述（資料庫例外帶著 SQL 原文），log 只記類型與原因
             logger.error(f"提交批次失敗 (batch_id: {batch_id}):\n"
@@ -385,7 +400,6 @@ async def batch_websocket_endpoint(
             # 只關、只移除這條連線：同一個 batch_id 的新連線可能已經登記上來（#203）
             await manager.close(batch_id, websocket, code=1011)
             return
-        submissions.dispatched(batch_id, dispatched.run_id)
         for message in dispatched.rejected:
             await manager.send_personal_message(message, batch_id)
 

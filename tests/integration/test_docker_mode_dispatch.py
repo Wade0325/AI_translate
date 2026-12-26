@@ -4,8 +4,8 @@ Redis 換成 fakeredis；Celery 的 broker 與結果後端放記憶體，任務�
 （``celery.contrib.testing.worker``，solo pool）從佇列取出執行；供應商換成假供應商。其他和行程內
 執行模式的接縫測試一樣走真的：TestClient、sqlite、WebSocket 狀態廣播與合成音檔。
 
-不用 eager（``task_always_eager``）：eager 在派送的當下就把任務跑完，API 還沒登記任務、任務也從來
-不在佇列裡，撤銷與存活查詢都測不到。這裡的任務和 Docker 模式一樣，派送之後才在 worker 執行。
+不用 eager（``task_always_eager``）：eager 在派送的當下就把任務跑完，任務從來不在佇列裡，撤銷與
+存活查詢都測不到。這裡的任務和 Docker 模式一樣，派送之後才在 worker 執行。
 
 worker 照 Docker 模式分開：單檔的本機任務只由消費 ``local_asr`` 的 worker（主機的 GPU worker，
 ``local_worker.bat``）執行，批次只由消費預設佇列的 worker（celery-worker 容器）執行；
@@ -30,7 +30,19 @@ from app.runtime import run_mode
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL
 from tests.support.fake_redis import fake_redis_run_mode
-from tests.support.task_api import listed, receive_until, task_record, upload
+from tests.support.run_modes import run_mode_with, unreachable
+from tests.support.synthetic_audio import synthetic_audio
+from tests.support.task_api import (
+    current_tasks,
+    follow,
+    leftovers,
+    listed,
+    receive_until,
+    receive_until_text,
+    send_task,
+    task_record,
+    upload,
+)
 from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
 
 LINES = [(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]
@@ -43,9 +55,14 @@ FILE_TIMES = {"recorded_at": "2025-03-14T10:00:00", "file_modified_at": "2025-03
 # ─── fixtures ────────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def docker_run_mode():
+def redis_server():
+    return fakeredis.FakeServer()
+
+
+@pytest.fixture
+def docker_run_mode(redis_server):
     """Docker 模式的執行模式：Celery＋Redis 轉接器，Redis 換成 fakeredis。"""
-    mode = fake_redis_run_mode(fakeredis.FakeServer())
+    mode = fake_redis_run_mode(redis_server)
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)
@@ -142,9 +159,10 @@ def record(api, task_uuid: str) -> dict:
     return api.get(f"/api/v1/history/{task_uuid}").json()
 
 
-def registered_task_id(mode, file_uid: str) -> str:
-    wait_until(lambda: mode.registered_task(file_uid) is not None)
-    return mode.registered_task(file_uid).task_id
+def cancel(api, task_uuid: str) -> dict:
+    response = api.post(f"/api/v1/tasks/{task_uuid}/cancel")
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def watching_task_id(db_session, batch_id: str) -> str:
@@ -158,7 +176,7 @@ def watching_task_id(db_session, batch_id: str) -> str:
 # ─── 單檔任務 ────────────────────────────────────────────────────────────────
 
 def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothing(
-        api, fake, gpu_worker, docker_run_mode, db_session):
+        api, fake, gpu_worker, db_session):
     fake.script = [list(LINES)]
     filename = upload(api)
 
@@ -174,23 +192,27 @@ def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothi
     assert len(fake.calls) == 1
     assert recorded_file_times(db_session, end["task_uuid"]) == FILE_TIMES
 
-    # 任務可能在 API 登記之前就跑完，登記會留著：取消端點問 Celery，查到已經結束就不撤銷
+    # 已經結束的不撤銷。宣告完成之後，Celery 還要一點時間才把任務記成結束：兩種原因都可能
     response = api.post("/api/v1/transcription/uid-docker/cancel").json()
 
     assert response["cancelled"] is False
     assert response["reason"] in ("not-started", "finished")
-    assert docker_run_mode.registered_task("uid-docker") is None
+    assert cancel(api, end["task_uuid"])["reason"] == "finished"
     assert record(api, end["task_uuid"])["status"] == TaskStatus.COMPLETED
 
 
 def test_cancelling_a_running_task_stops_it_at_the_next_check(api, fake, gpu_worker):
     fake.script = [list(LINES)]
+    fake.reports = ["轉到一半了"]
     fake.hold = threading.Event()
     filename = upload(api)
 
     with api.websocket_connect("/api/v1/ws/uid-docker-running") as ws:
         submit(ws, filename)
-        assert fake.started.wait(TIMEOUT)
+        # 問到的和畫面收到的是同一則：API 從 Redis 收廣播時記下
+        receive_until_text(ws, "轉到一半了")
+        [running] = current_tasks(api)["processing"]
+        assert (running["file_uid"], running["status_text"]) == ("uid-docker-running", "轉到一半了")
         # Celery 回報執行中（STARTED）：設取消旗標；本機的任務不強制終止，任務看到旗標自己停下
         assert cancel_when_dispatched(api, "uid-docker-running")["cancelled"] is True
         cancelled = receive_until(ws, TaskStatus.CANCELLED)[-1]
@@ -200,7 +222,7 @@ def test_cancelling_a_running_task_stops_it_at_the_next_check(api, fake, gpu_wor
 
 
 def test_cancelling_a_queued_task_revokes_it_and_the_worker_discards_it(
-        api, fake, gpu_worker, docker_run_mode, celery_app):
+        api, fake, gpu_worker, celery_app, data_dir):
     # GPU worker 只有一個：第一個任務停在供應商時，第二個排在佇列裡
     fake.script = [list(LINES)]
     fake.hold = threading.Event()
@@ -211,20 +233,54 @@ def test_cancelling_a_queued_task_revokes_it_and_the_worker_discards_it(
     with api.websocket_connect("/api/v1/ws/uid-docker-queued") as ws:
         submit(ws, second)
         # 排在佇列裡的任務，畫面看得到排隊中
-        assert receive_until(ws, TaskStatus.PROCESSING)[-1]["status_text"] == QUEUED_TEXT
-        queued = registered_task_id(docker_run_mode, "uid-docker-queued")
-        # Celery 查不出排隊中的任務在不在（PENDING）：當成還在佇列裡，撤銷它
+        [waiting] = receive_until(ws, TaskStatus.PROCESSING)
+        assert waiting["status_text"] == QUEUED_TEXT
+        queued = waiting["task_uuid"]
         assert cancel_when_dispatched(api, "uid-docker-queued")["cancelled"] is True
         assert receive_until(ws, TaskStatus.CANCELLED)[-1]["status_code"] == TaskStatus.CANCELLED
 
+    # Celery 查不出排隊中的任務在不在（PENDING），不必等 worker：馬上就是已取消，錄音也收好了
+    assert record(api, queued)["status"] == TaskStatus.CANCELLED
+    assert second not in leftovers(data_dir)
     fake.hold.set()
 
-    # worker 輪到它時直接丟掉、照樣收尾：Celery 記成已撤銷（不是開始之後看到取消旗標才停下），
-    # 任務紀錄記成已取消，供應商只轉了第一個
+    # worker 輪到它時直接丟掉、再收尾一次：Celery 記成已撤銷（不是開始之後看到取消旗標才停下），
+    # 供應商只轉了第一個，錄音還在
     wait_until(lambda: AsyncResult(queued, app=celery_app).state == "REVOKED")
-    wait_until(lambda: record(api, queued).get("status") == TaskStatus.CANCELLED)
+    assert record(api, queued)["status"] == TaskStatus.CANCELLED
     assert len(fake.calls) == 1
-    wait_until(lambda: docker_run_mode.registered_task("uid-docker-queued") is None)
+    assert api.get(f"/api/v1/transcripts/{queued}/audio").content == synthetic_audio()
+
+
+def test_a_queued_task_whose_queue_is_gone_is_cancelled_at_once(api, celery_app, data_dir):
+    # Docker 模式的 Redis 重新建立之後，佇列不見了：永遠輪不到它，也沒有 worker 會替它收尾
+    lost = send_task(api, "uid-docker-lost")
+    _purge(celery_app)
+    assert [task["task_uuid"] for task in current_tasks(api)["queued"]] == [lost]
+    assert api.delete(f"/api/v1/history/{lost}").status_code == 409
+
+    assert cancel(api, lost) == {"task_uuid": lost, "cancelled": True}
+
+    assert current_tasks(api)["queued"] == []
+    assert record(api, lost)["status"] == TaskStatus.CANCELLED
+    assert api.get(f"/api/v1/transcripts/{lost}/audio").content == synthetic_audio()
+    assert leftovers(data_dir) == []
+    assert api.delete(f"/api/v1/history/{lost}").status_code == 200
+
+
+def test_without_redis_an_unfinished_task_still_says_why_it_cannot_be_deleted_and_can_be_cancelled(
+        api, celery_app, redis_server):
+    task_uuid = send_task(api, "uid-docker-no-redis")
+    redis_server.connected = False
+    try:
+        with run_mode_with(revoke=unreachable):  # 佇列也在 Redis 裡；測試的佇列放在記憶體，另外換掉
+            refused = api.delete(f"/api/v1/history/{task_uuid}")
+            assert (refused.status_code, refused.json()["detail"]) == (409, "任務還沒結束，結束或取消之後才能刪除")
+            assert cancel(api, task_uuid)["cancelled"] is True
+    finally:
+        redis_server.connected = True
+    assert record(api, task_uuid)["status"] == TaskStatus.CANCELLED
+    assert api.delete(f"/api/v1/history/{task_uuid}").status_code == 200
 
 
 def test_tasks_queued_across_an_api_restart_are_transcribed_once(
@@ -234,24 +290,16 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
     fake.hold = threading.Event()
     uploads = data_dir / "temp_uploads"
     with api_client(test_engine) as api:
-        with api.websocket_connect("/api/v1/ws/uid-docker-ahead") as ws:
-            submit(ws, upload(api, "ahead.wav"))
-            assert fake.started.wait(TIMEOUT)
-            running = registered_task_id(docker_run_mode, "uid-docker-ahead")
+        running = send_task(api, "uid-docker-ahead", "ahead.wav")
+        assert fake.started.wait(TIMEOUT)
         waiting, unwanted = upload(api, "waiting.wav"), upload(api, "unwanted.wav")
-        with api.websocket_connect("/api/v1/ws/uid-docker-waiting") as ws:
-            submit(ws, waiting)
-            queued = registered_task_id(docker_run_mode, "uid-docker-waiting")
-        with api.websocket_connect("/api/v1/ws/uid-docker-unwanted") as ws:
-            submit(ws, unwanted)
-            given_up = registered_task_id(docker_run_mode, "uid-docker-unwanted")
-    # 排了兩天：超過暫存上傳檔的時限，任務的登記也過期了（都是 24 小時）。旁邊有一個一樣久、沒有任務在用的上傳檔
+        queued = send_task(api, "uid-docker-waiting", filename=waiting)
+        given_up = send_task(api, "uid-docker-unwanted", filename=unwanted)
+    # 排了兩天，超過暫存上傳檔的時限（24 小時）。旁邊有一個一樣久、沒有任務在用的上傳檔
     (uploads / "abandoned.wav").write_bytes(b"")
     two_days_ago = time.time() - 2 * 86400
     for name in (waiting, unwanted, "abandoned.wav"):
         os.utime(uploads / name, (two_days_ago, two_days_ago))
-    docker_run_mode.task_ended("uid-docker-waiting", queued)
-    docker_run_mode.task_ended("uid-docker-unwanted", given_up)
 
     # API 重新啟動
     main.end_unfinished_tasks()
@@ -260,7 +308,9 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
     assert not (uploads / "abandoned.wav").exists()
     with api_client(test_engine) as api:
         assert [record(api, task)["status"] for task in (running, queued)] == ["PROCESSING", "QUEUED"]
-        # 登記過期的取消不了，照樣刪得掉：輪到它時不轉錄
+        # 排再久都要先取消才能刪；輪到它時不轉錄
+        assert api.delete(f"/api/v1/history/{given_up}").status_code == 409
+        assert cancel(api, given_up)["cancelled"] is True
         assert api.delete(f"/api/v1/history/{given_up}").status_code == 200
         # 升級之前送出、還在 Redis 裡的訊息：沒有寫過任務紀錄，參數也沒有說寫過
         earlier = str(uuid.uuid4())
@@ -277,22 +327,19 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
 
 
 def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_without_a_gap(
-        api, fake, gpu_worker, docker_run_mode, system_power):
+        api, fake, gpu_worker, system_power):
     # 本機的任務在主機的 GPU worker（local_worker.bat，Windows 上的行程）執行，在那裡向系統要求不要自動睡眠。
     # worker 看不到 Redis 裡還有沒有排隊的任務：前一個結束時不馬上撤銷，下一個接著開始就繼續持有
     fake.script = [list(LINES)] * 2
     fake.hold = threading.Event()
-    first, second = upload(api, "first.wav"), upload(api, "second.wav")
-    with api.websocket_connect("/api/v1/ws/uid-docker-awake-first") as first_ws, \
-            api.websocket_connect("/api/v1/ws/uid-docker-awake-second") as second_ws:
-        submit(first_ws, first)
-        assert fake.started.wait(TIMEOUT)
-        submit(second_ws, second)
-        registered_task_id(docker_run_mode, "uid-docker-awake-second")  # 派送好了，排在佇列裡
+    first = send_task(api, "uid-docker-awake-first")
+    assert fake.started.wait(TIMEOUT)
+    second = send_task(api, "uid-docker-awake-second")  # 派送好了，排在佇列裡
+    with follow(api, "uid-docker-awake-second", second) as ws:
         fake.hold.set()
-        ends = [receive_until(ws, *TERMINAL)[-1] for ws in (first_ws, second_ws)]
+        assert receive_until(ws, *TERMINAL)[-1]["status_code"] == TaskStatus.COMPLETED
 
-    assert [end["status_code"] for end in ends] == [TaskStatus.COMPLETED] * 2
+    assert record(api, first)["status"] == TaskStatus.COMPLETED
     # 只要求一次：前一個結束到下一個開始之間沒有撤銷
     assert len(system_power.reasons) == 1
     # 最後一個結束之後，過了寬限時間才撤銷

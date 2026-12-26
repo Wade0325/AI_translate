@@ -27,7 +27,7 @@ class _Connection(fakeredis.aioredis.FakeAsyncRedisConnection):
 
 
 def fake_redis_run_mode(server: fakeredis.FakeServer) -> CeleryRedisRunMode:
-    """Celery＋Redis 轉接器，發布、訂閱與登記都在同一個假的 Redis ``server`` 上。"""
+    """Celery＋Redis 轉接器，發布、訂閱與取消旗標都在同一個假的 Redis ``server`` 上。"""
     return CeleryRedisRunMode(
         fakeredis.FakeRedis(server=server),
         lambda: fakeredis.aioredis.FakeRedis(server=server, decode_responses=True, connection_class=_Connection))
