@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 /**
  * @typedef {import('./timeline.js').StepRecord} StepRecord
  * @typedef {{ changed: number, total: number, ratio: number }} Diff
@@ -7,6 +9,18 @@
 export const VERDICT_COLORS = /** @type {const} */ ({
     same: '#6b7280', changed: '#c2410c', onlyAfter: '#1d4ed8', onlyBefore: '#1d4ed8', failed: '#b91c1c', notRun: '#6b7280',
 })
+
+/**
+ * @param {string} file
+ * @param {string} repoRoot
+ * @param {path.PlatformPath} [platform]
+ */
+export function shownFile(file, repoRoot, platform = path) {
+    const relative = platform.relative(repoRoot, file)
+    // 兩個路徑在不同的磁碟時，Windows 的 path.relative 直接回完整路徑
+    const outside = relative.startsWith('..') || platform.isAbsolute(relative)
+    return outside ? platform.basename(file) : relative.split(platform.sep).join('/')
+}
 
 /**
  * @param {StepRecord} before
