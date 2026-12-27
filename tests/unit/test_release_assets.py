@@ -237,7 +237,7 @@ class TestReleaseNotes:
             assert CLOSE_OLD_TABS in notes[notes.index("## 下載"):notes.index("其他附件：")]
 
     @pytest.mark.parametrize("readme", ["README.md", "tools/portable/README.txt"])
-    def test_readmes_say_it_too(self, readme):
+    def test_readmes_say_to_close_the_old_tabs_too(self, readme):
         assert CLOSE_OLD_TABS in (ROOT / readme).read_text(encoding="utf-8")
 
     def test_changes_go_last(self):

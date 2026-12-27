@@ -185,15 +185,15 @@ def stop_log_file() -> None:
 
 
 def show_version_in_address(version: str) -> None:
-    """升級後打開不帶版本的網址，瀏覽器會拿出之前存的舊畫面（tools/launcher.cs 的 PageUrl）。"""
-    address = "%s://%s:%d"
-    page = f"{address}/?v={quote(version, safe='').replace('%', '%%')}"
+    """升級後打開不帶版本號的網址，瀏覽器會拿出之前存的舊畫面（tools/launcher.cs 的 PageUrl）。"""
+    url = "%s://%s:%d"
+    page_url = f"{url}/?v={quote(version, safe='').replace('%', '%%')}"
 
     def edit(record: logging.LogRecord) -> bool:
         for field in ("msg", "color_message"):  # 印在主控台上的是 color_message
             text = getattr(record, field, None)
             if isinstance(text, str):
-                setattr(record, field, text.replace(address, page))
+                setattr(record, field, text.replace(url, page_url))
         return True
 
     logging.getLogger(_SERVER_LOGGER).addFilter(edit)
