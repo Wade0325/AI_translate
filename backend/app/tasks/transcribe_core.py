@@ -1,5 +1,4 @@
-from typing import Callable, List, Optional, Sequence, Tuple
-from uuid import UUID
+from typing import Callable, List, Optional, Sequence
 
 from sqlalchemy import Row
 from sqlalchemy.orm import Session
@@ -9,11 +8,11 @@ from app.celery.models import TranscriptionTaskParams
 from app.core.config import get_settings
 from app.core.default_prompt import Prompt
 from app.core.task_status import TaskStatus
-from app.database.session import SessionLocal, without_db_details
+from app.database.session import SessionLocal
 from app.language_model import LanguageModelNotReleased
 from app.provider.base import LOCAL_QUEUE
 from app.provider.registry import UnsupportedModelError, model_capabilities
-from app.repositories.transcription_log_repository import TranscriptionLogRepository
+from app.repositories.transcription_log_repository import SingleTask, TranscriptionLogRepository
 from app.runtime import keep_awake, run_mode
 from app.runtime.run_mode import RunModeClosedError, publish_status
 from app.services import audio_store
@@ -125,11 +124,10 @@ def end_tasks_left_by_workers() -> int:
     hours = get_settings().stale_processing_max_age_hours
     records = TranscriptionLogRepository()
 
-    def left_by_workers(db: Session) -> List[Tuple[UUID, Optional[str]]]:
+    def left_by_workers(db: Session) -> List[SingleTask]:
         # 先看心跳再讀紀錄：worker 記下結果之後，心跳才停
         running = heartbeat.uploads_being_transcribed()
-        return [(task_uuid, upload) for task_uuid, upload in records.overdue_single_tasks(db, hours)
-                if upload not in running]
+        return [task for task in records.overdue_single_tasks(db, hours) if task.upload_filename not in running]
 
     with SessionLocal() as db:
         cancelled = records.cancelled_single_tasks(db, audio_store.temporary_files())
@@ -140,14 +138,12 @@ def end_tasks_left_by_workers() -> int:
     return _end(left_by_workers, f"超過 {hours} 小時仍在處理中，轉錄途中程式可能關閉或重新啟動了")
 
 
-def _end(unfinished: Callable[[Session], List[Tuple[UUID, Optional[str]]]], detail: Optional[str] = None) -> int:
+def _end(unfinished: Callable[[Session], List[SingleTask]], detail: Optional[str] = None) -> int:
     with SessionLocal() as db:
         tasks = unfinished(db)
     for task_uuid, upload_filename in tasks:
-        try:
+        with best_effort("收拾上一次沒有結束的任務", task_uuid):
             _abandon_recorded(str(task_uuid), upload_filename, cancelled=False, detail=detail)
-        except Exception as e:
-            logger.warning(f"收拾上一次沒有結束的任務失敗 (task={task_uuid}): {without_db_details(e)}")
     with SessionLocal() as db:
         return len(set(tasks) - set(unfinished(db)))
 

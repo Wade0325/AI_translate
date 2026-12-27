@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Any, Iterable, List, Literal, NamedTuple, Optional, Set, Tuple
+from typing import Dict, Any, Iterable, List, Literal, NamedTuple, Optional, Set
 from sqlalchemy import ColumnElement, Row, and_, func, null, or_, select, true, union_all, update
 from sqlalchemy.orm import Session
 from app.core.batch_state import IN_PROGRESS, BatchState
@@ -14,6 +14,11 @@ class Current(NamedTuple):
     tasks: List[Row]
     batch_files: Dict[str, List[Row]]
     unseen_completed: int
+
+
+class SingleTask(NamedTuple):
+    task_uuid: uuid.UUID
+    upload_filename: Optional[str]
 
 
 class TranscriptionLogRepository:
@@ -73,26 +78,26 @@ class TranscriptionLogRepository:
         db.commit()
         return self.current_status(db, task_uuid) is None
 
-    def unfinished_single_tasks(self, db: Session) -> List[Tuple[uuid.UUID, Optional[str]]]:
+    def unfinished_single_tasks(self, db: Session) -> List[SingleTask]:
         return self._single_tasks(db, TranscriptionLog.status.in_(UNFINISHED))
 
-    def overdue_single_tasks(self, db: Session, max_age_hours: int) -> List[Tuple[uuid.UUID, Optional[str]]]:
+    def overdue_single_tasks(self, db: Session, max_age_hours: int) -> List[SingleTask]:
         return self._single_tasks(db, TranscriptionLog.status == TaskStatus.PROCESSING,
                                   TranscriptionLog.began_at < datetime.now() - timedelta(hours=max_age_hours))
 
-    def cancelled_single_tasks(self, db: Session, uploads: Iterable[str]) -> List[Tuple[uuid.UUID, Optional[str]]]:
+    def cancelled_single_tasks(self, db: Session, uploads: Iterable[str]) -> List[SingleTask]:
         return self._single_tasks(db, TranscriptionLog.status == TaskStatus.CANCELLED,
                                   TranscriptionLog.upload_filename.in_(uploads))
 
     @staticmethod
-    def _single_tasks(db: Session, *conditions: ColumnElement[bool]) -> List[Tuple[uuid.UUID, Optional[str]]]:
+    def _single_tasks(db: Session, *conditions: ColumnElement[bool]) -> List[SingleTask]:
         rows = (
             db.query(TranscriptionLog.task_uuid, TranscriptionLog.upload_filename)
             .filter(TranscriptionLog.is_batch.isnot(True), *conditions)
             .order_by(TranscriptionLog.request_timestamp)
             .all()
         )
-        return [(row.task_uuid, row.upload_filename) for row in rows]
+        return [SingleTask(row.task_uuid, row.upload_filename) for row in rows]
 
     def uploads_in_use(self, db: Session) -> Set[str]:
         return self._uploads(db, TranscriptionLog.status.in_(UNFINISHED),

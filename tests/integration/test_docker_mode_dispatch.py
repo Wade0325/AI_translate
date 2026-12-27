@@ -157,11 +157,15 @@ WORKER = textwrap.dedent("""
     def register(name, **capabilities):
         fake = FakeProvider()
         fake.model_capabilities = replace(fake.model_capabilities, **capabilities)
-        fake.examine = lambda audio: (signals / audio.name).touch()
+        fake.examine = halfway
         fake.hold = threading.Event()
         registry.register(name, fake)
 
-    register("fake")
+    def halfway(audio):
+        audio.with_name(f"{audio.stem}_mono16k.wav").touch()  # 本機引擎把單聲道的副本寫在音檔旁邊
+        (signals / audio.name).touch()
+
+    register("fake", remove_silence=False)
     register("cloud", queue="celery", single_pass_seconds=5)
 
     for task_id, params, _ in json.loads(sys.argv[4]):
@@ -179,7 +183,7 @@ def nobody_picks_them_up():
 @pytest.fixture
 def kill_a_worker_halfway(celery_app, data_dir):
     def kill(sent) -> None:
-        signals = data_dir / "signals"
+        signals = data_dir / f"signals-{uuid.uuid4()}"
         signals.mkdir()
         env = {**os.environ, "PYTHONIOENCODING": "utf-8",
                "DATABASE_URL": f"sqlite:///{(data_dir / 'own.db').as_posix()}",
@@ -213,6 +217,11 @@ def hours_later(db_session, data_dir, hours: float) -> None:
     db_session.commit()
     for path in (data_dir / "temp_uploads").iterdir():
         os.utime(path, (path.stat().st_mtime - passed.total_seconds(),) * 2)
+
+
+def last_heartbeat(data_dir, minutes_ago: float) -> None:
+    for path in (data_dir / "temp_uploads").glob("*.heartbeat"):
+        os.utime(path, (time.time() - minutes_ago * 60,) * 2)
 
 
 INTERRUPTED = ("FAILED", "INTERRUPTED", "超過 12 小時仍在處理中，轉錄途中程式可能關閉或重新啟動了")
@@ -415,22 +424,24 @@ def cloud():
 
 
 @pytest.mark.usefixtures("cloud")
-@pytest.mark.parametrize("hours, kept", [(13, True), (25, True), (13, False)],
-                         ids=["13-hours", "25-hours", "not-kept"])
+@pytest.mark.parametrize("hours, kept, times", [(13, True, 1), (25, True, 1), (13, False, 1), (13, True, 2)],
+                         ids=["13-hours", "25-hours", "not-kept", "killed-again"])
 def test_only_the_retained_audio_of_tasks_whose_worker_was_killed_is_left_until_their_records_are_deleted(
-        api, data_dir, db_session, monkeypatch, kill_a_worker_halfway, hours, kept):
+        api, data_dir, db_session, monkeypatch, kill_a_worker_halfway, hours, kept, times):
     monkeypatch.setattr(get_settings(), "retain_audio", kept)
     with nobody_picks_them_up() as sent:
         tasks = [send_task(api, f"uid-docker-killed-{provider}", provider=provider) for provider in ("fake", "cloud")]
     assert [queue for *_, queue in sent] == [LOCAL_QUEUE, "celery"]
-    kill_a_worker_halfway(sent)
 
-    hours_later(db_session, data_dir, hours)
-    start_the_api()
+    for _ in range(times):
+        kill_a_worker_halfway(sent)
+        hours_later(db_session, data_dir, hours)
+        last_heartbeat(data_dir, minutes_ago=11)
+        start_the_api()
 
     assert [ended_as(api, task) for task in tasks] == [INTERRUPTED] * 2
     assert [failed["task_uuid"] for failed in current_tasks(api)["failed"]] == tasks
-    assert leftovers(data_dir) == []
+    assert [name for name in leftovers(data_dir) if not name.endswith(".heartbeat")] == []
     for task in tasks:
         audio = api.get(f"/api/v1/transcripts/{task}/audio")
         assert (audio.content == synthetic_audio()) if kept else (audio.status_code == 404)
@@ -442,12 +453,14 @@ def test_only_the_retained_audio_of_tasks_whose_worker_was_killed_is_left_until_
     assert not any(path.exists() for path in retained)
 
 
-def test_a_task_whose_worker_was_killed_is_left_alone_until_the_limit(
-        api, data_dir, db_session, kill_a_worker_halfway):
+@pytest.mark.parametrize("hours, minutes", [(11, 11 * 60), (13, 9)], ids=["11-hours", "heartbeat-9-minutes-ago"])
+def test_a_task_whose_worker_was_killed_is_left_alone_until_both_limits_have_passed(
+        api, data_dir, db_session, kill_a_worker_halfway, hours, minutes):
     with nobody_picks_them_up() as sent:
         task = send_task(api, "uid-docker-killed-lately")
     kill_a_worker_halfway(sent)
-    hours_later(db_session, data_dir, 11)
+    hours_later(db_session, data_dir, hours)
+    last_heartbeat(data_dir, minutes_ago=minutes)
     before = leftovers(data_dir)
 
     start_the_api()
@@ -485,6 +498,20 @@ def test_an_api_restart_does_not_make_the_worker_miss_a_cancellation(api, fake, 
     assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
 
 
+def assert_an_api_restart_25_hours_later_costs_nothing(api, task, data_dir, db_session, first_part) -> None:
+    hours_later(db_session, data_dir, 25)
+    wait_until(heartbeat.uploads_being_transcribed)
+    start_the_api()
+    during = record(api, task)["status"]
+    first_part.set()
+    wait_until(lambda: not leftovers(data_dir))
+
+    assert flat_times(stored_segments(api, task)) == pytest.approx(flat_times(
+        [{"start": start, "end": end} for start, end in VOICED]), abs=0.01)
+    assert (during, record(api, task)["status"]) == ("PROCESSING", "COMPLETED")
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
+
+
 @pytest.mark.parametrize("capabilities, script", [
     ({"single_pass_seconds": 5.0}, [Listen()] * 4),
     ({"continuation": True}, [Listen(stops_after=7.0), Listen()]),
@@ -501,17 +528,7 @@ def test_a_worker_still_transcribing_after_the_limit_finishes_with_the_whole_tra
     task = send_task(api, "uid-docker-long")
     assert fake.started.wait(TIMEOUT)
 
-    hours_later(db_session, data_dir, 25)
-    wait_until(heartbeat.uploads_being_transcribed)
-    start_the_api()
-    during = record(api, task)["status"]
-    first_part.set()
-    wait_until(lambda: not leftovers(data_dir))
-
-    assert flat_times(stored_segments(api, task)) == pytest.approx(flat_times(
-        [{"start": start, "end": end} for start, end in VOICED]), abs=0.01)
-    assert (during, record(api, task)["status"]) == ("PROCESSING", "COMPLETED")
-    assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
+    assert_an_api_restart_25_hours_later_costs_nothing(api, task, data_dir, db_session, first_part)
 
 
 @pytest.fixture
@@ -539,17 +556,7 @@ def test_a_task_delivered_again_after_its_worker_was_killed_is_transcribed_from_
     docker_run_mode.submit_transcription(*message)
     gpu_worker_started_later()
     assert fake.started.wait(TIMEOUT)
-    hours_later(db_session, data_dir, 25)
-    wait_until(heartbeat.uploads_being_transcribed)
-    start_the_api()
-    during = record(api, task)["status"]
-    first_part.set()
-    wait_until(lambda: not leftovers(data_dir))
-
-    assert flat_times(stored_segments(api, task)) == pytest.approx(flat_times(
-        [{"start": start, "end": end} for start, end in VOICED]), abs=0.01)
-    assert (during, record(api, task)["status"]) == ("PROCESSING", "COMPLETED")
-    assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
+    assert_an_api_restart_25_hours_later_costs_nothing(api, task, data_dir, db_session, first_part)
 
 
 def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_without_a_gap(

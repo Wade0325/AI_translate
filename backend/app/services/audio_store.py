@@ -115,7 +115,7 @@ def discard_upload(filename: str, base_dir: Optional[Path] = None) -> None:
 
 
 def _derived_from(upload: str, name: str) -> bool:
-    """轉錄時寫進暫存區的檔案，檔名都是上傳檔隨機的主檔名再接 ``_`` 或 ``.``。"""
+    """轉錄時寫出的檔案，檔名都是音檔的主檔名（上傳檔是隨機的，保留音檔是任務 id）再接 ``_`` 或 ``.``。"""
     stem = Path(upload).stem
     return name != upload and name.startswith((f"{stem}_", f"{stem}."))
 
@@ -128,6 +128,8 @@ def delete_temporary_files(upload: str, *, keep_upload: bool = False) -> None:
     for path in _files_in(get_settings().temp_uploads_path):
         if _derived_from(upload, path.name) or (path.name == upload and not keep_upload):
             _delete_temporary(path)
+    for path in store_path().glob(f"{Path(upload).stem}_*"):  # 本機引擎把單聲道的副本寫在音檔旁邊
+        _delete_temporary(path)
 
 
 def _delete_temporary(path: Path) -> None:
