@@ -142,7 +142,7 @@ def run_recover(batch_id: str, api_key: str) -> None:
                 logger.error(f"復原找不到批次: {batch_id}")
                 return
             refusal = recovery_refusal(db, job)
-            name = job.gemini_job_name
+            name = cast(Optional[str], job.gemini_job_name)
             stored = json.loads(job.task_params_json) if job.task_params_json else {}
         if refusal is not None or not name:
             logger.error(f"批次 {batch_id} 不能復原: {refusal}")
@@ -166,8 +166,8 @@ def run_recover(batch_id: str, api_key: str) -> None:
             back_to_polling("API Key 無效")
             return
         try:
-            _Watch(batch_id, publish, _resumed, started_at=time.time()).until_done(
-                adapter, name, provider_info(provider).label)
+            watch = _Watch(batch_id, publish, _resumed, started_at=time.time())
+            watch.end_files(watch.until_done(adapter, name, provider_info(provider).label))
         except _Interrupted as e:
             logger.warning(f"復原批次 {batch_id} 時輪詢中斷: {e}")
         finally:
@@ -278,6 +278,7 @@ class _Run:
     def run(self) -> None:
         adapter: Optional[BatchProvider] = None
         failure: Optional[Exception] = None
+        awaiting_results = False
         try:
             with SessionLocal() as db:
                 _create_record(db, self._params, self._files, run_id=self._run_id)
@@ -296,10 +297,14 @@ class _Run:
                 return
             name = self._submit(adapter, uploaded)
             self._save_submitted(name, uploaded)
+            awaiting_results = True
             self._publish(SUBMITTED_TEXT, TaskStatus.BATCH_SUBMITTED)
 
-            _Watch(self._batch_id, self._publish, self._own_lifecycle,
-                   started_at=self._started_at).until_done(adapter, name, label)
+            watch = _Watch(self._batch_id, self._publish, self._own_lifecycle,
+                           started_at=self._started_at)
+            status = watch.until_done(adapter, name, label)
+            awaiting_results = False
+            watch.end_files(status)
             for file in uploaded:
                 self._end(file, _BatchError(
                     ErrorCode.BATCH_FAILED, "批次紀錄裡找不到這個檔案，無法取回結果"))
@@ -316,7 +321,8 @@ class _Run:
                 self._end(file, failure)
             self._fail_batch(f"批次失敗: {_batch_reason(failure, _DB_ERROR_IN_RUN)}")
         finally:
-            if adapter is not None:
+            # 供應商輪到哪個檔案才讀它，批次結束之前都要留著
+            if adapter is not None and not awaiting_results:
                 adapter.release()
         if failure is not None:
             raise failure
@@ -431,7 +437,7 @@ class _Watch:
         self._started_at = started_at
         self._jobs = BatchJobRepository()
 
-    def until_done(self, adapter: BatchProvider, name: str, label: str) -> None:
+    def until_done(self, adapter: BatchProvider, name: str, label: str) -> BatchStatus:
         try:
             status = self._poll(adapter, name, label)
         except Exception as e:
@@ -439,6 +445,9 @@ class _Watch:
             self._end_files(lambda file: interrupted, failure=f"批次失敗: {interrupted}")
             raise interrupted from e
         logger.info(f"批次 {self._batch_id} 結束，狀態: {status.state}")
+        return status
+
+    def end_files(self, status: BatchStatus) -> None:
         self._end_files(lambda file: _result_of(status, file),
                         failure=None if status.succeeded else _failed_state(status))
 

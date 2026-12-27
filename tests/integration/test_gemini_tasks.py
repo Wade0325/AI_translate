@@ -10,8 +10,6 @@ from app.core.default_prompt import USER_TEXT_OMITTED, build_user_text_prompt, s
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
 from app.core.version import APP_VERSION
-from app.provider import registry
-from app.provider.google.provider import GeminiProvider
 from tests.support.fake_genai import FakeGenaiClient, Reply, invalid_argument, unavailable
 from tests.support.synthetic_audio import VOICED
 from tests.support.task_api import receive_until, stored_segments, task_record, upload
@@ -21,33 +19,6 @@ MODEL = "gemini-4-hydrogen"
 
 JSON_TEMPLATE = '請轉錄{source_lang}音檔，每一行寫成 {"speaker": "S0", "text": "…"}'
 JSON_TEMPLATE_SENT = '請轉錄日文音檔，每一行寫成 {"speaker": "S0", "text": "…"}'
-
-
-@pytest.fixture
-def genai():
-    return FakeGenaiClient()
-
-
-class _GeminiWithFakeClient:
-    info = GeminiProvider.info
-
-    def __init__(self, genai: FakeGenaiClient):
-        self._genai = genai
-        self.sleep = lambda seconds: None
-
-    def capabilities(self):
-        return GeminiProvider.capabilities()
-
-    def __call__(self, model: str, api_key: str, *, device: str | None = None) -> GeminiProvider:
-        return GeminiProvider(model, api_key, client=self._genai, sleep=lambda s: self.sleep(s), device=device)
-
-
-@pytest.fixture
-def gemini(genai):
-    provider = _GeminiWithFakeClient(genai)
-    previous = registry.register("google", provider)
-    yield provider
-    registry.register("google", previous)
 
 
 @pytest.fixture

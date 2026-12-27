@@ -31,8 +31,9 @@ from tests.support.older_batches import (
 )
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.task_api import (
+    batch_request,
     download,
-    file_results,
+    ends,
     flat_times,
     last_heard,
     leftovers,
@@ -41,8 +42,11 @@ from tests.support.task_api import (
     ping,
     receive,
     receive_until,
+    recover,
+    run_batch,
     shown,
     stored_segments,
+    submit_batch,
     task_record,
     upload,
 )
@@ -86,46 +90,8 @@ def no_google_key(db_session):
     db_session.commit()
 
 
-def batch_request(api: TestClient, names: list[str], voiced=VOICED, length: float | None = None,
-                  fields_per_file: dict[str, dict] | None = None, **fields) -> dict:
-    files = [{"filename": upload(api, name, voiced, length), "original_filename": name, "file_uid": name,
-              **(fields_per_file or {}).get(name, {})} for name in names]
-    return {"files": files, "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
-            **fields}
-
-
-def run_batch(api: TestClient, mode, batch_id: str, names: list[str], **request) -> list[dict]:
-    return _batch_until(api, mode, batch_id, names, TaskStatus.BATCH_COMPLETED, **request)
-
-
-def submit_batch(api: TestClient, mode, batch_id: str, names: list[str], **request) -> list[dict]:
-    return _batch_until(api, mode, batch_id, names, TaskStatus.BATCH_SUBMITTED, **request)
-
-
-def _batch_until(api: TestClient, mode, batch_id: str, names: list[str], until: TaskStatus,
-                 **request) -> list[dict]:
-    payload = batch_request(api, names, **request)
-    with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
-        ws.send_json(payload)
-        messages = receive_until(ws, until)
-    wait_until(lambda: not mode.is_alive(messages[-1]["task_uuid"]))
-    return messages
-
-
-def recover(api: TestClient, batch_id: str) -> list[dict]:
-    with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
-        response = api.post(f"/api/v1/batch/{batch_id}/recover", json={})
-        assert response.status_code == 200, response.text
-        return receive_until(ws, TaskStatus.BATCH_COMPLETED)
-
-
 def of_file(messages: list[dict], file_uid: str) -> list[dict]:
     return [m for m in messages if m.get("file_uid") == file_uid]
-
-
-def ends(messages: list[dict], names: list[str]) -> list[dict]:
-    results = file_results(messages)
-    return [results[name] for name in names]
 
 
 def codes(messages: list[dict]) -> list[str]:

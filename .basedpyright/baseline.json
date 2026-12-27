@@ -516,22 +516,6 @@
             {
                 "code": "reportGeneralTypeIssues",
                 "range": {
-                    "startColumn": 38,
-                    "endColumn": 42,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 25,
-                    "endColumn": 29,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportGeneralTypeIssues",
-                "range": {
                     "startColumn": 33,
                     "endColumn": 68,
                     "lineCount": 1

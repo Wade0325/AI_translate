@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 
 import httpx
 from google.genai import errors, types
+
+from app.provider.google.provider import GeminiProvider
 
 
 def _error(cls, code: int, status: str, message: str, *,
@@ -124,14 +126,14 @@ class FakeGenaiClient:
         self.thinking: List[Tuple[str, Optional[str]]] = []
         self.overloaded: Set[str] = set()
         self.tier_header = True
-        self.batch_states: List[str] = ["JOB_STATE_SUCCEEDED"]
+        self.batch_states: List[Union[str, Exception]] = ["JOB_STATE_SUCCEEDED"]
+        self.batch_answered_early = 0
         self.batch_outcomes: Dict[int, BatchOutcome] = {}
         self.prompts: List[str] = []
         self.display_names: List[Optional[str]] = []
         self._ids = itertools.count(1)
         self._polls_left: Dict[str, int] = {}
-        self._jobs: Dict[str, List[types.InlinedResponse]] = {}
-        self._job_polls: Dict[str, int] = {}
+        self._jobs: Dict[str, _Job] = {}
 
     def _check(self, operation: str) -> None:
         if operation in self.failing:
@@ -201,6 +203,18 @@ class _Models:
         return _response(outcome, served if self._client.tier_header else None, model)
 
 
+def _prompt_of(request: types.InlinedRequest) -> str:
+    return next(p.text for p in request.contents[0].parts if p.text)
+
+
+@dataclass
+class _Job:
+    model: str
+    requests: List[types.InlinedRequest]
+    responses: List[types.InlinedResponse] = field(default_factory=list)
+    polls: int = 0
+
+
 class _Batches:
     def __init__(self, client: FakeGenaiClient):
         self._client = client
@@ -210,10 +224,10 @@ class _Batches:
         requests = [types.InlinedRequest.model_validate(r) for r in src]
         levels = [_thinking_level(model, request.config) for request in requests]
         self._client.thinking.extend((model, level) for level in levels)
+        self._client.prompts.extend(_prompt_of(request) for request in requests)
         name = f"batches/{next(self._client._ids)}"
-        self._client._jobs[name] = [self._respond(i, request, model)
-                                    for i, request in enumerate(requests)]
-        self._client._job_polls[name] = 0
+        job = self._client._jobs[name] = _Job(model, requests)
+        self._answer(job, self._client.batch_answered_early)
         config = types.CreateBatchJobConfig.model_validate(config or {})
         return types.BatchJob(name=name, display_name=config.display_name, model=model,
                               state=types.JobState.JOB_STATE_PENDING)
@@ -221,22 +235,42 @@ class _Batches:
     def get(self, *, name: str) -> types.BatchJob:
         self._client._check("batches.get")
         states = self._client.batch_states
-        polls = self._client._job_polls[name]
-        self._client._job_polls[name] = polls + 1
-        state = types.JobState(states[min(polls, len(states) - 1)])
+        job = self._client._jobs[name]
+        answer = states[min(job.polls, len(states) - 1)]
+        job.polls += 1
+        if isinstance(answer, Exception):
+            raise answer
+        state = types.JobState(answer)
         dest = None
         if state == types.JobState.JOB_STATE_SUCCEEDED:
-            dest = types.BatchJobDestination(inlined_responses=self._client._jobs[name])
+            self._answer(job, len(job.requests))
+            dest = types.BatchJobDestination(inlined_responses=job.responses)
         return types.BatchJob(name=name, state=state, dest=dest)
 
+    def _answer(self, job: _Job, count: int) -> None:
+        for index in range(len(job.responses), count):
+            job.responses.append(self._respond(index, job.requests[index], job.model))
+
     def _respond(self, index: int, request: types.InlinedRequest, model: str) -> types.InlinedResponse:
-        parts = request.contents[0].parts
-        prompt = next(p.text for p in parts if p.text)
-        self._client.prompts.append(prompt)
-        uri = next(p.file_data.file_uri for p in parts if p.file_data)
+        prompt = _prompt_of(request)
+        uri = next(p.file_data.file_uri for p in request.contents[0].parts if p.file_data)
         if not any(f.uri == uri for f in self._client.stored.values()):
             return types.InlinedResponse(error=types.JobError(code=5, message=f"File {uri} not found."))
         outcome = self._client.batch_outcomes.get(index, Reply(text=f"[00:00.00]{prompt}"))
         if isinstance(outcome, types.JobError):
             return types.InlinedResponse(error=outcome)
         return types.InlinedResponse(response=_response(outcome, None, model))
+
+
+class GeminiWithFakeClient:
+    info = GeminiProvider.info
+
+    def __init__(self, genai: FakeGenaiClient):
+        self._genai = genai
+        self.sleep = lambda seconds: None
+
+    def capabilities(self):
+        return GeminiProvider.capabilities()
+
+    def __call__(self, model: str, api_key: str, *, device: Optional[str] = None) -> GeminiProvider:
+        return GeminiProvider(model, api_key, client=self._genai, sleep=lambda s: self.sleep(s), device=device)

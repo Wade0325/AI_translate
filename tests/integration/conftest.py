@@ -12,6 +12,24 @@ def api(test_engine, data_dir, task_db, in_process_run_mode):
 
 
 @pytest.fixture
+def genai():
+    from tests.support.fake_genai import FakeGenaiClient
+
+    return FakeGenaiClient()
+
+
+@pytest.fixture
+def gemini(genai):
+    from app.provider import registry
+    from tests.support.fake_genai import GeminiWithFakeClient
+
+    provider = GeminiWithFakeClient(genai)
+    previous = registry.register("google", provider)
+    yield provider
+    registry.register("google", previous)
+
+
+@pytest.fixture
 def log_file(tmp_path):
     from app.utils.logger import start_log_file, stop_log_file
 
