@@ -367,6 +367,8 @@ def left_behind(db_session, data_dir):
         task_uuid = uuid.uuid4()
         upload = data_dir / "temp_uploads" / f"{uuid.uuid4().hex}.wav"
         upload.write_bytes(str(task_uuid).encode())
+        long_ago = (datetime.now() - timedelta(days=40)).timestamp()
+        os.utime(upload, (long_ago, long_ago))
         db_session.add(TranscriptionLog(**{
             "task_uuid": task_uuid, "status": status, "original_filename": "left-behind.wav", "is_batch": False,
             "file_uid": f"uid-{task_uuid}", "upload_filename": upload.name, **fields}))
