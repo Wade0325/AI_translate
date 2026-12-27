@@ -1,6 +1,6 @@
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +15,7 @@ from tests.support.fake_provider import Restart
 from tests.support.run_modes import run_mode_with
 from tests.support.task_api import (
     batch_request,
+    dispatched,
     ends,
     leftovers,
     listed,
@@ -23,7 +24,7 @@ from tests.support.task_api import (
     shown,
     submit_batch,
 )
-from tests.support.waiting import wait_until
+from tests.support.waiting import TIMEOUT, wait_until
 
 GEMINI = {"provider": "Google", "model": "gemini-4-hydrogen"}
 TEXTS = ["一つ目。", "二つ目。"]
@@ -79,6 +80,27 @@ def closing_as_soon_as(text: str, api: TestClient, mode: InProcessRunMode, batch
         yield ws
         receive_until_text(ws, text)
         mode.close(wait=True)
+
+
+@contextmanager
+def closing_after_the_batch_stops(api: TestClient, mode: InProcessRunMode, batch_id: str, names: list[str]):
+    said = []
+
+    def publish(message: dict) -> None:
+        said.append(message["status_text"])
+        mode.publish(message)
+
+    def close() -> None:
+        wait_until(lambda: not mode.is_alive(run_id))
+        mode.close()
+
+    with run_mode_with(publish=publish, close=close), api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
+        ws.send_json(batch_request(api, names, **GEMINI))
+        run_id = dispatched(ws)
+        yield ws
+        before_closing = list(said)
+        run_mode.close()
+    assert said == before_closing
 
 
 def give_up(api: TestClient, mode: InProcessRunMode, genai, batch_id: str, names: list[str]) -> None:
@@ -199,12 +221,13 @@ def test_closing_while_waiting_for_results_takes_seconds_and_recovery_has_every_
 
 @pytest.mark.parametrize("storing", [1, 2])
 def test_closing_while_storing_the_results_leaves_the_rest_for_recovery(
-        api, in_process_run_mode, reopen, genai, batch_id, names, data_dir, storing):
+        api, in_process_run_mode, reopen, genai, batch_id, names, data_dir, app_log, storing):
     with closing_as_soon_as(f"整理結果中 {storing}/2", api, in_process_run_mode, batch_id) as ws:
         ws.send_json(batch_request(api, names, **GEMINI))
 
     reopen()
 
+    assert [entry for entry in app_log if f"批次 {batch_id}" in entry and "失敗" in entry] == []
     not_reached = 2 - storing
     assert len(leftovers(data_dir)) == not_reached
     assert shown(api, batch_id) == ("POLLING", False, True)
@@ -289,6 +312,39 @@ def test_closing_before_a_file_is_uploaded_leaves_it_here(
     assert len(genai.display_names) == 1
     assert genai.stored == {}
     assert_ended_at_the_next_start(api, batch_id, names)
+
+
+def test_closing_while_a_file_is_uploading_does_not_start_on_the_next_one(
+        api, in_process_run_mode, reopen, genai, gemini, batch_id, names):
+    def until_closing(seconds: float) -> None:
+        with suppress(run_mode.RunModeClosedError):
+            run_mode.wait(TIMEOUT)
+
+    genai.processing_polls = 1
+    gemini.sleep = until_closing
+    with closing_after_the_batch_stops(api, in_process_run_mode, batch_id, names):
+        wait_until(lambda: genai.display_names)
+
+    reopen()
+
+    assert_ended_at_the_next_start(api, batch_id, names)
+
+
+@pytest.mark.parametrize("gemini_is, waiting", [
+    ({"failing": {"files.upload": unavailable(retry_after="30")}}, "暫時錯誤，30 秒後重試（1/3）"),
+    ({"failing": {"batches.create": unavailable(retry_after="30")}}, "暫時錯誤，30 秒後重試（1/3）"),
+    ({"batch_states": ["JOB_STATE_RUNNING"]}, "Gemini 處理中"),
+], ids=["uploading", "submitting", "polling"])
+def test_a_batch_stopped_by_closing_is_not_announced_or_recorded_as_failed(
+        api, in_process_run_mode, reopen, genai, batch_id, names, gemini_is, waiting):
+    vars(genai).update(gemini_is)
+    with closing_after_the_batch_stops(api, in_process_run_mode, batch_id, names) as ws:
+        receive_until_text(ws, waiting)
+
+    reopen()
+
+    assert listed(api, batch_id)["status"] in ("UPLOADING", "POLLING")
+    assert statuses(api, batch_id, names) == [TaskStatus.PROCESSING] * 2
 
 
 @pytest.mark.parametrize("operation", ["files.upload", "batches.create"])
