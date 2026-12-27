@@ -10,7 +10,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from google.genai import types
+import httpx
+from google.genai import errors, types
 
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
@@ -100,12 +101,14 @@ def _is_retryable(err: Exception) -> bool:
 
 
 def _classify(err: Exception) -> Exception:
-    if _is_retryable(err):
-        code, status = getattr(err, "code", None), getattr(err, "status", None)
-        return GeminiTransientError(
-            str(err), retry_after=_suggested_wait(err),
-            reason=f"{code} {status}" if code and status else None)
-    return GeminiPermanentError(str(err))
+    return _transient(err) if _is_retryable(err) else GeminiPermanentError(str(err))
+
+
+def _transient(err: Exception) -> GeminiTransientError:
+    code, status = getattr(err, "code", None), getattr(err, "status", None)
+    return GeminiTransientError(
+        str(err), retry_after=_suggested_wait(err),
+        reason=f"{code} {status}" if code and status else None)
 
 
 _RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo"
@@ -506,6 +509,9 @@ class GeminiProvider:
     def poll_batch(self, name: str) -> BatchStatus:
         try:
             batch_job = self._client.batches.get(name=name)
+        except (httpx.TransportError, errors.ServerError) as e:
+            # 查詢不收費，斷線與 5xx 都可以再查一次
+            raise _transient(e) from e
         except Exception as e:
             raise _classify(e) from e
         state = batch_job.state.name if hasattr(batch_job.state, "name") else str(batch_job.state)

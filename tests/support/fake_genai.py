@@ -63,6 +63,14 @@ def rate_limited(*, retry_delay: Optional[str] = None,
                   retry_delay=retry_delay, retry_after=retry_after)
 
 
+def server_error(code: int = 500, status: str = "INTERNAL") -> errors.ServerError:
+    return _error(errors.ServerError, code, status, "An internal error has occurred.")
+
+
+def disconnected() -> httpx.TransportError:
+    return httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+
 def invalid_argument(message: str = "Request contains an invalid argument.") -> errors.ClientError:
     return _error(errors.ClientError, 400, "INVALID_ARGUMENT", message)
 
