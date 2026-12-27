@@ -136,7 +136,7 @@ _INDEX_REMEDY = "只留本機的檔案移出暫存區：git rm --cached -- <檔�
 _PUSH_REMEDY = """這次 push 已經取消，什麼都還沒上傳。這些 commit 還沒推上去：改寫它們、拿掉這些檔案之後再 push。
 檔案在後來的 commit 刪掉了也一樣要改寫：推上去的是每一個 commit。"""
 
-_PR_REMEDY = """合併之後，這些檔案會留在 main 的歷史裡：改寫這個分支的 commit，拿掉它們之後再推。
+_PR_REMEDY = """PR 的每一個 commit 都是公開的，合併之後也看得到：改寫這個分支的 commit，拿掉這些檔案之後再推。
 這些檔案已經在 GitHub 上了：裡面有 API 金鑰之類的機密時，立刻撤銷、換新的。"""
 
 _CLASSIFY_HINT = """還沒分類的資料夾或根目錄的檔案要上傳的話，先加進 tools/folders.py 的 UPLOAD_FOLDERS 或 UPLOAD_ROOT_FILES

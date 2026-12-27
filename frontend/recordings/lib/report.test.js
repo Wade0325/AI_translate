@@ -1,5 +1,6 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { conclusion, markdownSummary, percent, sideText, verdictOf, verdictText } from './report.js'
+import { conclusion, markdownSummary, percent, shownFile, sideText, verdictOf, verdictText } from './report.js'
 
 const passed = (start = 0, end = 2.14) => ({ index: 0, title: '打開校正頁', only: null, status: 'passed', start, end, error: null })
 const skipped = { ...passed(), status: 'skipped', start: null, end: null, only: 'after' }
@@ -7,6 +8,17 @@ const failed = { ...passed(0, 15), status: 'failed', error: 'locator.click: Time
 const notRun = { ...passed(), status: 'notRun', start: null, end: null }
 const same = { changed: 0, total: 1024000, ratio: 0 }
 const changed = { changed: 2199, total: 1024000, ratio: 2199 / 1024000 }
+
+describe('shownFile：比對頁會給別人看，操作腳本不寫出本機的路徑', () => {
+    it.each([
+        ['repo 裡的寫相對路徑', 'C:\\repo\\frontend\\recordings\\flows\\queue.flow.js', 'frontend/recordings/flows/queue.flow.js'],
+        ['repo 外的只寫檔名', 'C:\\Users\\someone\\demo.flow.js', 'demo.flow.js'],
+        ['在另一個磁碟的只寫檔名', 'D:\\someone\\demo.flow.js', 'demo.flow.js'],
+        ['在網路磁碟的只寫檔名', '\\\\nas\\someone\\demo.flow.js', 'demo.flow.js'],
+    ])('%s', (_, file, shown) => {
+        expect(shownFile(file, 'C:\\repo', path.win32)).toBe(shown)
+    })
+})
 
 describe('verdictOf：一步的判定', () => {
     it.each([
