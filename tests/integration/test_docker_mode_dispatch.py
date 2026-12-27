@@ -162,7 +162,7 @@ WORKER = textwrap.dedent("""
         registry.register(name, fake)
 
     def halfway(audio):
-        audio.with_name(f"{audio.stem}_mono16k.wav").touch()  # 本機引擎把單聲道的副本寫在音檔旁邊
+        audio.with_name(f"{audio.stem}_mono16k.wav").touch()  # 本機轉錄時，單聲道的副本寫在音檔旁邊
         (signals / audio.name).touch()
 
     register("fake", remove_silence=False)

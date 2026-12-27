@@ -235,7 +235,7 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="任務還沒結束，結束或取消之後才能刪除")
 
     audio_filename = log.audio_filename
-    uploads = TranscriptionLogRepository().uploads_of(db, cast(UUID, log.task_uuid))
+    audio_names = TranscriptionLogRepository().audio_names_of(db, cast(UUID, log.task_uuid))
     CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
     segment_repo.delete_for_task(db, task_uuid, commit=False)
     meeting_id = MeetingRepository.of_task(db, cast(UUID, log.task_uuid))
@@ -245,6 +245,6 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     organizer.stop(organizing)
     if audio_filename:
         audio_store.delete(audio_filename)
-    for upload in uploads:
-        audio_store.delete_temporary_files(upload)
+    for name in audio_names:
+        audio_store.delete_temporary_files(name)
     return {"success": True, "message": "已刪除此紀錄"}

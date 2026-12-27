@@ -99,17 +99,17 @@ class TranscriptionLogRepository:
         )
         return [SingleTask(row.task_uuid, row.upload_filename) for row in rows]
 
-    def uploads_in_use(self, db: Session) -> Set[str]:
-        return self._uploads(db, TranscriptionLog.status.in_(UNFINISHED),
-                             BatchJob.status.is_distinct_from(BatchState.RETRIEVED))
+    def audio_names_in_use(self, db: Session) -> Set[str]:
+        return self._audio_names(db, TranscriptionLog.status.in_(UNFINISHED),
+                                 BatchJob.status.is_distinct_from(BatchState.RETRIEVED))
 
-    def uploads_of(self, db: Session, task_uuid: uuid.UUID) -> Set[str]:
-        return self._uploads(db, TranscriptionLog.task_uuid == task_uuid)
+    def audio_names_of(self, db: Session, task_uuid: uuid.UUID) -> Set[str]:
+        return self._audio_names(db, TranscriptionLog.task_uuid == task_uuid)
 
     @staticmethod
-    def _uploads(db: Session, *conditions: ColumnElement[bool]) -> Set[str]:
-        """v0.1.0 送出的批次，上傳檔只記在 ``batch_files.file_path``。
-        從保留音檔轉錄時（Celery 重派的任務），暫存檔以任務 id 開頭。
+    def _audio_names(db: Session, *conditions: ColumnElement[bool]) -> Set[str]:
+        """上傳檔的檔名，和保留音檔的主檔名（任務 id）：Celery 重派的任務從保留音檔轉錄。
+        v0.1.0 送出的批次，上傳檔只記在 ``batch_files.file_path``。
         """
         log, job, file = TranscriptionLog, BatchJob, BatchFile
         rows = db.execute(

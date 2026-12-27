@@ -128,7 +128,8 @@ def delete_temporary_files(upload: str, *, keep_upload: bool = False) -> None:
     for path in _files_in(get_settings().temp_uploads_path):
         if _derived_from(upload, path.name) or (path.name == upload and not keep_upload):
             _delete_temporary(path)
-    for path in store_path().glob(f"{Path(upload).stem}_*"):  # 本機引擎把單聲道的副本寫在音檔旁邊
+    # 本機轉錄時，單聲道的副本寫在音檔旁邊。只認 ``_``，才不會刪到保留音檔本身
+    for path in store_path().glob(f"{Path(upload).stem}_*"):
         _delete_temporary(path)
 
 

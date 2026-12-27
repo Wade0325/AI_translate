@@ -66,7 +66,7 @@ def end_interrupted_minutes() -> None:
 def purge_stale_uploads() -> None:
     try:
         with SessionLocal() as db:
-            in_use = TranscriptionLogRepository().uploads_in_use(db)
+            in_use = TranscriptionLogRepository().audio_names_in_use(db)
         if get_settings().is_standalone:
             audio_store.purge_unused_uploads(in_use)
         else:
