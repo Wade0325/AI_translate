@@ -1,4 +1,5 @@
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -220,6 +221,10 @@ def transcribe_halfway(server: Server, recordings: dict[str, bytes]) -> None:
         **dict.fromkeys(HALFWAY, "PROCESSING"), **dict.fromkeys(QUEUED_BEHIND_LOCAL, "QUEUED")}
 
 
+def contents(folder: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
 def audio_files(data: Path) -> set[str]:
     return {path.name for path in data.rglob("*") if path.suffix in {".flac", ".wav", ".mp4"}}
 
@@ -281,24 +286,32 @@ def test_a_recording_that_cannot_be_moved_is_not_deleted_when_its_stopped_batch_
         assert [path.read_bytes() for path in left] == list(recordings.values())
 
 
-@pytest.mark.parametrize("stop", [Server.kill, Server.close], ids=["killed", "closed"])
-def test_a_batch_gets_every_result_and_recording_after_the_app_was_stopped_while_waiting(tmp_path, stop):
+@pytest.mark.parametrize("stop, copied", [(Server.kill, False), (Server.close, False), (Server.close, True)],
+                         ids=["killed", "closed", "data-copied-to-another-folder"])
+def test_a_batch_gets_every_result_and_recording_after_the_app_was_stopped_while_waiting(tmp_path, stop, copied):
     recordings = recordings_for(["first.flac", "second.flac"])
-    with serve(tmp_path) as server:
+    old = data = tmp_path / "data"
+    data.mkdir()
+    with serve(data) as server:
         server.http.post("/setting/models", json={"provider": "Google", "apiKeys": ["test-key"], "model": FAKE_MODEL})
         server.submit_batch(recordings, provider="waiting")
         server.wait_until_halfway(1)
         stop(server)
-    (tmp_path / "batch-finished").touch()
+    if copied:
+        data = Path(shutil.copytree(old, tmp_path / "copy"))
+        before = contents(old)
+    (data / "batch-finished").touch()
 
-    with serve(tmp_path) as server:
+    with serve(data) as server:
         [batch] = server.now()["batches"]
         assert batch["recoverable"]
         assert server.http.post("/batch/batch/recover", json={}).status_code == 200
         wait_until(lambda: not server.now()["batches"])
         assert endings(server) == dict.fromkeys(recordings, ("COMPLETED", None, None))
         assert server.audio() == recordings
-        assert audio_files(tmp_path) == {f"{task['task_uuid']}.flac" for task in server.tasks()}
+        assert audio_files(data) == {f"{task['task_uuid']}.flac" for task in server.tasks()}
+    if copied:
+        assert contents(old) == before
 
 
 def test_a_database_from_an_older_version_keeps_working(tmp_path):
@@ -554,6 +567,25 @@ def test_a_batch_still_waiting_for_its_results_gets_them_and_keeps_its_recording
     assert ended_as(api, task) == ("COMPLETED", None)
     assert api.get(f"/api/v1/transcripts/{task}/audio").content == recording
     assert leftovers(data_dir) == []
+
+
+@pytest.mark.usefixtures("google_key")
+def test_a_recording_retained_by_a_recovery_that_stored_nothing_is_found_before_the_one_in_the_old_folder(
+        api, settings, fake, data_dir, test_engine, tmp_path):
+    task = batch_waiting_for_results(api, fake, "batch-copied")
+    [recording] = (data_dir / "temp_uploads").iterdir()
+    in_old_folder = Path(shutil.copy(recording, tmp_path))
+    with test_engine.begin() as db:
+        db.execute(text("UPDATE batch_files SET file_path = :path WHERE batch_id = 'batch-copied'"),
+                   {"path": str(in_old_folder)})
+    with writes_fail(test_engine, "transcription_logs", "UPDATE"):
+        assert api.post("/api/v1/batch/batch-copied/recover", json={}).status_code == 200
+        wait_until(lambda: listed(api, "batch-copied")["is_alive"] is False)
+
+    assert api.post("/api/v1/batch/batch-copied/recover", json={}).status_code == 200
+    wait_until(lambda: listed(api, "batch-copied")["status"] == "COMPLETED")
+
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == in_old_folder.read_bytes()
 
 
 @pytest.mark.usefixtures("google_key")

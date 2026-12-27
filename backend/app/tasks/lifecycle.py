@@ -655,14 +655,15 @@ def _discount(service_tier: Optional[str]) -> Optional[float]:
 def _resolve_input(file_path: Optional[str], task_uuid: str) -> Optional[Path]:
     if not file_path:
         return None
-    path = Path(file_path)
+    # 升級時 data 會複製到新的資料夾，批次記的是舊資料夾的路徑，舊資料夾通常還在
+    path = get_settings().temp_uploads_path / Path(file_path).name
     if path.exists():
         return path
     retained = audio_store.resolve(f"{task_uuid}{path.suffix.lower()}")
     if retained:
         logger.info(f"輸入檔已不在 temp_uploads，改用保留的音檔: {retained.name}")
         return retained
-    return path
+    return Path(file_path)
 
 
 def _is_upload(path: Path) -> bool:
