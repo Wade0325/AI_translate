@@ -26,6 +26,7 @@ def enabled() -> bool:
 def retain(source: Path, task_uuid) -> Optional[str]:
     """未啟用或失敗時回傳 None。
     開著卻回 None 時，來源檔還在原處：呼叫端不能把它當成可以刪的副本。
+    保留成功時來源也可能還在（搬不動、改用複製），由呼叫端刪。
     """
     settings = get_settings()
     if not enabled():
@@ -44,7 +45,7 @@ def retain(source: Path, task_uuid) -> Optional[str]:
         if not in_store and not is_within(source, settings.temp_uploads_path):
             logger.warning(f"音檔保留略過：來源不在 temp_uploads 內，不搬移 {source}")
             return None
-        _move(source, dest)
+        _move_or_copy(source, dest)
         logger.info(f"已保留原始音檔: {dest.name}")
         return dest.name
     except Exception as e:
@@ -52,7 +53,7 @@ def retain(source: Path, task_uuid) -> Optional[str]:
         return None
 
 
-def _move(source: Path, dest: Path) -> None:
+def _move_or_copy(source: Path, dest: Path) -> None:
     try:
         os.replace(source, dest)
     except OSError:  # 在另一個磁碟，或在 Windows 上正被別的程式開著
@@ -61,7 +62,6 @@ def _move(source: Path, dest: Path) -> None:
         except BaseException:
             dest.unlink(missing_ok=True)
             raise
-        _delete_temporary(source)
 
 
 def resolve(filename: Optional[str]) -> Optional[Path]:

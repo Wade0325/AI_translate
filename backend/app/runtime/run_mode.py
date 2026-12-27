@@ -100,7 +100,6 @@ def close() -> None:
 
 
 def wait(seconds: float) -> None:
-    """應用程式一開始關閉就丟 :class:`RunModeClosedError`，不等執行模式收拾完。"""
     if _closing.wait(seconds):
         raise RunModeClosedError("執行模式已經關閉：應用程式正在關閉")
 

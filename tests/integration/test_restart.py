@@ -482,6 +482,15 @@ def test_a_task_is_ended_although_its_recording_is_open_in_another_program(
     assert audio_files(data_dir) == set()
 
 
+def test_a_recording_that_cannot_be_deleted_is_logged_once(api, settings, data_dir, left_behind, app_log):
+    left_behind(TaskStatus.PROCESSING)
+    [upload] = (data_dir / "temp_uploads").iterdir()
+    with open_elsewhere(upload):
+        main.end_unfinished_tasks()
+
+    assert len([entry for entry in app_log if "刪不掉" in entry and upload.name in entry]) == 1
+
+
 def test_tasks_left_for_the_next_start_are_not_counted(api, settings, test_engine, data_dir, left_behind):
     transcribe_core.end_interrupted_tasks()
     left_behind()

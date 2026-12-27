@@ -422,9 +422,9 @@ class TaskLifecycle:
             with best_effort("記下保留音檔", self._task_uuid):
                 # 失敗的寫入可能讓 session 停在 pending rollback
                 db.rollback()
-                self._records.update_log(db, self._task_uuid, {"audio_filename": retained})
+                record = self._records.update_log(db, self._task_uuid, {"audio_filename": retained})
                 had_record = self._task.has_record or self._started is not None
-                deleted = had_record and self._records.current_status(db, self._task_uuid) is None
+                deleted = had_record and record is None
         if retained and deleted:
             audio_store.delete(retained)
             retained = None
