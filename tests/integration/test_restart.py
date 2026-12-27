@@ -4,11 +4,12 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
-import time
 import uuid
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Optional
 
 import httpx
 import pytest
@@ -17,26 +18,22 @@ from sqlalchemy import text
 import main
 from app.core.config import get_settings
 from app.core.task_status import TaskStatus
-from app.database.models import TranscriptionLog
+from app.database.models import BatchJob, TranscriptionLog
 from app.services import audio_store
-from app.tasks import transcribe_core
+from app.tasks import batch_core, transcribe_core
 from tests.support.db_faults import writes_fail
-from tests.support.fake_provider import FAKE_MODEL
+from tests.support.fake_provider import FAKE_MODEL, Restart
 from tests.support.synthetic_audio import synthetic_audio
-from tests.support.task_api import leftovers
+from tests.support.synthetic_video import synthetic_video
+from tests.support.task_api import current_tasks, leftovers, listed, task_record, upload
 from tests.support.waiting import wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
 
 
-def make_forty_days_old(upload: Path) -> None:
-    long_ago = time.time() - 40 * 86400
-    os.utime(upload, (long_ago, long_ago))
-
-
 SERVER = textwrap.dedent("""
-    import pathlib, sys, threading, time, uuid
+    import pathlib, subprocess, sys, threading, time, uuid
     from dataclasses import replace
     from unittest.mock import MagicMock
     sys.path[:0] = sys.argv[1:3]
@@ -65,7 +62,7 @@ SERVER = textwrap.dedent("""
         registry.register(name, fake)
 
     register("fake")
-    register("cloud", queue="celery")
+    register("cloud", queue="celery", supports_batch=True)
     register("in-parts", queue="celery", single_pass_seconds=4)
 
     def moss(wav, progress, device):
@@ -76,6 +73,17 @@ SERVER = textwrap.dedent("""
 
     asr._run_moss = moss
     device_menu.ensure_local_ready = lambda model, device=None: device_menu.DeviceOption("GPU-fake", "假的顯卡", gpu(0))
+
+    real_run = subprocess.run
+
+    def run(command, **options):
+        if "flac" not in command:
+            return real_run(command, **options)
+        pathlib.Path(command[-1]).write_bytes(b"half")  # 從影片抽聲音，只寫了一半
+        halfway()
+        threading.Event().wait()
+
+    subprocess.run = run
 
     from main import app
 
@@ -113,6 +121,16 @@ class Server:
             "provider": provider, "model": model, "source_lang": "ja"})
         assert response.status_code == 200, response.text
 
+    def submit_batch(self, name: str, content: bytes) -> None:
+        response = self.http.post("/tasks/batches", json={
+            "batch_id": f"batch-{name}", "provider": "cloud", "model": FAKE_MODEL, "source_lang": "ja",
+            "files": [{"filename": self.upload(name, content), "original_filename": name, "file_uid": f"uid-{name}"}]})
+        assert response.status_code == 200, response.text
+
+    def start_extracting(self, video: bytes) -> None:
+        with pytest.raises(httpx.ReadTimeout):
+            self.http.post("/upload", files={"file": ("clip.mp4", video, "video/mp4")}, timeout=httpx.Timeout(10, read=0.1))
+
     def wait_until_halfway(self, count: int) -> None:
         wait_until(lambda: len(list(self._signals.glob("halfway-*"))) == count)
 
@@ -122,10 +140,10 @@ class Server:
     def now(self) -> dict:
         return self.http.get("/tasks").json()
 
-    def audio(self, task: dict) -> bytes:
-        response = self.http.get(f"/transcripts/{task['task_uuid']}/audio")
-        assert response.status_code == 200, response.text
-        return response.content
+    def audio(self) -> dict[str, Optional[bytes]]:
+        found = {task["original_filename"]: self.http.get(f"/transcripts/{task['task_uuid']}/audio")
+                 for task in self.tasks()}
+        return {name: response.content if response.status_code == 200 else None for name, response in found.items()}
 
     def kill(self) -> None:
         self._process.kill()
@@ -137,13 +155,13 @@ class Server:
 
 
 @contextmanager
-def serve(data: Path):
+def serve(data: Path, **settings: str):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     signals = data / f"signals-{uuid.uuid4()}"
     signals.mkdir()
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "APP_MODE": "standalone", "AIT_DATA_DIR": str(data)}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "APP_MODE": "standalone", "AIT_DATA_DIR": str(data), **settings}
     env.pop("DATABASE_URL", None)
     # 標準輸入不能是有人在讀的管線：ffmpeg 繼承它就會卡住
     process = subprocess.Popen([sys.executable, "-c", SERVER, str(BACKEND), str(ROOT), str(port), str(signals)],
@@ -160,31 +178,75 @@ def serve(data: Path):
 HALFWAY = {"local.flac": ("local", "moss-align"), "cloud.flac": ("cloud", FAKE_MODEL),
            "in-parts.flac": ("in-parts", FAKE_MODEL)}
 QUEUED_BEHIND_LOCAL = {"queued-1.flac": ("fake", FAKE_MODEL), "queued-2.flac": ("fake", FAKE_MODEL)}
+SINGLE_TASKS = {**HALFWAY, **QUEUED_BEHIND_LOCAL}
+
+INTERRUPTED_TASKS = {
+    **dict.fromkeys(HALFWAY, ("FAILED", "INTERRUPTED", "應用程式在轉錄途中關閉或重新啟動了，任務沒有做完")),
+    **dict.fromkeys(QUEUED_BEHIND_LOCAL, ("FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄"))}
 
 
-@pytest.mark.parametrize("stop", [Server.kill, Server.close], ids=["killed", "closed"])
-def test_tasks_left_unfinished_are_interrupted_and_only_their_audio_is_kept(tmp_path, stop):
-    submitted = {**HALFWAY, **QUEUED_BEHIND_LOCAL}
-    recordings = {name: synthetic_audio("FLAC", length=seconds) for seconds, name in enumerate(submitted, start=12)}
+def endings(server: Server) -> dict[str, tuple]:
+    return {task["original_filename"]: (task["status"], task["error_code"], task["error_message"])
+            for task in server.tasks()}
+
+
+def recordings_for(names) -> dict[str, bytes]:
+    return {name: synthetic_audio("FLAC", length=seconds) for seconds, name in enumerate(names, start=12)}
+
+
+def transcribe_halfway(server: Server, recordings: dict[str, bytes]) -> None:
+    for name, (provider, model) in SINGLE_TASKS.items():
+        server.transcribe(name, recordings[name], provider, model)
+    server.wait_until_halfway(len(HALFWAY))
+    assert {task["original_filename"]: task["status"] for task in server.tasks()} == {
+        **dict.fromkeys(HALFWAY, "PROCESSING"), **dict.fromkeys(QUEUED_BEHIND_LOCAL, "QUEUED")}
+
+
+def audio_files(data: Path) -> set[str]:
+    return {path.name for path in data.rglob("*") if path.suffix in {".flac", ".wav", ".mp4"}}
+
+
+def test_tasks_left_unfinished_when_the_app_closes_are_interrupted_and_their_audio_can_be_played(tmp_path):
+    recordings = recordings_for(SINGLE_TASKS)
     with serve(tmp_path) as server:
-        for name, (provider, model) in submitted.items():
-            server.transcribe(name, recordings[name], provider, model)
-        server.wait_until_halfway(len(HALFWAY))
-        assert {task["original_filename"]: task["status"] for task in server.tasks()} == {
-            **dict.fromkeys(HALFWAY, "PROCESSING"), **dict.fromkeys(QUEUED_BEHIND_LOCAL, "QUEUED")}
-        assert len(leftovers(tmp_path)) > len(recordings)
-        stop(server)
+        transcribe_halfway(server, recordings)
+        server.close()
 
     with serve(tmp_path) as server:
-        tasks = server.tasks()
-        assert {task["original_filename"]: (task["status"], task["error_code"], task["error_message"])
-                for task in tasks} == {
-            **dict.fromkeys(HALFWAY, ("FAILED", "INTERRUPTED", "應用程式在轉錄途中關閉或重新啟動了，任務沒有做完")),
-            **dict.fromkeys(QUEUED_BEHIND_LOCAL, ("FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄"))}
-        assert all(task["completed_at"] for task in tasks)
-        assert [task["original_filename"] for task in server.now()["failed"]] == list(submitted)
-        assert {task["original_filename"]: server.audio(task) for task in tasks} == recordings
-        assert leftovers(tmp_path) == []
+        assert endings(server) == INTERRUPTED_TASKS
+        assert all(task["completed_at"] for task in server.tasks())
+        assert [task["original_filename"] for task in server.now()["failed"]] == list(SINGLE_TASKS)
+        assert server.audio() == recordings
+        assert audio_files(tmp_path) == {f"{task['task_uuid']}.flac" for task in server.tasks()}
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept", "not-kept"])
+def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_deleted(tmp_path, kept):
+    recordings = recordings_for([*SINGLE_TASKS, "batch.flac"])
+    video = synthetic_video(tmp_path / "clip.mp4")
+    settings = {"RETAIN_AUDIO": str(kept), "TEMP_UPLOADS_MAX_AGE_HOURS": "0"}
+    with serve(tmp_path, **settings) as server:
+        transcribe_halfway(server, recordings)
+        server.submit_batch("batch.flac", recordings["batch.flac"])
+        server.start_extracting(video.read_bytes())
+        server.wait_until_halfway(len(HALFWAY) + 2)
+        video.unlink()
+        server.kill()
+    assert len(audio_files(tmp_path)) > len(recordings) + 2
+
+    with serve(tmp_path, **settings) as server:
+        assert endings(server) == {
+            **INTERRUPTED_TASKS, "batch.flac": ("FAILED", "INTERRUPTED", "上傳時服務停止了，批次沒有送出")}
+        assert server.audio() == (recordings if kept else dict.fromkeys(recordings))
+        retained = {f"{task['task_uuid']}.flac" for task in server.tasks()} if kept else set()
+        assert audio_files(tmp_path) == retained
+
+        deleted = server.tasks()[0]["task_uuid"]
+        assert server.http.delete(f"/history/{deleted}").status_code == 200
+        assert audio_files(tmp_path) == retained - {f"{deleted}.flac"}
+
+        assert server.http.delete("/local-data/retained-audio").status_code == 200
+        assert audio_files(tmp_path) == set()
 
 
 def test_a_database_from_an_older_version_keeps_working(tmp_path):
@@ -227,7 +289,6 @@ def left_behind(db_session, data_dir):
         task_uuid = uuid.uuid4()
         upload = data_dir / "temp_uploads" / f"{uuid.uuid4().hex}.wav"
         upload.write_bytes(str(task_uuid).encode())
-        make_forty_days_old(upload)
         db_session.add(TranscriptionLog(**{
             "task_uuid": task_uuid, "status": status, "original_filename": "left-behind.wav", "is_batch": False,
             "file_uid": f"uid-{task_uuid}", "upload_filename": upload.name, **fields}))
@@ -243,6 +304,7 @@ def left_behind(db_session, data_dir):
 def start_again() -> None:
     main.end_unfinished_tasks()
     audio_store.purge_expired()
+    batch_core.end_stopped_uploads()
     main.purge_stale_uploads()
 
 
@@ -347,3 +409,46 @@ def test_files_of_a_batch_are_left_to_the_batch(api, settings, data_dir, left_be
 
     assert ended_as(api, task) == ("PROCESSING", None)
     assert len(leftovers(data_dir)) == 1
+
+
+def batch_waiting_for_results(api, fake, batch_id: str) -> str:
+    fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
+    fake.script = [[(0.2, 1.5, 0, "おはよう。")]]
+    fake.batch_polls = [Restart()]
+    response = api.post("/api/v1/tasks/batches", json={
+        "batch_id": batch_id, "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
+        "files": [{"filename": upload(api, "batch.flac"), "original_filename": "batch.flac", "file_uid": batch_id}]})
+    assert response.status_code == 200, response.text
+    wait_until(lambda: listed(api, batch_id)["is_alive"] is False)
+    [batch] = [batch for batch in current_tasks(api)["batches"] if batch["batch_id"] == batch_id]
+    return batch["files"][0]["task_uuid"]
+
+
+@pytest.mark.usefixtures("google_key")
+def test_a_batch_still_waiting_for_its_results_gets_them_and_keeps_its_recording(api, settings, fake, data_dir):
+    task = batch_waiting_for_results(api, fake, "batch-waiting-for-results")
+    [recording] = [(data_dir / "temp_uploads" / name).read_bytes() for name in leftovers(data_dir)]
+
+    start_again()
+    assert api.post("/api/v1/batch/batch-waiting-for-results/recover", json={}).status_code == 200
+    wait_until(lambda: listed(api, "batch-waiting-for-results")["status"] == "COMPLETED")
+
+    assert ended_as(api, task) == ("COMPLETED", None)
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == recording
+    assert leftovers(data_dir) == []
+
+
+@pytest.mark.usefixtures("google_key")
+def test_only_the_recordings_a_batch_can_still_get_results_for_are_kept(api, settings, fake, data_dir, db_session):
+    tasks = {name: batch_waiting_for_results(api, fake, f"batch-{name}")
+             for name in ("polling", "failed", "sent-by-v0.1.0", "removed", "record-deleted")}
+    uploads = {name: task_record(db_session, task).upload_filename for name, task in tasks.items()}
+    db_session.query(BatchJob).filter_by(batch_id="batch-failed").update({"status": "FAILED"})
+    task_record(db_session, tasks["sent-by-v0.1.0"]).upload_filename = None
+    db_session.commit()
+    assert api.post("/api/v1/batch/batch-removed/dismiss").status_code == 200
+    assert api.delete(f"/api/v1/history/{tasks['record-deleted']}").status_code == 200
+
+    start_again()
+
+    assert leftovers(data_dir) == sorted(uploads[name] for name in ("polling", "failed", "sent-by-v0.1.0"))

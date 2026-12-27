@@ -69,8 +69,11 @@ def end_interrupted_minutes() -> None:
 def purge_stale_uploads() -> None:
     try:
         with SessionLocal() as db:
-            unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)
-        audio_store.purge_stale_uploads(in_use={name for _, name in unfinished if name})
+            in_use = TranscriptionLogRepository().uploads_in_use(db)
+        if get_settings().is_standalone:
+            audio_store.purge_unused_uploads(in_use)
+        else:
+            audio_store.purge_stale_uploads(in_use)
     except Exception as e:
         logger.warning(f"清理暫存上傳檔失敗: {without_db_details(e)}")
 
@@ -105,7 +108,6 @@ async def lifespan(app: FastAPI):
         audio_store.purge_expired()
     except Exception as e:
         logger.warning(f"清理過期音檔失敗: {e}")
-    purge_stale_uploads()
 
     run_mode.get()
     websocket_manager.start()
@@ -117,6 +119,7 @@ async def lifespan(app: FastAPI):
                 logger.info(f"啟動清掃：{ended} 個上傳時停住的批次記成失敗")
         except Exception as e:
             logger.warning(f"啟動清掃上傳中的批次失敗: {without_db_details(e)}")
+    purge_stale_uploads()
 
     try:
         from app.transcription.vad.service import initialize_vad_service

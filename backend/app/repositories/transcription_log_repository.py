@@ -1,9 +1,10 @@
 import uuid
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Literal, NamedTuple, Optional, Tuple
+from pathlib import Path
+from typing import Dict, Any, List, Literal, NamedTuple, Optional, Set, Tuple
 from sqlalchemy import ColumnElement, Row, and_, func, null, or_, select, true, union_all, update
 from sqlalchemy.orm import Session
-from app.core.batch_state import IN_PROGRESS
+from app.core.batch_state import IN_PROGRESS, BatchState
 from app.core.error_codes import ErrorCode
 from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import BatchFile, BatchJob, TranscriptionLog
@@ -84,6 +85,16 @@ class TranscriptionLogRepository:
             .all()
         )
         return [(row.task_uuid, row.upload_filename) for row in rows]
+
+    def uploads_in_use(self, db: Session) -> Set[str]:
+        """v0.1.0 送出的批次，上傳檔只記在 ``batch_files.file_path``。"""
+        log, job, file = TranscriptionLog, BatchJob, BatchFile
+        rows = db.execute(
+            select(log.upload_filename, file.file_path)
+            .outerjoin(file, file.task_uuid == log.task_uuid)
+            .outerjoin(job, job.batch_id == log.batch_id)
+            .where(log.status.in_(UNFINISHED), job.status.is_distinct_from(BatchState.RETRIEVED)))
+        return {Path(name).name for row in rows for name in row if name}
 
     def current(self, db: Session) -> Current:
         log, job, file = TranscriptionLog, BatchJob, BatchFile
