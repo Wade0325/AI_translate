@@ -29,7 +29,7 @@ describe('renderViewer：比對頁', () => {
     })
 
     it('程式直接寫在頁面裡（file:// 打開也能跑）：沒有 import／export，語法正確', () => {
-        const script = html.match(/<script>\n([\s\S]*)<\/script>/)[1]
+        const script = html.match(/<script>\r?\n([\s\S]*)<\/script>/)[1]
         expect(script).not.toMatch(/^\s*(import|export)\b/m)
         expect(script).toContain('function sideStateAt(')
         expect(() => new Function(script)).not.toThrow()
