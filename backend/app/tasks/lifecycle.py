@@ -210,11 +210,11 @@ class TaskLifecycle:
             outcome = self._to_the_end(lambda db: self._conclude(db, result))
         return outcome.broadcast_result if outcome.status == TaskStatus.COMPLETED else None
 
-    def abandon(self, *, cancelled: bool) -> None:
+    def abandon(self, *, cancelled: bool, detail: Optional[str] = None) -> None:
         with SessionLocal() as db:
             if not cancelled:
                 with best_effort("收拾沒有做完的任務", self._task_uuid):
-                    self._interrupt(db)
+                    self._interrupt(db, detail)
                 return
             try:
                 self._cancel_before_start(db)
@@ -362,7 +362,7 @@ class TaskLifecycle:
         self._end_abandoned(db, self._cancelled_fields())
         return _cancelled()
 
-    def _interrupt(self, db: Session) -> None:
+    def _interrupt(self, db: Session, detail: Optional[str]) -> None:
         status = self._records.current_status(db, self._task_uuid) if self._task.has_record else TaskStatus.QUEUED
         self._deleted = status is None
         retained = self._finish(db)
@@ -372,8 +372,8 @@ class TaskLifecycle:
             return
         if retained:
             audio_store.restart_retention(retained)
-        detail = ("應用程式在轉錄途中關閉或重新啟動了，任務沒有做完" if status == TaskStatus.PROCESSING
-                  else "應用程式關閉時任務還在排隊，沒有開始轉錄")
+        detail = detail or ("應用程式在轉錄途中關閉或重新啟動了，任務沒有做完" if status == TaskStatus.PROCESSING
+                            else "應用程式關閉時任務還在排隊，沒有開始轉錄")
         logger.warning(f"任務 {self._task_uuid} 沒有做完就停了: {detail}")
         self._end_abandoned(db, {
             **self._records.finished_fields(TaskStatus.FAILED),

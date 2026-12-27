@@ -43,14 +43,11 @@ logger = setup_logger(__name__)
 
 
 def end_unfinished_tasks() -> None:
-    settings = get_settings()
     try:
-        if settings.is_standalone:
+        if get_settings().is_standalone:
             ended = transcribe_core.end_interrupted_tasks()
         else:
-            with SessionLocal() as db:
-                ended = TranscriptionLogRepository().mark_stale_processing_failed(
-                    db, settings.stale_processing_max_age_hours)
+            ended = transcribe_core.end_tasks_left_by_workers()
         if ended:
             logger.info(f"啟動清掃：收拾了上一次沒有結束的 {ended} 個單檔任務")
     except Exception as e:

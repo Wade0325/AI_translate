@@ -1,11 +1,10 @@
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Any, List, Literal, NamedTuple, Optional, Set, Tuple
+from typing import Dict, Any, Iterable, List, Literal, NamedTuple, Optional, Set, Tuple
 from sqlalchemy import ColumnElement, Row, and_, func, null, or_, select, true, union_all, update
 from sqlalchemy.orm import Session
 from app.core.batch_state import IN_PROGRESS, BatchState
-from app.core.error_codes import ErrorCode
 from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import BatchFile, BatchJob, TranscriptionLog
 from app.utils.identifiers import coerce_uuid
@@ -75,12 +74,21 @@ class TranscriptionLogRepository:
         return self.current_status(db, task_uuid) is None
 
     def unfinished_single_tasks(self, db: Session) -> List[Tuple[uuid.UUID, Optional[str]]]:
+        return self._single_tasks(db, TranscriptionLog.status.in_(UNFINISHED))
+
+    def overdue_single_tasks(self, db: Session, max_age_hours: int) -> List[Tuple[uuid.UUID, Optional[str]]]:
+        return self._single_tasks(db, TranscriptionLog.status == TaskStatus.PROCESSING,
+                                  TranscriptionLog.began_at < datetime.now() - timedelta(hours=max_age_hours))
+
+    def cancelled_single_tasks(self, db: Session, uploads: Iterable[str]) -> List[Tuple[uuid.UUID, Optional[str]]]:
+        return self._single_tasks(db, TranscriptionLog.status == TaskStatus.CANCELLED,
+                                  TranscriptionLog.upload_filename.in_(uploads))
+
+    @staticmethod
+    def _single_tasks(db: Session, *conditions: ColumnElement[bool]) -> List[Tuple[uuid.UUID, Optional[str]]]:
         rows = (
             db.query(TranscriptionLog.task_uuid, TranscriptionLog.upload_filename)
-            .filter(
-                TranscriptionLog.is_batch.isnot(True),
-                TranscriptionLog.status.in_(UNFINISHED),
-            )
+            .filter(TranscriptionLog.is_batch.isnot(True), *conditions)
             .order_by(TranscriptionLog.request_timestamp)
             .all()
         )
@@ -95,14 +103,16 @@ class TranscriptionLogRepository:
 
     @staticmethod
     def _uploads(db: Session, *conditions: ColumnElement[bool]) -> Set[str]:
-        """v0.1.0 送出的批次，上傳檔只記在 ``batch_files.file_path``。"""
+        """v0.1.0 送出的批次，上傳檔只記在 ``batch_files.file_path``。
+        從保留音檔轉錄時（Celery 重派的任務），暫存檔以任務 id 開頭。
+        """
         log, job, file = TranscriptionLog, BatchJob, BatchFile
         rows = db.execute(
-            select(log.upload_filename, file.file_path)
+            select(log.upload_filename, file.file_path, log.task_uuid)
             .outerjoin(file, file.task_uuid == log.task_uuid)
             .outerjoin(job, job.batch_id == log.batch_id)
             .where(*conditions))
-        return {Path(name).name for row in rows for name in row if name}
+        return {Path(str(name)).name for row in rows for name in row if name}
 
     def current(self, db: Session) -> Current:
         log, job, file = TranscriptionLog, BatchJob, BatchFile
@@ -219,26 +229,3 @@ class TranscriptionLogRepository:
         if updated and commit:
             db.commit()
         return bool(updated)
-
-    def mark_stale_processing_failed(self, db: Session, max_age_hours: int) -> int:
-        cutoff = datetime.now() - timedelta(hours=max_age_hours)
-        detail = f"超過 {max_age_hours} 小時仍在處理中，轉錄途中程式可能關閉或重新啟動了"
-        updated = (
-            db.query(TranscriptionLog)
-            .filter(
-                TranscriptionLog.is_batch.isnot(True),
-                TranscriptionLog.status == TaskStatus.PROCESSING,
-                TranscriptionLog.began_at < cutoff,
-            )
-            .update(
-                {
-                    **self.finished_fields(TaskStatus.FAILED),
-                    "error_code": ErrorCode.INTERRUPTED,
-                    "error_message": detail,
-                },
-                synchronize_session=False,
-            )
-        )
-        if updated:
-            db.commit()
-        return updated

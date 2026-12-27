@@ -1,10 +1,15 @@
 """不用 eager（``task_always_eager``）：eager 在派送的當下就把任務跑完，任務從來不在佇列裡，撤銷與存活查詢都測不到。"""
+import json
 import os
+import subprocess
+import sys
+import textwrap
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import fakeredis
@@ -13,26 +18,36 @@ from celery.result import AsyncResult
 
 import main
 from app.api.transcription import QUEUED_TEXT
+from app.core.config import get_settings
 from app.core.task_status import TaskStatus
+from app.database.models import TranscriptionLog
+from app.provider import registry
 from app.provider.base import LOCAL_QUEUE
 from app.runtime import run_mode
+from app.services import audio_store
+from app.tasks import heartbeat
 from tests.support.api_client import api_client
-from tests.support.fake_provider import FAKE_MODEL
+from tests.support.fake_provider import FAKE_MODEL, FakeProvider, Listen
 from tests.support.fake_redis import fake_redis_run_mode
 from tests.support.run_modes import run_mode_with, unreachable
-from tests.support.synthetic_audio import synthetic_audio
+from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.task_api import (
     current_tasks,
+    flat_times,
     follow,
     leftovers,
     listed,
     receive_until,
     receive_until_text,
     send_task,
+    stored_segments,
     task_record,
     upload,
 )
 from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND = ROOT / "backend"
 
 LINES = [(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]
 TERMINAL = (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
@@ -117,6 +132,101 @@ def container_worker(celery_app, fake, docker_run_mode, task_db):
 def api(test_engine, data_dir, task_db, docker_run_mode, fake):
     with api_client(test_engine) as client:
         yield client
+
+
+WORKER = textwrap.dedent("""
+    import json, pathlib, sys, threading
+    from dataclasses import replace
+    from unittest.mock import MagicMock
+    sys.path[:0] = sys.argv[1:3]
+    sys.modules.update({"torch": MagicMock(), "silero_vad": None})  # 和 tests/conftest.py 一樣不載入
+
+    import fakeredis
+    from app.celery.task import transcribe_media_task
+    from app.provider import registry
+    from app.runtime import keep_awake, run_mode
+    from tests.support.fake_provider import FakeProvider
+    from tests.support.fake_redis import fake_redis_run_mode
+    from tests.support.fake_system_power import FakeSystemPower
+
+    power = FakeSystemPower()  # 不真的向 Windows 提出電源要求
+    keep_awake.use(keep_awake.KeepAwake(power, later=power.later, every=power.every))
+    run_mode.use(fake_redis_run_mode(fakeredis.FakeServer()))
+    signals = pathlib.Path(sys.argv[3])
+
+    def register(name, **capabilities):
+        fake = FakeProvider()
+        fake.model_capabilities = replace(fake.model_capabilities, **capabilities)
+        fake.examine = lambda audio: (signals / audio.name).touch()
+        fake.hold = threading.Event()
+        registry.register(name, fake)
+
+    register("fake")
+    register("cloud", queue="celery", single_pass_seconds=5)
+
+    for task_id, params, _ in json.loads(sys.argv[4]):
+        threading.Thread(target=transcribe_media_task.apply, kwargs={"args": [params], "task_id": task_id}).start()
+""")
+
+
+@contextmanager
+def nobody_picks_them_up():
+    sent = []
+    with run_mode_with(submit_transcription=lambda *message: sent.append(message)):
+        yield sent
+
+
+@pytest.fixture
+def kill_a_worker_halfway(celery_app, data_dir):
+    def kill(sent) -> None:
+        signals = data_dir / "signals"
+        signals.mkdir()
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8",
+               "DATABASE_URL": f"sqlite:///{(data_dir / 'own.db').as_posix()}",
+               **{f"{name.upper()}_DIR": str(data_dir / name)
+                  for name in ("temp_uploads", "audio_store", "vad_artifacts")}}
+        process = subprocess.Popen(
+            [sys.executable, "-c", WORKER, str(BACKEND), str(ROOT), str(signals), json.dumps(sent)],
+            cwd=BACKEND, stdin=subprocess.DEVNULL, env=env)
+
+        def halfway() -> bool:
+            assert process.poll() is None, "worker 沒有起來"
+            return len(list(signals.iterdir())) == len(sent)
+
+        try:
+            wait_until(halfway, timeout=60)
+        finally:
+            process.kill()
+            process.wait()
+        for task_id, *_ in sent:  # worker 被強制結束之後，Celery 還是說任務在執行
+            celery_app.backend.store_result(task_id, None, "STARTED")
+            assert run_mode.get().is_alive(task_id) is True
+
+    return kill
+
+
+def hours_later(db_session, data_dir, hours: float) -> None:
+    passed = timedelta(hours=hours)
+    for task in db_session.query(TranscriptionLog):
+        task.request_timestamp -= passed
+        task.started_at = task.started_at and task.started_at - passed
+    db_session.commit()
+    for path in (data_dir / "temp_uploads").iterdir():
+        os.utime(path, (path.stat().st_mtime - passed.total_seconds(),) * 2)
+
+
+INTERRUPTED = ("FAILED", "INTERRUPTED", "超過 12 小時仍在處理中，轉錄途中程式可能關閉或重新啟動了")
+
+
+def ended_as(api, task_uuid: str) -> tuple:
+    ended = record(api, task_uuid)
+    return ended["status"], ended["error_code"], ended["error_message"]
+
+
+def start_the_api() -> None:
+    main.end_unfinished_tasks()
+    audio_store.purge_expired()
+    main.purge_stale_uploads()
 
 
 def submit(ws, filename: str, **fields) -> None:
@@ -263,7 +373,7 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
         waiting, unwanted = upload(api, "waiting.wav"), upload(api, "unwanted.wav")
         queued = send_task(api, "uid-docker-waiting", filename=waiting)
         given_up = send_task(api, "uid-docker-unwanted", filename=unwanted)
-    in_use = sorted([ahead, f"{Path(ahead).stem}_speech_only.wav", waiting, unwanted])
+    in_use = sorted([ahead, f"{ahead}.heartbeat", f"{Path(ahead).stem}_speech_only.wav", waiting, unwanted])
     assert leftovers(data_dir) == in_use
     for name in ("abandoned.wav", "abandoned_speech_only.wav"):
         (uploads / name).touch()
@@ -293,6 +403,153 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
 
     assert len(fake.calls) == 3
     assert not (uploads / unwanted).exists()
+
+
+@pytest.fixture
+def cloud():
+    provider = FakeProvider()
+    provider.model_capabilities = replace(provider.model_capabilities, queue="celery")
+    previous = registry.register("cloud", provider)
+    yield
+    registry.register("cloud", previous)
+
+
+@pytest.mark.usefixtures("cloud")
+@pytest.mark.parametrize("hours, kept", [(13, True), (25, True), (13, False)],
+                         ids=["13-hours", "25-hours", "not-kept"])
+def test_only_the_retained_audio_of_tasks_whose_worker_was_killed_is_left_until_their_records_are_deleted(
+        api, data_dir, db_session, monkeypatch, kill_a_worker_halfway, hours, kept):
+    monkeypatch.setattr(get_settings(), "retain_audio", kept)
+    with nobody_picks_them_up() as sent:
+        tasks = [send_task(api, f"uid-docker-killed-{provider}", provider=provider) for provider in ("fake", "cloud")]
+    assert [queue for *_, queue in sent] == [LOCAL_QUEUE, "celery"]
+    kill_a_worker_halfway(sent)
+
+    hours_later(db_session, data_dir, hours)
+    start_the_api()
+
+    assert [ended_as(api, task) for task in tasks] == [INTERRUPTED] * 2
+    assert [failed["task_uuid"] for failed in current_tasks(api)["failed"]] == tasks
+    assert leftovers(data_dir) == []
+    for task in tasks:
+        audio = api.get(f"/api/v1/transcripts/{task}/audio")
+        assert (audio.content == synthetic_audio()) if kept else (audio.status_code == 404)
+    retained = list((data_dir / "audio_store").glob("*"))
+    assert len(retained) == (2 if kept else 0)
+    assert all(time.time() - path.stat().st_mtime < 3600 for path in retained), "保留天數要從記成失敗時起算"
+    for task in tasks:
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+    assert not any(path.exists() for path in retained)
+
+
+def test_a_task_whose_worker_was_killed_is_left_alone_until_the_limit(
+        api, data_dir, db_session, kill_a_worker_halfway):
+    with nobody_picks_them_up() as sent:
+        task = send_task(api, "uid-docker-killed-lately")
+    kill_a_worker_halfway(sent)
+    hours_later(db_session, data_dir, 11)
+    before = leftovers(data_dir)
+
+    start_the_api()
+
+    assert record(api, task)["status"] == TaskStatus.PROCESSING
+    assert leftovers(data_dir) == before
+
+
+def test_the_recording_of_a_task_cancelled_after_its_worker_was_killed_is_retained_at_the_next_start(
+        api, data_dir, kill_a_worker_halfway):
+    with nobody_picks_them_up() as sent:
+        task = send_task(api, "uid-docker-killed-then-cancelled")
+    kill_a_worker_halfway(sent)
+    assert cancel(api, task)["cancelled"] is True
+
+    start_the_api()
+
+    assert record(api, task)["status"] == TaskStatus.CANCELLED
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
+    assert leftovers(data_dir) == []
+
+
+def test_an_api_restart_does_not_make_the_worker_miss_a_cancellation(api, fake, gpu_worker, data_dir):
+    fake.script = [list(LINES)]
+    fake.hold = threading.Event()
+    task = send_task(api, "uid-docker-cancelled-while-restarting")
+    assert fake.started.wait(TIMEOUT)
+    with run_mode_with(is_cancel_requested=lambda task_id: False):  # worker 還沒有看到
+        assert cancel(api, task)["cancelled"] is True
+        start_the_api()
+
+    wait_until(lambda: fake.cancelled == 1)
+    wait_until(lambda: not leftovers(data_dir))
+    assert record(api, task)["status"] == TaskStatus.CANCELLED
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
+
+
+@pytest.mark.parametrize("capabilities, script", [
+    ({"single_pass_seconds": 5.0}, [Listen()] * 4),
+    ({"continuation": True}, [Listen(stops_after=7.0), Listen()]),
+], ids=["in-parts", "continued"])
+def test_a_worker_still_transcribing_after_the_limit_finishes_with_the_whole_transcript(
+        api, fake, gpu_worker, data_dir, db_session, monkeypatch, capabilities, script):
+    monkeypatch.setattr(heartbeat, "INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(get_settings(), "continuation_overlap_seconds", 4.0)
+    monkeypatch.setattr(get_settings(), "continuation_min_progress_seconds", 2.0)
+    fake.model_capabilities = replace(fake.model_capabilities, remove_silence=False, **capabilities)
+    fake.script = script
+    first_part = threading.Event()
+    fake.holds = [first_part]
+    task = send_task(api, "uid-docker-long")
+    assert fake.started.wait(TIMEOUT)
+
+    hours_later(db_session, data_dir, 25)
+    wait_until(heartbeat.uploads_being_transcribed)
+    start_the_api()
+    during = record(api, task)["status"]
+    first_part.set()
+    wait_until(lambda: not leftovers(data_dir))
+
+    assert flat_times(stored_segments(api, task)) == pytest.approx(flat_times(
+        [{"start": start, "end": end} for start, end in VOICED]), abs=0.01)
+    assert (during, record(api, task)["status"]) == ("PROCESSING", "COMPLETED")
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
+
+
+@pytest.fixture
+def gpu_worker_started_later(celery_app, fake, docker_run_mode, task_db):
+    with ExitStack() as running:
+        yield lambda: running.enter_context(worker(celery_app, fake, LOCAL_QUEUE))
+
+
+def test_a_task_delivered_again_after_its_worker_was_killed_is_transcribed_from_the_retained_audio(
+        api, fake, data_dir, db_session, monkeypatch, kill_a_worker_halfway, docker_run_mode,
+        gpu_worker_started_later):
+    monkeypatch.setattr(heartbeat, "INTERVAL_SECONDS", 0.05)
+    with nobody_picks_them_up() as sent:
+        task = send_task(api, "uid-docker-delivered-again")
+    kill_a_worker_halfway(sent)
+    hours_later(db_session, data_dir, 25)
+    start_the_api()
+    assert ended_as(api, task) == INTERRUPTED
+
+    fake.model_capabilities = replace(fake.model_capabilities, remove_silence=False, single_pass_seconds=5.0)
+    fake.script = [Listen()] * 4
+    first_part = threading.Event()
+    fake.holds = [first_part]
+    [message] = sent
+    docker_run_mode.submit_transcription(*message)
+    gpu_worker_started_later()
+    assert fake.started.wait(TIMEOUT)
+    hours_later(db_session, data_dir, 25)
+    wait_until(heartbeat.uploads_being_transcribed)
+    start_the_api()
+    during = record(api, task)["status"]
+    first_part.set()
+    wait_until(lambda: not leftovers(data_dir))
+
+    assert flat_times(stored_segments(api, task)) == pytest.approx(flat_times(
+        [{"start": start, "end": end} for start, end in VOICED]), abs=0.01)
+    assert (during, record(api, task)["status"]) == ("PROCESSING", "COMPLETED")
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
 
 
 def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_without_a_gap(

@@ -3,12 +3,14 @@
 from celery.signals import task_revoked
 
 from app.celery.celery import celery_app
+from app.tasks import heartbeat
 from app.tasks.transcribe_core import abandon_transcription, run_transcription
 
 
 @celery_app.task(bind=True)
 def transcribe_media_task(self, task_params_dict: dict):
-    return run_transcription(task_params_dict, self.request.id)
+    with heartbeat.kept(task_params_dict["file_path"]):
+        return run_transcription(task_params_dict, self.request.id)
 
 
 @task_revoked.connect(sender=transcribe_media_task)

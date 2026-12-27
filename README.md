@@ -321,6 +321,8 @@ copy .env.example .env
 
 程式碼以 volume 掛載：改後端（FastAPI `--reload`）與前端（Vite HMR）會自動熱更新；改 `backend/app/` 底下的 `.py` 檔時，celery-worker 容器裡的 worker 也會自動重啟（watchfiles），執行中的任務會因此中斷。主機的 GPU worker（`local_worker.bat`）不會自動重啟，改了程式要關掉視窗重開。celery-worker 的 worker 重啟時（自動重啟或手動 `.\dc.bat restart celery-worker`），還在等 Gemini 結果的批次，任務頁要等約 10 分鐘才會標成「已中斷」並給「恢復」：Celery 看不出 worker 被砍掉了，任務頁看的是看著批次的任務每次查詢時記下的時間。
 
+單檔任務轉到一半，worker 就停了的話（重啟，或 GPU worker 的視窗被關掉），開始轉錄超過 12 小時之後，下次啟動後端時會記成失敗，錄音搬進保留音檔（`backend/audio_store`，保留的規則和免安裝版相同）。GPU worker 的任務，Celery 在 12 小時後會再派一次，照樣轉完；但 `RETAIN_AUDIO=false` 時，記成失敗就會刪掉錄音，之後再派的那一次也會失敗。
+
 若想直接用原生 docker compose 指令：
 
 ```bash

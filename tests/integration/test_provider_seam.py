@@ -19,6 +19,7 @@ import soundfile as sf
 from gevent import GreenletExit
 from starlette.websockets import WebSocketDisconnect
 
+import main
 from app.api.transcription import (
     QUEUED_TEXT,
     SUBMISSION_FAILED_TEXT,
@@ -280,13 +281,9 @@ def block_audio_store(data_dir) -> None:
     (data_dir / "audio_store").write_bytes(b"")
 
 
-def run_startup_sweep(engine) -> None:
-    from sqlalchemy.orm import sessionmaker
-
-    from app.repositories.transcription_log_repository import TranscriptionLogRepository
-
-    with sessionmaker(bind=engine)() as db:
-        TranscriptionLogRepository().mark_stale_processing_failed(db, max_age_hours=0)
+def run_startup_sweep(settings, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "stale_processing_max_age_hours", 0)
+    main.end_unfinished_tasks()
 
 
 def codes(messages: list[dict]) -> list[str]:
@@ -395,14 +392,14 @@ class TestSingleFileTask:
         assert record["service_tier_used"] == "flex"
 
     def test_task_finishing_after_the_startup_sweep_is_recorded_as_completed(
-            self, api, fake, test_engine):
+            self, api, fake, settings, monkeypatch):
         fake.hold = threading.Event()
         filename = upload(api)
         with api.websocket_connect("/api/v1/ws/uid-swept") as ws:
             submit(ws, filename)
             task_uuid = receive(ws)["task_uuid"]
             assert fake.started.wait(TIMEOUT)
-            run_startup_sweep(test_engine)
+            run_startup_sweep(settings, monkeypatch)
             assert api.get(f"/api/v1/history/{task_uuid}").json()["status"] == TaskStatus.FAILED
             fake.hold.set()
             end = receive_until_terminal(ws)[-1]
@@ -2100,7 +2097,7 @@ class TestReattachAfterTheConnectionDrops:
         }
 
     @pytest.mark.parametrize("swept", [True, False], ids=["after-startup-sweep", "record-left-processing"])
-    def test_task_lost_in_a_restart_is_reported_as_interrupted(self, api, fake, test_engine, swept):
+    def test_task_lost_in_a_restart_is_reported_as_interrupted(self, api, fake, settings, monkeypatch, swept):
         fake.hold = threading.Event()
         filename = upload(api)
         with api.websocket_connect("/api/v1/ws/uid-restarted") as ws:
@@ -2109,7 +2106,7 @@ class TestReattachAfterTheConnectionDrops:
             assert fake.started.wait(TIMEOUT)
         with run_mode_with(is_alive=lambda task_id: False):
             if swept:
-                run_startup_sweep(test_engine)
+                run_startup_sweep(settings, monkeypatch)
             with reattach(api, "uid-restarted", task_uuid) as ws:
                 state = receive(ws)
         fake.hold.set()
