@@ -108,6 +108,7 @@ async def lifespan(app: FastAPI):
         audio_store.purge_expired()
     except Exception as e:
         logger.warning(f"清理過期音檔失敗: {e}")
+    purge_stale_uploads()
 
     run_mode.get()
     websocket_manager.start()
@@ -119,7 +120,6 @@ async def lifespan(app: FastAPI):
                 logger.info(f"啟動清掃：{ended} 個上傳時停住的批次記成失敗")
         except Exception as e:
             logger.warning(f"啟動清掃上傳中的批次失敗: {without_db_details(e)}")
-    purge_stale_uploads()
 
     try:
         from app.transcription.vad.service import initialize_vad_service

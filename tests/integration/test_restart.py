@@ -267,6 +267,20 @@ def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_del
         assert audio_files(tmp_path) == set()
 
 
+def test_a_recording_that_cannot_be_moved_is_not_deleted_when_its_stopped_batch_is_ended(tmp_path):
+    recordings = recordings_for(["batch.flac"])
+    with serve(tmp_path) as server:
+        server.submit_batch(recordings)
+        server.wait_until_halfway(1)
+        server.kill()
+    (tmp_path / "audio_store").touch()
+
+    with serve(tmp_path) as server:
+        assert endings(server) == {"batch.flac": ("FAILED", "INTERRUPTED", "上傳時服務停止了，批次沒有送出")}
+        left = (tmp_path / "temp_uploads").iterdir()
+        assert [path.read_bytes() for path in left] == list(recordings.values())
+
+
 @pytest.mark.parametrize("stop", [Server.kill, Server.close], ids=["killed", "closed"])
 def test_a_batch_gets_every_result_and_recording_after_the_app_was_stopped_while_waiting(tmp_path, stop):
     recordings = recordings_for(["first.flac", "second.flac"])
@@ -355,8 +369,8 @@ def left_behind(db_session, data_dir):
 def start_again() -> None:
     main.end_unfinished_tasks()
     audio_store.purge_expired()
-    batch_core.end_stopped_uploads()
     main.purge_stale_uploads()
+    batch_core.end_stopped_uploads()
 
 
 def ended_as(api, task_uuid: str) -> tuple:
