@@ -1,4 +1,3 @@
-import json
 import os
 import socket
 import sqlite3
@@ -14,7 +13,6 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import text
-from websockets.sync.client import connect
 
 import main
 from app.core.config import get_settings
@@ -38,7 +36,8 @@ def make_forty_days_old(upload: Path) -> None:
 
 
 SERVER = textwrap.dedent("""
-    import sys, threading
+    import pathlib, sys, threading, time, uuid
+    from dataclasses import replace
     from unittest.mock import MagicMock
     sys.path[:0] = sys.argv[1:3]
     sys.modules.update({"torch": MagicMock(), "silero_vad": None})  # 和 tests/conftest.py 一樣不載入
@@ -46,21 +45,45 @@ SERVER = textwrap.dedent("""
     import uvicorn
     from app.provider import registry
     from app.runtime import keep_awake
+    from app.transcription.local import asr, device_menu
+    from app.transcription.local.device import gpu
     from tests.support.fake_provider import FakeProvider
     from tests.support.fake_system_power import FakeSystemPower
 
     power = FakeSystemPower()  # 不真的向 Windows 提出電源要求
     keep_awake.use(keep_awake.KeepAwake(power, later=power.later, every=power.every))
-    fake = FakeProvider([[(0.2, 1.5, 0, "おはよう。")]])
-    fake.hold = threading.Event()
-    registry.register("fake", fake)
+    signals = pathlib.Path(sys.argv[4])
+
+    def halfway():
+        (signals / f"halfway-{uuid.uuid4()}").touch()
+
+    def register(name, **capabilities):
+        fake = FakeProvider()
+        fake.model_capabilities = replace(fake.model_capabilities, **capabilities)
+        fake.examine = lambda audio: halfway()
+        fake.hold = threading.Event()
+        registry.register(name, fake)
+
+    register("fake")
+    register("cloud", queue="celery")
+    register("in-parts", queue="celery", single_pass_seconds=4)
+
+    def moss(wav, progress, device):
+        halfway()
+        while True:
+            progress.raise_if_cancelled()
+            time.sleep(0.05)
+
+    asr._run_moss = moss
+    device_menu.ensure_local_ready = lambda model, device=None: device_menu.DeviceOption("GPU-fake", "假的顯卡", gpu(0))
 
     from main import app
 
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=int(sys.argv[3]), log_level="warning"))
 
     def close_when_told():
-        sys.stdin.read()
+        while not (signals / "close").exists():
+            time.sleep(0.05)
         server.should_exit = True  # 和收到 Ctrl+C 時一樣正常關閉
 
     threading.Thread(target=close_when_told, daemon=True).start()
@@ -69,9 +92,9 @@ SERVER = textwrap.dedent("""
 
 
 class Server:
-    def __init__(self, process: subprocess.Popen, port: int):
+    def __init__(self, process: subprocess.Popen, port: int, signals: Path):
         self._process = process
-        self._ws = f"ws://127.0.0.1:{port}/api/v1/ws"
+        self._signals = signals
         self.http = httpx.Client(base_url=f"http://127.0.0.1:{port}/api/v1", trust_env=False)
 
     def healthy(self) -> bool:
@@ -81,12 +104,17 @@ class Server:
         except httpx.TransportError:
             return False
 
-    def transcribe(self, name: str, content: bytes) -> None:
-        filename = self.http.post("/upload", files={"file": (name, content, "audio/wav")}).json()["filename"]
-        with connect(f"{self._ws}/uid-{name}") as ws:
-            ws.send(json.dumps({"filename": filename, "original_filename": name, "provider": "fake",
-                                "model": FAKE_MODEL, "source_lang": "ja"}))
-            wait_until(lambda: name in [task["original_filename"] for task in self.tasks()])
+    def upload(self, name: str, content: bytes) -> str:
+        return self.http.post("/upload", files={"file": (name, content, "application/octet-stream")}).json()["filename"]
+
+    def transcribe(self, name: str, content: bytes, provider: str = "fake", model: str = FAKE_MODEL) -> None:
+        response = self.http.post("/tasks", json={
+            "file_uid": f"uid-{name}", "filename": self.upload(name, content), "original_filename": name,
+            "provider": provider, "model": model, "source_lang": "ja"})
+        assert response.status_code == 200, response.text
+
+    def wait_until_halfway(self, count: int) -> None:
+        wait_until(lambda: len(list(self._signals.glob("halfway-*"))) == count)
 
     def tasks(self) -> list[dict]:
         return self.http.get("/history").json()["items"][::-1]
@@ -104,7 +132,7 @@ class Server:
         self._process.wait()
 
     def close(self) -> None:
-        self._process.stdin.close()
+        (self._signals / "close").touch()
         assert self._process.wait(timeout=30) == 0
 
 
@@ -113,11 +141,14 @@ def serve(data: Path):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+    signals = data / f"signals-{uuid.uuid4()}"
+    signals.mkdir()
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "APP_MODE": "standalone", "AIT_DATA_DIR": str(data)}
     env.pop("DATABASE_URL", None)
-    process = subprocess.Popen([sys.executable, "-c", SERVER, str(BACKEND), str(ROOT), str(port)],
-                               cwd=BACKEND, stdin=subprocess.PIPE, env=env)
-    server = Server(process, port)
+    # 標準輸入不能是有人在讀的管線：ffmpeg 繼承它就會卡住
+    process = subprocess.Popen([sys.executable, "-c", SERVER, str(BACKEND), str(ROOT), str(port), str(signals)],
+                               cwd=BACKEND, stdin=subprocess.DEVNULL, env=env)
+    server = Server(process, port, signals)
     try:
         wait_until(server.healthy, timeout=60)
         yield server
@@ -126,34 +157,34 @@ def serve(data: Path):
         server.kill()
 
 
-@pytest.mark.parametrize("stop", [Server.kill, Server.close], ids=["killed", "closed"])
-def test_tasks_left_unfinished_are_interrupted_and_their_audio_can_be_played(tmp_path, stop):
-    recordings = {name: synthetic_audio(length=seconds) for name, seconds in [
-        ("transcribing.wav", 12), ("queued-1.wav", 13), ("queued-2.wav", 14)]}
-    with serve(tmp_path) as server:
-        for name, content in recordings.items():
-            server.transcribe(name, content)
-        wait_until(lambda: server.tasks()[0]["status"] == "PROCESSING")
-        assert [(task["original_filename"], task["status"]) for task in server.tasks()] == [
-            ("transcribing.wav", "PROCESSING"), ("queued-1.wav", "QUEUED"), ("queued-2.wav", "QUEUED")]
-        transcribing = server.tasks()[0]["task_uuid"]
-        stop(server)
+HALFWAY = {"local.flac": ("local", "moss-align"), "cloud.flac": ("cloud", FAKE_MODEL),
+           "in-parts.flac": ("in-parts", FAKE_MODEL)}
+QUEUED_BEHIND_LOCAL = {"queued-1.flac": ("fake", FAKE_MODEL), "queued-2.flac": ("fake", FAKE_MODEL)}
 
-    uploads = tmp_path / "temp_uploads"
-    for audio in [*uploads.iterdir(), *(tmp_path / "audio_store").glob(f"{transcribing}.*")]:
-        make_forty_days_old(audio)
+
+@pytest.mark.parametrize("stop", [Server.kill, Server.close], ids=["killed", "closed"])
+def test_tasks_left_unfinished_are_interrupted_and_only_their_audio_is_kept(tmp_path, stop):
+    submitted = {**HALFWAY, **QUEUED_BEHIND_LOCAL}
+    recordings = {name: synthetic_audio("FLAC", length=seconds) for seconds, name in enumerate(submitted, start=12)}
+    with serve(tmp_path) as server:
+        for name, (provider, model) in submitted.items():
+            server.transcribe(name, recordings[name], provider, model)
+        server.wait_until_halfway(len(HALFWAY))
+        assert {task["original_filename"]: task["status"] for task in server.tasks()} == {
+            **dict.fromkeys(HALFWAY, "PROCESSING"), **dict.fromkeys(QUEUED_BEHIND_LOCAL, "QUEUED")}
+        assert len(leftovers(tmp_path)) > len(recordings)
+        stop(server)
 
     with serve(tmp_path) as server:
         tasks = server.tasks()
-        assert [(task["original_filename"], task["status"], task["error_code"], task["error_message"])
-                for task in tasks] == [
-            ("transcribing.wav", "FAILED", "INTERRUPTED", "應用程式在轉錄途中關閉或重新啟動了，任務沒有做完"),
-            ("queued-1.wav", "FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄"),
-            ("queued-2.wav", "FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄")]
+        assert {task["original_filename"]: (task["status"], task["error_code"], task["error_message"])
+                for task in tasks} == {
+            **dict.fromkeys(HALFWAY, ("FAILED", "INTERRUPTED", "應用程式在轉錄途中關閉或重新啟動了，任務沒有做完")),
+            **dict.fromkeys(QUEUED_BEHIND_LOCAL, ("FAILED", "INTERRUPTED", "應用程式關閉時任務還在排隊，沒有開始轉錄"))}
         assert all(task["completed_at"] for task in tasks)
-        assert [task["original_filename"] for task in server.now()["failed"]] == list(recordings)
+        assert [task["original_filename"] for task in server.now()["failed"]] == list(submitted)
         assert {task["original_filename"]: server.audio(task) for task in tasks} == recordings
-    assert list(uploads.iterdir()) == []
+        assert leftovers(tmp_path) == []
 
 
 def test_a_database_from_an_older_version_keeps_working(tmp_path):

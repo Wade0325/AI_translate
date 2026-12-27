@@ -101,6 +101,22 @@ def discard_upload(filename: str, base_dir: Optional[Path] = None) -> None:
         logger.warning(f"刪除上傳檔失敗 ({filename}): {e}")
 
 
+def _derived_from(upload: str, name: str) -> bool:
+    """轉錄時寫進暫存區的檔案，檔名都是上傳檔隨機的主檔名再接 ``_`` 或 ``.``。"""
+    stem = Path(upload).stem
+    return name != upload and name.startswith((f"{stem}_", f"{stem}."))
+
+
+def delete_upload(filename: str, *, only_derived: bool = False) -> None:
+    for path in _files_in(get_settings().temp_uploads_path):
+        if _derived_from(filename, path.name) or (path.name == filename and not only_derived):
+            try:
+                path.unlink(missing_ok=True)
+                logger.info(f"已刪除暫存音檔: {path.name}")
+            except OSError as e:
+                logger.warning(f"暫存音檔刪不掉，留給下次啟動 ({path.name}): {e}")
+
+
 @dataclass(frozen=True)
 class Usage:
     file_count: int
@@ -113,11 +129,14 @@ class Deleted:
     failed: int
 
 
-def _stored_files() -> list[Path]:
-    directory = store_path()
+def _files_in(directory: Path) -> list[Path]:
     if not directory.is_dir():
         return []
     return [path for path in directory.iterdir() if path.is_file()]
+
+
+def _stored_files() -> list[Path]:
+    return _files_in(store_path())
 
 
 def usage() -> Usage:
