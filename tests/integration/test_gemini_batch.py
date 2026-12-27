@@ -141,7 +141,7 @@ def start_recovery(api: TestClient, batch_id: str) -> list[dict]:
     return response.json()["files"]
 
 
-def recover(api: TestClient, batch_id: str) -> list[str]:
+def recovered_texts(api: TestClient, batch_id: str) -> list[str]:
     start_recovery(api, batch_id)
     wait_until(lambda: listed(api, batch_id)["status"] in ("COMPLETED", "FAILED"))
     return [file["result"]["transcripts"]["txt"] for file in start_recovery(api, batch_id)]
@@ -173,7 +173,7 @@ def test_recovery_after_giving_up_has_every_file_even_one_gemini_had_not_reached
 
     genai.batch_states = ["JOB_STATE_SUCCEEDED"]
 
-    assert recover(api, batch_id) == TEXTS
+    assert recovered_texts(api, batch_id) == TEXTS
 
 
 @pytest.mark.parametrize("fault", [result_unwritable, record_unreadable])
@@ -186,7 +186,7 @@ def test_a_recovery_after_giving_up_that_cannot_store_a_result_can_be_recovered_
 
     assert statuses(api, batch_id, names) == [TaskStatus.FAILED, TaskStatus.COMPLETED]
     assert shown(api, batch_id) == ("POLLING", False, True)
-    assert recover(api, batch_id) == TEXTS
+    assert recovered_texts(api, batch_id) == TEXTS
 
 
 def test_recovery_after_the_process_was_stopped_has_every_file(
@@ -196,7 +196,7 @@ def test_recovery_after_the_process_was_stopped_has_every_file(
 
     assert len(genai.stored) == 2
     assert shown(api, batch_id) == ("POLLING", False, True)
-    assert recover(api, batch_id) == TEXTS
+    assert recovered_texts(api, batch_id) == TEXTS
 
 
 @pytest.mark.parametrize("first_poll, waiting", [
@@ -216,7 +216,7 @@ def test_closing_while_waiting_for_results_takes_seconds_and_recovery_has_every_
     assert len(genai.stored) == 2
     assert shown(api, batch_id) == ("POLLING", False, True)
     assert statuses(api, batch_id, names) == [TaskStatus.PROCESSING] * 2
-    assert recover(api, batch_id) == TEXTS
+    assert recovered_texts(api, batch_id) == TEXTS
 
 
 @pytest.mark.parametrize("storing", [1, 2])
@@ -233,7 +233,7 @@ def test_closing_while_storing_the_results_leaves_the_rest_for_recovery(
     assert shown(api, batch_id) == ("POLLING", False, True)
     assert statuses(api, batch_id, names) == (
         [TaskStatus.COMPLETED] * (storing - 1) + [TaskStatus.PROCESSING] * (1 + not_reached))
-    assert recover(api, batch_id) == TEXTS
+    assert recovered_texts(api, batch_id) == TEXTS
     assert leftovers(data_dir) == []
 
 
@@ -252,7 +252,7 @@ def test_closing_during_a_recovery_takes_seconds_and_it_can_be_recovered_again(
 
     assert len(genai.stored) == 2
     assert shown(api, batch_id) == ("RECOVERING", False, True)
-    assert recover(api, batch_id) == TEXTS
+    assert recovered_texts(api, batch_id) == TEXTS
 
 
 def test_closing_while_a_recovery_stores_the_last_result_leaves_it_for_another_recovery(
@@ -265,7 +265,7 @@ def test_closing_while_a_recovery_stores_the_last_result_leaves_it_for_another_r
 
     assert statuses(api, batch_id, names) == [TaskStatus.COMPLETED, TaskStatus.FAILED]
     assert shown(api, batch_id) == ("RECOVERING", False, True)
-    assert recover(api, batch_id) == TEXTS
+    assert recovered_texts(api, batch_id) == TEXTS
 
 
 def test_a_stored_result_that_cannot_be_read_does_not_hold_back_the_batch(

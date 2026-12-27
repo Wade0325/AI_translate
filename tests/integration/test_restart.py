@@ -28,7 +28,7 @@ from tests.support.fake_provider import FAKE_MODEL, Restart
 from tests.support.open_files import open_elsewhere
 from tests.support.synthetic_audio import synthetic_audio
 from tests.support.synthetic_video import synthetic_video
-from tests.support.task_api import current_tasks, leftovers, listed, send_task, task_record, upload
+from tests.support.task_api import batch_request, current_tasks, leftovers, listed, send_task, task_record, upload
 from tests.support.waiting import TIMEOUT, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -545,12 +545,10 @@ def test_files_of_a_batch_are_left_to_the_batch(api, settings, data_dir, left_be
     assert len(leftovers(data_dir)) == 1
 
 
-def submit_batch(api, fake, batch_id: str) -> None:
+def send_fake_batch(api, fake, batch_id: str) -> None:
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     fake.script = [[(0.2, 1.5, 0, "おはよう。")]]
-    response = api.post("/api/v1/tasks/batches", json={
-        "batch_id": batch_id, "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
-        "files": [{"filename": upload(api, "batch.flac"), "original_filename": "batch.flac", "file_uid": batch_id}]})
+    response = api.post("/api/v1/tasks/batches", json={"batch_id": batch_id, **batch_request(api, ["batch.flac"])})
     assert response.status_code == 200, response.text
 
 
@@ -561,7 +559,7 @@ def file_in(api, batch_id: str) -> str:
 
 def batch_waiting_for_results(api, fake, batch_id: str) -> str:
     fake.batch_polls = [Restart()]
-    submit_batch(api, fake, batch_id)
+    send_fake_batch(api, fake, batch_id)
     wait_until(lambda: listed(api, batch_id)["is_alive"] is False)
     return file_in(api, batch_id)
 
@@ -620,7 +618,7 @@ def test_a_recording_that_could_not_be_deleted_with_its_record_is_not_retained_w
         api, settings, fake, data_dir):
     results_are_ready = threading.Event()
     fake.poll_holds = [results_are_ready]
-    submit_batch(api, fake, "batch-deleted-meanwhile")
+    send_fake_batch(api, fake, "batch-deleted-meanwhile")
     assert fake.polling.wait(TIMEOUT)
     [recording] = (data_dir / "temp_uploads").iterdir()
     with open_elsewhere(recording):
