@@ -21,7 +21,7 @@ from app.core.task_status import TaskStatus
 from app.database.models import BatchJob, TranscriptionLog
 from app.services import audio_store
 from app.tasks import batch_core, transcribe_core
-from tests.support.db_faults import writes_fail
+from tests.support.db_faults import reads_fail, writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Restart
 from tests.support.synthetic_audio import synthetic_audio
 from tests.support.synthetic_video import synthetic_video
@@ -252,21 +252,34 @@ def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_del
 def test_a_database_from_an_older_version_keeps_working(tmp_path):
     yesterday = datetime.now() - timedelta(days=1)
     schema = (ROOT / "tests" / "fixtures" / "sqlite_schema" / "0002_v0.1.0-557d38c.sql").read_text(encoding="utf-8")
+    uploads = tmp_path / "temp_uploads"
+    uploads.mkdir()
+    waiting = uploads / f"{uuid.uuid4().hex}.wav"
+    waiting.touch()
+    (uploads / f"{uuid.uuid4().hex}_converted.wav").touch()
+    in_batch = uuid.uuid4().hex
     with closing(sqlite3.connect(tmp_path / "app.db")) as db:
         db.executescript(schema)
+        db.execute("INSERT INTO batch_jobs (batch_id, status, gemini_job_name) VALUES ('old', 'POLLING', 'batches/old')")
+        db.execute("INSERT INTO batch_files (task_uuid, batch_id, seq, file_uid, original_filename, file_path, status) "
+                   "VALUES (?, 'old', 0, 'old', 'old-waiting.wav', ?, 'PROCESSING')", (in_batch, str(waiting)))
         db.executemany(
             "INSERT INTO transcription_logs (task_uuid, request_timestamp, status, original_filename, total_tokens, "
-            "is_batch) VALUES (?, ?, ?, ?, ?, 0)",
-            [(uuid.uuid4().hex, f"{yesterday:%Y-%m-%d %H:%M:%S.%f}", status, name, tokens)
-             for status, name, tokens in [("PROCESSING", "old-running.wav", None), ("COMPLETED", "old-done.wav", 700)]])
+            "is_batch, batch_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(task_uuid, f"{yesterday:%Y-%m-%d %H:%M:%S.%f}", status, name, tokens, batch_id is not None, batch_id)
+             for task_uuid, status, name, tokens, batch_id in [
+                 (uuid.uuid4().hex, "PROCESSING", "old-running.wav", None, None),
+                 (uuid.uuid4().hex, "COMPLETED", "old-done.wav", 700, None),
+                 (in_batch, "PROCESSING", "old-waiting.wav", None, "old")]])
         db.commit()
 
     with serve(tmp_path) as server:
+        assert audio_files(tmp_path) == {waiting.name}
         server.transcribe("new.wav", synthetic_audio())
         wait_until(lambda: server.tasks()[-1]["status"] == "PROCESSING")
         assert {task["original_filename"]: (task["status"], task["error_code"]) for task in server.tasks()} == {
             "old-running.wav": ("FAILED", "INTERRUPTED"), "old-done.wav": ("COMPLETED", None),
-            "new.wav": ("PROCESSING", None)}
+            "old-waiting.wav": ("PROCESSING", None), "new.wav": ("PROCESSING", None)}
         now = server.now()
         assert (now["unseen_completed"], [task["original_filename"] for task in now["failed"]]) == (
             0, ["old-running.wav"])
@@ -391,6 +404,17 @@ def test_a_record_that_cannot_be_read_does_not_stop_the_others(api, settings, te
     start_again()
 
     assert ended_as(api, other) == INTERRUPTED
+
+
+def test_a_start_that_cannot_read_the_tasks_deletes_no_recording(api, settings, test_engine, left_behind):
+    task = left_behind()
+    with reads_fail(test_engine, "transcription_logs"):
+        start_again()
+
+    start_again()
+
+    assert ended_as(api, task) == INTERRUPTED
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == task.encode()
 
 
 def test_a_task_started_before_uploads_were_recorded_is_ended_too(api, settings, left_behind):

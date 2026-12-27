@@ -40,6 +40,15 @@ def writes_fail(engine, table: str, statement: str, message: str = DISK_FULL,
         _change_schema(engine, f"DROP TRIGGER {trigger}")
 
 
+@contextmanager
+def reads_fail(engine, table: str):
+    _change_schema(engine, f"ALTER TABLE {table} RENAME TO {table}_away")
+    try:
+        yield
+    finally:
+        _change_schema(engine, f"ALTER TABLE {table}_away RENAME TO {table}")
+
+
 def _change_schema(engine, ddl: str) -> None:
     with engine.begin() as conn:
         # 連線池裡的連線記著自己上次讀到的 schema，SQLite 解析 CREATE／DROP 時就照它判斷

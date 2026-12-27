@@ -206,8 +206,9 @@ def purge_stale_uploads(in_use: Collection[str] = ()) -> int:
     cutoff = time.time() - hours * 3600
     removed = 0
     for path in directory.iterdir():
+        used = path.name in in_use or any(_derived_from(upload, path.name) for upload in in_use)
         try:
-            if path.name not in in_use and path.is_file() and path.stat().st_mtime < cutoff:
+            if not used and path.is_file() and path.stat().st_mtime < cutoff:
                 path.unlink()
                 removed += 1
         except OSError as e:
