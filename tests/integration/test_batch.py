@@ -638,6 +638,28 @@ def test_a_batch_that_cannot_be_recorded_as_completed_keeps_its_files_without_pa
     assert_logged_without(app_log, filename, secret)
 
 
+@pytest.mark.parametrize("entry", ["run", "recovery"])
+def test_a_batch_with_a_result_missing_from_its_record_can_be_recovered(
+        api, in_process_run_mode, batch_fake, test_engine, entry):
+    batch_id = f"batch-result-unrecorded-{entry}"
+    names = [f"{batch_id}-a.wav", f"{batch_id}-b.wav"]
+    batch_fake.script = [list(LINES), list(LINES)]
+    if entry == "recovery":
+        batch_fake.batch_polls = [Restart()]
+        submit_batch(api, in_process_run_mode, batch_id, names)
+    with writes_fail(test_engine, "transcription_logs", "UPDATE",
+                     when=f"NEW.original_filename = '{names[1]}' AND NEW.status <> 'PROCESSING'"):
+        messages = (run_batch(api, in_process_run_mode, batch_id, names) if entry == "run"
+                    else recover(api, batch_id))
+        wait_until(lambda: not listed(api, batch_id)["is_alive"])
+
+    assert "資料庫出錯了" in messages[-1]["status_text"]
+    assert shown(api, batch_id) == ("POLLING", False, True)
+    again = recover(api, batch_id)
+    assert codes(ends(again, names[1:])) == [TaskStatus.COMPLETED]
+    assert listed(api, batch_id)["status"] == "COMPLETED"
+
+
 def test_every_file_fails_when_the_whole_batch_fails(api, in_process_run_mode, batch_fake):
     batch_fake.script = [list(LINES), list(LINES)]
     batch_fake.batch_outcome = "EXPIRED"

@@ -134,7 +134,7 @@ class FakeGenaiClient:
         self.thinking: List[Tuple[str, Optional[str]]] = []
         self.overloaded: Set[str] = set()
         self.tier_header = True
-        self.batch_states: List[Union[str, Exception]] = ["JOB_STATE_SUCCEEDED"]
+        self.batch_states: List[Union[str, BaseException]] = ["JOB_STATE_SUCCEEDED"]
         self.batch_answered_early = 0
         self.batch_outcomes: Dict[int, BatchOutcome] = {}
         self.prompts: List[str] = []
@@ -246,7 +246,7 @@ class _Batches:
         job = self._client._jobs[name]
         answer = states[min(job.polls, len(states) - 1)]
         job.polls += 1
-        if isinstance(answer, Exception):
+        if isinstance(answer, BaseException):
             raise answer
         state = types.JobState(answer)
         dest = None
