@@ -160,4 +160,4 @@ def test_content_types_do_not_follow_the_windows_registry(dist, tmp_path_factory
         "PROBE /assets/index-AAAAAAAA.css text/css; charset=utf-8",
         "PROBE /icon.svg image/svg+xml",
         "PROBE /icon.png image/png",
-    ]
+    ], result.stdout
