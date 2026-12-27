@@ -10,7 +10,7 @@ import { diffScreenshots } from './lib/imagediff.js'
 import { checkFfmpeg, compositeArgs, renderCard, renderFooter, renderHeader, runFfmpeg, transcodeArgs } from './lib/media.js'
 import { USAGE, UsageError, parseOptions } from './lib/options.js'
 import { ACTION_TIMEOUT, VIEWPORT, firstLine, recordSide } from './lib/recorder.js'
-import { VERDICT_COLORS, conclusion, markdownSummary, sideText, verdictOf, verdictText } from './lib/report.js'
+import { VERDICT_COLORS, conclusion, markdownSummary, shownFile, sideText, verdictOf, verdictText } from './lib/report.js'
 import { SIDE_COLORS, buildTimeline } from './lib/timeline.js'
 import { buildFrontend, checkout, resolveVersions } from './lib/versions.js'
 import { renderViewer } from './lib/viewer.js'
@@ -159,13 +159,12 @@ async function loadFlow(file) {
         throw new UsageError(`${file} 要 export default 一個 async function（寫法見 recordings/README.md）`)
     }
     if (typeof module.title !== 'string' || !module.title) throw new UsageError(`${file} 要 export const title = '這份腳本在做什麼'`)
-    const inRepo = !path.relative(REPO_ROOT, file).startsWith('..')
     return {
         name: path.basename(file).replace(/(\.flow)?\.js$/, ''),
         title: module.title,
         run: module.default,
         transcript: module.transcript ?? null,
-        shownFile: inRepo ? path.relative(REPO_ROOT, file).split(path.sep).join('/') : path.basename(file),
+        shownFile: shownFile(file, REPO_ROOT),
     }
 }
 
