@@ -359,8 +359,9 @@ class TaskLifecycle:
         status = self._records.current_status(db, self._task_uuid) if self._task.has_record else TaskStatus.QUEUED
         self._deleted = status is None
         retained = self._finish(db)
-        if self._task.has_record and self._input is not None and _is_upload(self._input):
-            logger.warning(f"任務 {self._task_uuid} 的上傳檔還在暫存區，下次啟動再收拾")
+        if (self._task.has_record and audio_store.enabled() and not retained
+                and self._input is not None and _is_upload(self._input)):
+            logger.warning(f"任務 {self._task_uuid} 的錄音沒有保留成，下次啟動再收拾")
             return
         if retained:
             audio_store.restart_retention(retained)

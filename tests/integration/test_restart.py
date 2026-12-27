@@ -23,9 +23,10 @@ from app.services import audio_store
 from app.tasks import batch_core, transcribe_core
 from tests.support.db_faults import reads_fail, writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Restart
+from tests.support.open_files import open_elsewhere
 from tests.support.synthetic_audio import synthetic_audio
 from tests.support.synthetic_video import synthetic_video
-from tests.support.task_api import current_tasks, leftovers, listed, task_record, upload
+from tests.support.task_api import current_tasks, leftovers, listed, send_task, task_record, upload
 from tests.support.waiting import wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -379,6 +380,40 @@ def test_audio_that_cannot_be_moved_is_kept_and_moved_next_time(api, settings, d
 
     assert ended_as(api, task) == INTERRUPTED
     assert api.get(f"/api/v1/transcripts/{task}/audio").content == task.encode()
+
+
+def test_a_recording_open_in_another_program_is_retained_and_gone_once_its_record_is_deleted(
+        api, settings, fake, data_dir):
+    fake.script = [[(0.2, 1.5, 0, "おはよう。")]]
+    filename = upload(api)
+    with open_elsewhere(data_dir / "temp_uploads" / filename):
+        task = send_task(api, "uid-open-elsewhere", filename=filename)
+        wait_until(lambda: api.get(f"/api/v1/transcripts/{task}/audio").status_code == 200)
+        assert ended_as(api, task) == ("COMPLETED", None)
+        assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+    start_again()
+
+    assert audio_files(data_dir) == set()
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept", "not-kept"])
+def test_a_task_is_ended_although_its_recording_is_open_in_another_program(
+        api, settings, monkeypatch, data_dir, left_behind, kept):
+    monkeypatch.setattr(settings, "retain_audio", kept)
+    task = left_behind(TaskStatus.PROCESSING)
+    [upload] = (data_dir / "temp_uploads").iterdir()
+    with open_elsewhere(upload):
+        start_again()
+        assert ended_as(api, task) == INTERRUPTED
+        audio = api.get(f"/api/v1/transcripts/{task}/audio")
+        assert (audio.content == task.encode()) if kept else (audio.status_code == 404)
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+    start_again()
+
+    assert audio_files(data_dir) == set()
 
 
 def test_tasks_left_for_the_next_start_are_not_counted(api, settings, test_engine, data_dir, left_behind):

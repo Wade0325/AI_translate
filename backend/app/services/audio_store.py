@@ -44,12 +44,24 @@ def retain(source: Path, task_uuid) -> Optional[str]:
         if not in_store and not is_within(source, settings.temp_uploads_path):
             logger.warning(f"音檔保留略過：來源不在 temp_uploads 內，不搬移 {source}")
             return None
-        shutil.move(str(source), str(dest))
+        _move(source, dest)
         logger.info(f"已保留原始音檔: {dest.name}")
         return dest.name
     except Exception as e:
         logger.warning(f"音檔保留失敗 ({source}): {e}")
         return None
+
+
+def _move(source: Path, dest: Path) -> None:
+    try:
+        os.replace(source, dest)
+    except OSError:  # 在另一個磁碟，或在 Windows 上正被別的程式開著
+        try:
+            shutil.copy2(source, dest)
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        _delete_temporary(source)
 
 
 def resolve(filename: Optional[str]) -> Optional[Path]:
