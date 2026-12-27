@@ -126,6 +126,7 @@ class TaskLifecycle:
         self._environment = environment
         self._started: Optional[dict] = None
         self._deleted = False
+        self._recorded_as_is = True
         self._records = TranscriptionLogRepository()
         self._notice: Optional[str] = None
         self._progress = ProgressAndCancel(self._report, self._cancel_requested, self._set_notice)
@@ -171,6 +172,10 @@ class TaskLifecycle:
     @property
     def duration(self) -> float:
         return self._duration
+
+    @property
+    def recorded_as_is(self) -> bool:
+        return self._recorded_as_is
 
     def queue(self, hand_over: Callable[[], None]) -> None:
         try:
@@ -228,6 +233,7 @@ class TaskLifecycle:
                 error = without_db_details(e)
                 logger.error(f"任務 {self._task_uuid} 無法更新任務紀錄: {error}")
                 outcome = _failed(describe(error), error)
+                self._recorded_as_is = False
             finally:
                 # Docker 模式的 gevent 丟 GreenletExit，不是 Exception
                 self._finish(db)
@@ -254,6 +260,7 @@ class TaskLifecycle:
                 raise TaskFailedError(result.error_code or ErrorCode.NO_TRANSCRIPT, result.text)
             return self._complete(db, result)
         except Exception as e:
+            self._recorded_as_is = not isinstance(e, SQLAlchemyError)
             return self._failed_attempt(db, e, usage=result)
 
     def _failed_attempt(self, db: Session, error: Exception,

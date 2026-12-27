@@ -321,6 +321,7 @@ def test_a_failed_file_does_not_stop_the_others(api, in_process_run_mode, batch_
     assert "音檔無法解碼" in saved["error_message"]
     assert stored_segments(api, failed["task_uuid"]) == []
     assert [s["text"] for s in stored_segments(api, third["task_uuid"])] == ["三つ目。"]
+    assert shown(api, "batch-partial") == ("COMPLETED", None, False)
 
 
 def test_a_failed_file_is_still_billed_at_the_batch_discount(api, in_process_run_mode, batch_fake):
@@ -590,11 +591,9 @@ def test_a_file_whose_result_cannot_be_stored_fails_alone_without_passing_on_the
     row = rejected_row("transcript_segments", f"1, 0f5c, 0-0, 0, 0.2, 1.5, S0, {secret}")
     with writes_fail(test_engine, "transcript_segments", "INSERT", row,
                      when="NEW.text LIKE '%内密%'"):
-        if entry == "run":
-            messages = run_batch(api, in_process_run_mode, batch_id, NAMES)
-        else:
-            messages = recover(api, batch_id)
-            in_process_run_mode.close(wait=True)
+        messages = (run_batch(api, in_process_run_mode, batch_id, NAMES) if entry == "run"
+                    else recover(api, batch_id))
+        wait_until(lambda: not listed(api, batch_id)["is_alive"])
 
     first, failed, third = ends(messages, NAMES)
     assert codes([first, failed, third]) == [
@@ -602,11 +601,15 @@ def test_a_file_whose_result_cannot_be_stored_fails_alone_without_passing_on_the
     assert (failed["error_code"], failed["error_message"]) == (ErrorCode.DATABASE, None)
     saved = record(api, failed["task_uuid"])
     assert (saved["error_code"], saved["error_message"]) == (ErrorCode.DATABASE, None)
-    shown = [m["status_text"] for m in messages]
-    for text in shown:
+    for text in [m["status_text"] for m in messages]:
         for leaked in (secret, NOT_NULL, "INSERT"):
             assert leaked not in text
     assert_logged_without(app_log, secret)
+
+    assert shown(api, batch_id) == (("FAILED", None, True) if entry == "run" else ("POLLING", False, True))
+    [again] = ends(recover(api, batch_id), NAMES[1:2])
+    assert again["result"]["transcripts"]["txt"] == secret
+    assert shown(api, batch_id) == ("COMPLETED", None, False)
 
 
 @pytest.mark.parametrize("entry", ["run", "recovery"])
@@ -843,8 +846,8 @@ def test_two_watchers_end_each_file_once(api, in_process_run_mode, batch_fake):
         messages += receive_until(ws, TaskStatus.BATCH_COMPLETED)
     in_process_run_mode.close(wait=True)
 
-    assert [m["status_code"] for m in of_file(messages, "two-watchers.wav")
-            if m["status_code"] != TaskStatus.PROCESSING] == [TaskStatus.COMPLETED]
+    [end] = [m for m in of_file(messages, "two-watchers.wav") if m["status_code"] != TaskStatus.PROCESSING]
+    assert end["status_code"] == record(api, end["task_uuid"])["status"] == TaskStatus.COMPLETED
     assert listed(api, "batch-two-watchers")["status"] == "COMPLETED"
 
 

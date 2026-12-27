@@ -1,5 +1,6 @@
 import time
 import uuid
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -67,17 +68,43 @@ def close_app(mode: InProcessRunMode) -> None:
     assert time.monotonic() - started < 5
 
 
-def close_as_soon_as(text: str, api: TestClient, mode: InProcessRunMode, batch_id: str,
-                     names: list[str]) -> None:
+@contextmanager
+def closing_as_soon_as(text: str, api: TestClient, mode: InProcessRunMode, batch_id: str):
     def publish(message: dict) -> None:
         mode.publish(message)
         if message["status_text"] == text:
             run_mode.close()
 
     with run_mode_with(publish=publish), api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
-        ws.send_json(batch_request(api, names, **GEMINI))
+        yield ws
         receive_until_text(ws, text)
         mode.close(wait=True)
+
+
+def give_up(api: TestClient, mode: InProcessRunMode, genai, batch_id: str, names: list[str]) -> None:
+    genai.batch_states = [disconnected()]
+    run_batch(api, mode, batch_id, names, **GEMINI)
+    assert shown(api, batch_id) == ("FAILED", None, True)
+    genai.batch_states = ["JOB_STATE_SUCCEEDED"]
+
+
+def result_unwritable(engine, name: str):
+    return writes_fail(engine, "transcription_logs", "UPDATE",
+                       when=f"NEW.original_filename = '{name}' AND NEW.status <> 'PROCESSING'")
+
+
+@contextmanager
+def record_unreadable(engine, name: str):
+    def set_time(value: str) -> None:
+        with engine.begin() as db:
+            db.exec_driver_sql(
+                f"UPDATE transcription_logs SET request_timestamp = {value} WHERE original_filename = ?", (name,))
+
+    set_time("'-' || request_timestamp")
+    try:
+        yield
+    finally:
+        set_time("substr(request_timestamp, 2)")
 
 
 def statuses(api: TestClient, batch_id: str, names: list[str]) -> list[str]:
@@ -86,11 +113,16 @@ def statuses(api: TestClient, batch_id: str, names: list[str]) -> list[str]:
     return [found[name] for name in names]
 
 
+def start_recovery(api: TestClient, batch_id: str) -> list[dict]:
+    response = api.post(f"/api/v1/batch/{batch_id}/recover", json={})
+    assert response.status_code == 200, response.text
+    return response.json()["files"]
+
+
 def recover(api: TestClient, batch_id: str) -> list[str]:
-    url = f"/api/v1/batch/{batch_id}/recover"
-    assert api.post(url, json={}).status_code == 200
+    start_recovery(api, batch_id)
     wait_until(lambda: listed(api, batch_id)["status"] in ("COMPLETED", "FAILED"))
-    return [file["result"]["transcripts"]["txt"] for file in api.post(url, json={}).json()["files"]]
+    return [file["result"]["transcripts"]["txt"] for file in start_recovery(api, batch_id)]
 
 
 LOST_POLLS = pytest.mark.parametrize("error", [disconnected(), server_error(), unavailable()],
@@ -119,6 +151,19 @@ def test_recovery_after_giving_up_has_every_file_even_one_gemini_had_not_reached
 
     genai.batch_states = ["JOB_STATE_SUCCEEDED"]
 
+    assert recover(api, batch_id) == TEXTS
+
+
+@pytest.mark.parametrize("fault", [result_unwritable, record_unreadable])
+def test_a_recovery_after_giving_up_that_cannot_store_a_result_can_be_recovered_again(
+        api, in_process_run_mode, genai, batch_id, names, quick_transient_retries, test_engine, fault):
+    give_up(api, in_process_run_mode, genai, batch_id, names)
+    with fault(test_engine, names[0]):
+        start_recovery(api, batch_id)
+        wait_until(lambda: not listed(api, batch_id)["is_alive"])
+
+    assert statuses(api, batch_id, names) == [TaskStatus.FAILED, TaskStatus.COMPLETED]
+    assert shown(api, batch_id) == ("POLLING", False, True)
     assert recover(api, batch_id) == TEXTS
 
 
@@ -155,7 +200,8 @@ def test_closing_while_waiting_for_results_takes_seconds_and_recovery_has_every_
 @pytest.mark.parametrize("storing", [1, 2])
 def test_closing_while_storing_the_results_leaves_the_rest_for_recovery(
         api, in_process_run_mode, reopen, genai, batch_id, names, data_dir, storing):
-    close_as_soon_as(f"整理結果中 {storing}/2", api, in_process_run_mode, batch_id, names)
+    with closing_as_soon_as(f"整理結果中 {storing}/2", api, in_process_run_mode, batch_id) as ws:
+        ws.send_json(batch_request(api, names, **GEMINI))
 
     reopen()
 
@@ -174,7 +220,7 @@ def test_closing_during_a_recovery_takes_seconds_and_it_can_be_recovered_again(
     run_batch(api, in_process_run_mode, batch_id, names, **GEMINI)
     genai.batch_states = ["JOB_STATE_RUNNING"]
     with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
-        assert api.post(f"/api/v1/batch/{batch_id}/recover", json={}).status_code == 200
+        start_recovery(api, batch_id)
         receive_until_text(ws, "Gemini 處理中")
         genai.batch_states = ["JOB_STATE_SUCCEEDED"]
         close_app(in_process_run_mode)
@@ -184,6 +230,33 @@ def test_closing_during_a_recovery_takes_seconds_and_it_can_be_recovered_again(
     assert len(genai.stored) == 2
     assert shown(api, batch_id) == ("RECOVERING", False, True)
     assert recover(api, batch_id) == TEXTS
+
+
+def test_closing_while_a_recovery_stores_the_last_result_leaves_it_for_another_recovery(
+        api, in_process_run_mode, reopen, genai, batch_id, names, quick_transient_retries):
+    give_up(api, in_process_run_mode, genai, batch_id, names)
+    with closing_as_soon_as("整理結果中 2/2", api, in_process_run_mode, batch_id):
+        start_recovery(api, batch_id)
+
+    reopen()
+
+    assert statuses(api, batch_id, names) == [TaskStatus.COMPLETED, TaskStatus.FAILED]
+    assert shown(api, batch_id) == ("RECOVERING", False, True)
+    assert recover(api, batch_id) == TEXTS
+
+
+def test_a_stored_result_that_cannot_be_read_does_not_hold_back_the_batch(
+        api, in_process_run_mode, reopen, genai, batch_id, names, test_engine):
+    with closing_as_soon_as("整理結果中 2/2", api, in_process_run_mode, batch_id) as ws:
+        ws.send_json(batch_request(api, names, **GEMINI))
+    reopen()
+
+    with record_unreadable(test_engine, names[0]):
+        start_recovery(api, batch_id)
+        wait_until(lambda: not listed(api, batch_id)["is_alive"])
+
+    assert shown(api, batch_id) == ("COMPLETED", None, False)
+    assert statuses(api, batch_id, names) == [TaskStatus.COMPLETED] * 2
 
 
 @pytest.mark.parametrize("uploading, refused", [(1, False), (2, False), (1, True)],
@@ -208,7 +281,8 @@ def test_closing_while_uploading_sends_nothing_more(
 
 def test_closing_before_a_file_is_uploaded_leaves_it_here(
         api, in_process_run_mode, reopen, genai, batch_id, names):
-    close_as_soon_as("上傳到 Gemini 中 2/2", api, in_process_run_mode, batch_id, names)
+    with closing_as_soon_as("上傳到 Gemini 中 2/2", api, in_process_run_mode, batch_id) as ws:
+        ws.send_json(batch_request(api, names, **GEMINI))
 
     reopen()
 

@@ -491,7 +491,7 @@ class _Watch:
         with SessionLocal() as db:
             submitted = _submitted(self._jobs.files(db, self._batch_id))
         self._publish(failure or "整理結果中")
-        completed = 0
+        completed, all_recorded = 0, True
         for file in submitted:
             run_mode.raise_if_closing()
             self._beat()
@@ -500,7 +500,8 @@ class _Watch:
             except Exception as e:
                 logger.error(
                     f"批次 {self._batch_id} 的 {file.file_uid} 接不回任務: {without_db_details(e)}")
-                lifecycle = None
+                all_recorded &= file.status == TaskStatus.COMPLETED
+                continue
             if file.status == TaskStatus.COMPLETED:
                 completed += 1
                 continue
@@ -515,7 +516,8 @@ class _Watch:
             lifecycle.progress.report(f"整理結果中 {file.request_index + 1}/{len(submitted)}")
             if _end_file(self._batch_id, lifecycle, outcome) is not None:
                 completed += 1
-        if _any_unfinished([file.task_uuid for file in submitted]):
+            all_recorded &= lifecycle.recorded_as_is
+        if not all_recorded:
             run_mode.raise_if_closing()
             raise TaskDatabaseError("有檔案的結果沒有寫進任務紀錄")
         with SessionLocal() as db:
