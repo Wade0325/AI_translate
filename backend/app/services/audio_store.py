@@ -125,14 +125,12 @@ def delete_upload(filename: str, *, only_derived: bool = False) -> None:
             _delete_temporary(path)
 
 
-def _delete_temporary(path: Path) -> bool:
+def _delete_temporary(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
         logger.info(f"已刪除暫存音檔: {path.name}")
-        return True
     except OSError as e:
         logger.warning(f"暫存音檔刪不掉，留給下次啟動 ({path.name}): {e}")
-        return False
 
 
 @dataclass(frozen=True)
@@ -200,13 +198,11 @@ def purge_expired() -> int:
     return removed
 
 
-def purge_unused_uploads(in_use: Collection[str]) -> int:
+def purge_unused_uploads(in_use: Collection[str]) -> None:
     """只能在沒有任何轉錄在跑的時候用。"""
-    removed = sum(_delete_temporary(path) for path in _files_in(get_settings().temp_uploads_path)
-                  if path.name not in in_use)
-    if removed:
-        logger.info(f"已清理暫存區裡 {removed} 個用不到的音檔")
-    return removed
+    for path in _files_in(get_settings().temp_uploads_path):
+        if path.name not in in_use:
+            _delete_temporary(path)
 
 
 def purge_stale_uploads(in_use: Collection[str] = ()) -> int:
