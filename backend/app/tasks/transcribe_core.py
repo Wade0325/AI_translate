@@ -1,19 +1,22 @@
-from typing import List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence
 
 from sqlalchemy import Row
+from sqlalchemy.orm import Session
 
 from app import language_model
 from app.celery.models import TranscriptionTaskParams
 from app.core.config import get_settings
 from app.core.default_prompt import Prompt
 from app.core.task_status import TaskStatus
-from app.database.session import SessionLocal, without_db_details
+from app.database.session import SessionLocal
 from app.language_model import LanguageModelNotReleased
 from app.provider.base import LOCAL_QUEUE
 from app.provider.registry import UnsupportedModelError, model_capabilities
-from app.repositories.transcription_log_repository import TranscriptionLogRepository
+from app.repositories.transcription_log_repository import SingleTask, TranscriptionLogRepository
 from app.runtime import keep_awake, run_mode
 from app.runtime.run_mode import RunModeClosedError, publish_status
+from app.services import audio_store
+from app.tasks import heartbeat
 from app.tasks.lifecycle import CANCELLED_TEXT, Task, TaskLifecycle, best_effort
 from app.transcription.pipeline import task_prompt, transcribe_audio
 from app.utils.logger import setup_logger
@@ -114,24 +117,44 @@ def _can_terminate(provider: str, model: str) -> bool:
 
 
 def end_interrupted_tasks() -> int:
+    return _end(TranscriptionLogRepository().unfinished_single_tasks)
+
+
+def end_tasks_left_by_workers() -> int:
+    hours = get_settings().stale_processing_max_age_hours
     records = TranscriptionLogRepository()
+
+    def left_by_workers(db: Session) -> List[SingleTask]:
+        # 先看心跳再讀紀錄：worker 記下結果之後，心跳才停
+        running = heartbeat.uploads_being_transcribed()
+        return [task for task in records.overdue_single_tasks(db, hours) if task.upload_filename not in running]
+
     with SessionLocal() as db:
-        unfinished = records.unfinished_single_tasks(db)
-    for task_uuid, upload_filename in unfinished:
-        try:
-            _abandon_recorded(str(task_uuid), upload_filename, cancelled=False)
-        except Exception as e:
-            logger.warning(f"收拾上一次沒有結束的任務失敗 (task={task_uuid}): {without_db_details(e)}")
-    with SessionLocal() as db:
-        return len(unfinished) - len(records.unfinished_single_tasks(db))
+        cancelled = records.cancelled_single_tasks(db, audio_store.temporary_files())
+    for task_uuid, upload_filename in cancelled:
+        with best_effort("收尾取消的任務", task_uuid):
+            _abandon_recorded(str(task_uuid), upload_filename, cancelled=True)
+            run_mode.get().request_cancel(str(task_uuid))  # 收尾清掉了旗標，還在轉的 worker 可能還沒看到
+    return _end(left_by_workers, f"超過 {hours} 小時仍在處理中，轉錄途中程式可能關閉或重新啟動了")
 
 
-def _abandon_recorded(task_uuid: str, upload_filename: Optional[str], *, cancelled: bool) -> None:
+def _end(unfinished: Callable[[Session], List[SingleTask]], detail: Optional[str] = None) -> int:
+    with SessionLocal() as db:
+        tasks = unfinished(db)
+    for task_uuid, upload_filename in tasks:
+        with best_effort("收拾上一次沒有結束的任務", task_uuid):
+            _abandon_recorded(str(task_uuid), upload_filename, cancelled=False, detail=detail)
+    with SessionLocal() as db:
+        return len(set(tasks) - set(unfinished(db)))
+
+
+def _abandon_recorded(task_uuid: str, upload_filename: Optional[str], *, cancelled: bool,
+                      detail: Optional[str] = None) -> None:
     uploads = get_settings().temp_uploads_path
     task = TaskLifecycle.resume(
         task_uuid, file_path=str(uploads / upload_filename) if upload_filename else None, duration=0.0)
     if task is not None:
-        task.abandon(cancelled=cancelled)
+        task.abandon(cancelled=cancelled, detail=detail)
 
 
 def _task(params: TranscriptionTaskParams, prompt: Optional[Prompt] = None) -> Task:

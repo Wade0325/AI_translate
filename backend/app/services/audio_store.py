@@ -114,16 +114,23 @@ def discard_upload(filename: str, base_dir: Optional[Path] = None) -> None:
         logger.warning(f"刪除上傳檔失敗 ({filename}): {e}")
 
 
-def _derived_from(upload: str, name: str) -> bool:
-    """轉錄時寫進暫存區的檔案，檔名都是上傳檔隨機的主檔名再接 ``_`` 或 ``.``。"""
-    stem = Path(upload).stem
-    return name != upload and name.startswith((f"{stem}_", f"{stem}."))
+def _derived_from(audio_name: str, name: str) -> bool:
+    """轉錄時寫出的檔案，檔名都是音檔的主檔名（上傳檔是隨機的，保留音檔是任務 id）再接 ``_`` 或 ``.``。"""
+    stem = Path(audio_name).stem
+    return name != audio_name and name.startswith((f"{stem}_", f"{stem}."))
 
 
-def delete_temporary_files(upload: str, *, keep_upload: bool = False) -> None:
+def temporary_files() -> list[str]:
+    return [path.name for path in _files_in(get_settings().temp_uploads_path)]
+
+
+def delete_temporary_files(audio_name: str, *, keep_upload: bool = False) -> None:
     for path in _files_in(get_settings().temp_uploads_path):
-        if _derived_from(upload, path.name) or (path.name == upload and not keep_upload):
+        if _derived_from(audio_name, path.name) or (path.name == audio_name and not keep_upload):
             _delete_temporary(path)
+    # 本機轉錄時，單聲道的副本寫在音檔旁邊。只認 ``_``，才不會刪到保留音檔本身
+    for path in store_path().glob(f"{Path(audio_name).stem}_*"):
+        _delete_temporary(path)
 
 
 def _delete_temporary(path: Path) -> None:
@@ -214,7 +221,7 @@ def purge_stale_uploads(in_use: Collection[str] = ()) -> int:
     cutoff = time.time() - hours * 3600
     removed = 0
     for path in _files_in(settings.temp_uploads_path):
-        used = path.name in in_use or any(_derived_from(upload, path.name) for upload in in_use)
+        used = path.name in in_use or any(_derived_from(audio_name, path.name) for audio_name in in_use)
         try:
             if not used and path.stat().st_mtime < cutoff:
                 path.unlink()

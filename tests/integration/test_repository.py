@@ -252,90 +252,29 @@ class TestHistoryRepository:
         assert len(page1_uuids & page2_uuids) == 0
 
 
-class TestTranscriptionLogRepositoryStaleSweep:
-    @pytest.fixture(autouse=True)
-    def count_only_own_records(self, db_session: Session):
+class TestTranscriptionLogRepositoryOverdueTasks:
+    @pytest.mark.parametrize("fields, sent, started, overdue", [
+        ({}, 13, None, True),
+        ({"is_batch": None}, 13, None, True),
+        ({}, 20, 13, True),
+        ({}, 20, 1, False),
+        ({}, 1, None, False),
+        ({"status": "QUEUED"}, 48, None, False),
+        ({"status": "COMPLETED"}, 48, None, False),
+        ({"is_batch": True}, 48, None, False),
+    ], ids=["sent-long-ago", "sent-before-batches", "started-long-ago", "queued-until-lately", "recent", "queued",
+            "completed", "file-of-a-batch"])
+    def test_only_a_single_task_transcribing_for_longer_than_the_limit_is_overdue(
+            self, db_session: Session, fields, sent, started, overdue):
         from app.repositories.transcription_log_repository import TranscriptionLogRepository
-        self.repo = TranscriptionLogRepository()
-        self.repo.mark_stale_processing_failed(db_session, max_age_hours=12)
+        now = datetime.now()
+        log = _create_transcription_log(db_session, **{
+            "status": "PROCESSING", "request_timestamp": now - timedelta(hours=sent),
+            "started_at": now - timedelta(hours=started) if started else None, **fields})
 
-    def test_stale_processing_marked_failed(self, db_session: Session):
-        stale = _create_transcription_log(
-            db_session, status="PROCESSING",
-            request_timestamp=datetime.now() - timedelta(hours=13))
+        found = TranscriptionLogRepository().overdue_single_tasks(db_session, max_age_hours=12)
 
-        swept = self.repo.mark_stale_processing_failed(db_session, max_age_hours=12)
-
-        assert swept == 1
-        db_session.refresh(stale)
-        assert stale.status == "FAILED"
-        assert stale.error_message
-        assert stale.completed_at is not None
-        assert stale.unseen is True
-
-    def test_recent_processing_untouched(self, db_session: Session):
-        recent = _create_transcription_log(
-            db_session, status="PROCESSING",
-            request_timestamp=datetime.now() - timedelta(hours=1))
-
-        swept = self.repo.mark_stale_processing_failed(db_session, max_age_hours=12)
-
-        assert swept == 0
-        db_session.refresh(recent)
-        assert recent.status == "PROCESSING"
-
-    def test_time_spent_queued_does_not_count(self, db_session: Session):
-        sent = datetime.now() - timedelta(hours=20)
-        running, stuck = (
-            _create_transcription_log(
-                db_session, status="PROCESSING", request_timestamp=sent,
-                started_at=datetime.now() - timedelta(hours=hours))
-            for hours in (1, 13))
-
-        assert self.repo.mark_stale_processing_failed(db_session, max_age_hours=12) == 1
-
-        assert self.repo.current_status(db_session, running.task_uuid) == "PROCESSING"
-        assert self.repo.current_status(db_session, stuck.task_uuid) == "FAILED"
-
-    def test_queued_untouched(self, db_session: Session):
-        queued = _create_transcription_log(
-            db_session, status="QUEUED", request_timestamp=datetime.now() - timedelta(hours=48))
-
-        assert self.repo.mark_stale_processing_failed(db_session, max_age_hours=12) == 0
-        assert self.repo.current_status(db_session, queued.task_uuid) == "QUEUED"
-
-    def test_batch_processing_untouched(self, db_session: Session):
-        batch = _create_transcription_log(
-            db_session, status="PROCESSING", is_batch=True,
-            request_timestamp=datetime.now() - timedelta(hours=48))
-
-        swept = self.repo.mark_stale_processing_failed(db_session, max_age_hours=12)
-
-        assert swept == 0
-        db_session.refresh(batch)
-        assert batch.status == "PROCESSING"
-
-    def test_completed_untouched(self, db_session: Session):
-        done = _create_transcription_log(
-            db_session, status="COMPLETED",
-            request_timestamp=datetime.now() - timedelta(hours=48))
-
-        swept = self.repo.mark_stale_processing_failed(db_session, max_age_hours=12)
-
-        assert swept == 0
-        db_session.refresh(done)
-        assert done.status == "COMPLETED"
-
-    def test_null_is_batch_treated_as_single_file(self, db_session: Session):
-        legacy = _create_transcription_log(
-            db_session, status="PROCESSING", is_batch=None,
-            request_timestamp=datetime.now() - timedelta(hours=13))
-
-        swept = self.repo.mark_stale_processing_failed(db_session, max_age_hours=12)
-
-        assert swept == 1
-        db_session.refresh(legacy)
-        assert legacy.status == "FAILED"
+        assert (log.task_uuid in [task_uuid for task_uuid, _ in found]) is overdue
 
 
 class TestTranscriptionLogRepositoryCancelling:
