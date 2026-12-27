@@ -18,7 +18,13 @@ from app.repositories.correction_repository import Correction, CorrectionField, 
 from app.exceptions import TransientError
 from app.runtime import run_mode
 from app.tasks import batch_core
-from tests.support.db_faults import NOT_NULL, assert_logged_without, rejected_row, writes_fail
+from tests.support.db_faults import (
+    NOT_NULL,
+    assert_logged_without,
+    rejected_row,
+    result_unwritable,
+    writes_fail,
+)
 from tests.support.fake_provider import FAKE_MODEL, Fail, Restart
 from tests.support.older_batches import (
     SPANS,
@@ -31,8 +37,9 @@ from tests.support.older_batches import (
 )
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.task_api import (
+    batch_request,
     download,
-    file_results,
+    ends,
     flat_times,
     last_heard,
     leftovers,
@@ -41,8 +48,11 @@ from tests.support.task_api import (
     ping,
     receive,
     receive_until,
+    recover,
+    run_batch,
     shown,
     stored_segments,
+    submit_batch,
     task_record,
     upload,
 )
@@ -86,46 +96,8 @@ def no_google_key(db_session):
     db_session.commit()
 
 
-def batch_request(api: TestClient, names: list[str], voiced=VOICED, length: float | None = None,
-                  fields_per_file: dict[str, dict] | None = None, **fields) -> dict:
-    files = [{"filename": upload(api, name, voiced, length), "original_filename": name, "file_uid": name,
-              **(fields_per_file or {}).get(name, {})} for name in names]
-    return {"files": files, "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
-            **fields}
-
-
-def run_batch(api: TestClient, mode, batch_id: str, names: list[str], **request) -> list[dict]:
-    return _batch_until(api, mode, batch_id, names, TaskStatus.BATCH_COMPLETED, **request)
-
-
-def submit_batch(api: TestClient, mode, batch_id: str, names: list[str], **request) -> list[dict]:
-    return _batch_until(api, mode, batch_id, names, TaskStatus.BATCH_SUBMITTED, **request)
-
-
-def _batch_until(api: TestClient, mode, batch_id: str, names: list[str], until: TaskStatus,
-                 **request) -> list[dict]:
-    payload = batch_request(api, names, **request)
-    with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
-        ws.send_json(payload)
-        messages = receive_until(ws, until)
-    wait_until(lambda: not mode.is_alive(messages[-1]["task_uuid"]))
-    return messages
-
-
-def recover(api: TestClient, batch_id: str) -> list[dict]:
-    with api.websocket_connect(f"/api/v1/batch/ws/{batch_id}") as ws:
-        response = api.post(f"/api/v1/batch/{batch_id}/recover", json={})
-        assert response.status_code == 200, response.text
-        return receive_until(ws, TaskStatus.BATCH_COMPLETED)
-
-
 def of_file(messages: list[dict], file_uid: str) -> list[dict]:
     return [m for m in messages if m.get("file_uid") == file_uid]
-
-
-def ends(messages: list[dict], names: list[str]) -> list[dict]:
-    results = file_results(messages)
-    return [results[name] for name in names]
 
 
 def codes(messages: list[dict]) -> list[str]:
@@ -355,6 +327,7 @@ def test_a_failed_file_does_not_stop_the_others(api, in_process_run_mode, batch_
     assert "音檔無法解碼" in saved["error_message"]
     assert stored_segments(api, failed["task_uuid"]) == []
     assert [s["text"] for s in stored_segments(api, third["task_uuid"])] == ["三つ目。"]
+    assert shown(api, "batch-partial") == ("COMPLETED", None, False)
 
 
 def test_a_failed_file_is_still_billed_at_the_batch_discount(api, in_process_run_mode, batch_fake):
@@ -624,11 +597,9 @@ def test_a_file_whose_result_cannot_be_stored_fails_alone_without_passing_on_the
     row = rejected_row("transcript_segments", f"1, 0f5c, 0-0, 0, 0.2, 1.5, S0, {secret}")
     with writes_fail(test_engine, "transcript_segments", "INSERT", row,
                      when="NEW.text LIKE '%内密%'"):
-        if entry == "run":
-            messages = run_batch(api, in_process_run_mode, batch_id, NAMES)
-        else:
-            messages = recover(api, batch_id)
-            in_process_run_mode.close(wait=True)
+        messages = (run_batch(api, in_process_run_mode, batch_id, NAMES) if entry == "run"
+                    else recover(api, batch_id))
+        wait_until(lambda: not listed(api, batch_id)["is_alive"])
 
     first, failed, third = ends(messages, NAMES)
     assert codes([first, failed, third]) == [
@@ -636,11 +607,15 @@ def test_a_file_whose_result_cannot_be_stored_fails_alone_without_passing_on_the
     assert (failed["error_code"], failed["error_message"]) == (ErrorCode.DATABASE, None)
     saved = record(api, failed["task_uuid"])
     assert (saved["error_code"], saved["error_message"]) == (ErrorCode.DATABASE, None)
-    shown = [m["status_text"] for m in messages]
-    for text in shown:
+    for text in [m["status_text"] for m in messages]:
         for leaked in (secret, NOT_NULL, "INSERT"):
             assert leaked not in text
     assert_logged_without(app_log, secret)
+
+    assert shown(api, batch_id) == (("FAILED", None, True) if entry == "run" else ("POLLING", False, True))
+    [again] = ends(recover(api, batch_id), NAMES[1:2])
+    assert again["result"]["transcripts"]["txt"] == secret
+    assert shown(api, batch_id) == ("COMPLETED", None, False)
 
 
 @pytest.mark.parametrize("entry", ["run", "recovery"])
@@ -670,6 +645,27 @@ def test_a_batch_that_cannot_be_recorded_as_completed_keeps_its_files_without_pa
         for leaked in (filename, secret, NOT_NULL, "UPDATE", "batch_jobs"):
             assert leaked not in text
     assert_logged_without(app_log, filename, secret)
+
+
+@pytest.mark.parametrize("entry", ["run", "recovery"])
+def test_a_batch_with_a_result_missing_from_its_record_can_be_recovered(
+        api, in_process_run_mode, batch_fake, test_engine, entry):
+    batch_id = f"batch-result-unrecorded-{entry}"
+    names = [f"{batch_id}-a.wav", f"{batch_id}-b.wav"]
+    batch_fake.script = [list(LINES), list(LINES)]
+    if entry == "recovery":
+        batch_fake.batch_polls = [Restart()]
+        submit_batch(api, in_process_run_mode, batch_id, names)
+    with result_unwritable(test_engine, names[1]):
+        messages = (run_batch(api, in_process_run_mode, batch_id, names) if entry == "run"
+                    else recover(api, batch_id))
+        wait_until(lambda: not listed(api, batch_id)["is_alive"])
+
+    assert "資料庫出錯了" in messages[-1]["status_text"]
+    assert shown(api, batch_id) == ("POLLING", False, True)
+    again = recover(api, batch_id)
+    assert codes(ends(again, names[1:])) == [TaskStatus.COMPLETED]
+    assert listed(api, batch_id)["status"] == "COMPLETED"
 
 
 def test_every_file_fails_when_the_whole_batch_fails(api, in_process_run_mode, batch_fake):
@@ -855,8 +851,8 @@ def test_two_watchers_end_each_file_once(api, in_process_run_mode, batch_fake):
         messages += receive_until(ws, TaskStatus.BATCH_COMPLETED)
     in_process_run_mode.close(wait=True)
 
-    assert [m["status_code"] for m in of_file(messages, "two-watchers.wav")
-            if m["status_code"] != TaskStatus.PROCESSING] == [TaskStatus.COMPLETED]
+    [end] = [m for m in of_file(messages, "two-watchers.wav") if m["status_code"] != TaskStatus.PROCESSING]
+    assert end["status_code"] == record(api, end["task_uuid"])["status"] == TaskStatus.COMPLETED
     assert listed(api, "batch-two-watchers")["status"] == "COMPLETED"
 
 

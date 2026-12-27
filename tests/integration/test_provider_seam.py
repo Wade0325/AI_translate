@@ -2996,6 +2996,29 @@ class TestFinishing:
         assert api.get(f"/api/v1/transcripts/{end['task_uuid']}/audio").status_code == 404
         assert kept_uploads(data_dir) == [synthetic_audio()]
 
+    @pytest.mark.parametrize("conversion", ["failed", "timed-out"])
+    def test_a_half_converted_copy_does_not_outlive_the_task(self, api, fake, data_dir, monkeypatch, conversion):
+        real_run = subprocess.run
+
+        def run(command, **options):
+            if not str(command[-1]).endswith("_converted.wav"):
+                return real_run(command, **options)
+            Path(command[-1]).write_bytes(b"half")
+            if conversion == "timed-out":
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            return subprocess.CompletedProcess(command, 1, "", "No space left on device")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        fake.examine = lambda audio: leftovers(data_dir)
+        fake.script = list(SCRIPT)
+        end = transcribe(api, "uid-half-converted", "voice.flac")[-1]
+
+        assert end["status_code"] == TaskStatus.COMPLETED
+        [while_transcribing] = fake.examined
+        assert [name for name in while_transcribing if name.endswith("_converted.wav")]
+        assert api.delete(f"/api/v1/history/{end['task_uuid']}").status_code == 200
+        assert (leftovers(data_dir), retained_files(data_dir)) == ([], [])
+
     def test_a_failing_step_does_not_stop_the_rest_or_change_the_result(self, api, fake, data_dir):
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)

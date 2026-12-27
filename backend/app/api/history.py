@@ -16,6 +16,7 @@ from app.repositories.correction_repository import CorrectionRepository
 from app.repositories.history_repository import HistoryRepository
 from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
+from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.runtime import run_mode
 from app.services import audio_store, correctability
 from app.schemas.schemas import (
@@ -218,7 +219,7 @@ def download_transcript(
 
 @router.delete("/{task_uuid}")
 def delete_history(task_uuid: str, db: Session = Depends(get_db)):
-    """刪除單筆歷史紀錄，連帶清掉結構化片段、校正紀錄、保留音檔，以及採用它的會議。
+    """刪除單筆歷史紀錄，連帶清掉結構化片段、校正紀錄、保留音檔與暫存音檔，以及採用它的會議。
 
     SQLite 預設不強制外鍵，所以片段與校正紀錄不能只靠 ON DELETE CASCADE，這裡明確刪除，會議的每一張表也是。都在
     同一個交易裡刪（刪任務紀錄時一起 commit）：任務紀錄刪不掉時，校正不會先不見（ADR 0007）。
@@ -234,6 +235,7 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="任務還沒結束，結束或取消之後才能刪除")
 
     audio_filename = log.audio_filename
+    uploads = TranscriptionLogRepository().uploads_of(db, cast(UUID, log.task_uuid))
     CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
     segment_repo.delete_for_task(db, task_uuid, commit=False)
     meeting_id = MeetingRepository.of_task(db, cast(UUID, log.task_uuid))
@@ -243,4 +245,6 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     organizer.stop(organizing)
     if audio_filename:
         audio_store.delete(audio_filename)
+    for upload in uploads:
+        audio_store.delete_temporary_files(upload)
     return {"success": True, "message": "已刪除此紀錄"}

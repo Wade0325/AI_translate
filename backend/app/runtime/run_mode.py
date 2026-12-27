@@ -66,7 +66,7 @@ class RunModeClosedError(RuntimeError):
 
 
 _current: Optional[RunMode] = None
-_closed = False
+_closing = threading.Event()
 _lock = threading.Lock()
 
 
@@ -75,29 +75,37 @@ def get() -> RunMode:
     if _current is None:
         with _lock:
             if _current is None:
-                if _closed:
-                    raise RunModeClosedError("執行模式已經關閉：應用程式正在關閉")
+                raise_if_closing()
                 _current = select()
     return _current
 
 
 def use(mode: Optional[RunMode]) -> Optional[RunMode]:
-    global _current, _closed
+    global _current
     with _lock:
         previous, _current = _current, mode
-        _closed = False
+        _closing.clear()
     return previous
 
 
 def close() -> None:
-    global _current, _closed
+    global _current
+    _closing.set()
     with _lock:
         mode = _current
     if mode is not None:
         mode.close()
     with _lock:
         _current = None
-        _closed = True
+
+
+def wait(seconds: float) -> None:
+    if _closing.wait(seconds):
+        raise RunModeClosedError("執行模式已經關閉：應用程式正在關閉")
+
+
+def raise_if_closing() -> None:
+    wait(0)
 
 
 def publish_status(

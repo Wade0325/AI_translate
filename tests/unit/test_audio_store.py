@@ -1,9 +1,13 @@
+import errno
 import os
+import shutil
 import time
+from pathlib import Path
 
 import pytest
 
 from app.services import audio_store
+from tests.support.open_files import open_elsewhere
 
 TASK_UUID = "3f2a1b4c-0000-4000-8000-000000000001"
 
@@ -52,6 +56,29 @@ class TestRetain:
 
     def test_missing_source_returns_none(self, store, tmp_path):
         assert audio_store.retain(tmp_path / "gone.m4a", TASK_UUID) is None
+
+    def test_a_recording_copied_only_halfway_is_not_retained(self, store, upload, tmp_path, monkeypatch):
+        def disk_full(_source, dest, **_options):
+            Path(dest).write_bytes(b"audio")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(shutil, "copyfile", disk_full)
+        with open_elsewhere(upload):
+            assert audio_store.retain(upload, TASK_UUID) is None
+
+        assert upload.read_bytes() == b"audio-bytes"
+        assert [path.name for path in tmp_path.iterdir()] == ["uploads"]
+
+    def test_a_recording_another_recovery_just_retained_is_left_alone(self, store, upload, tmp_path, monkeypatch):
+        replace = os.replace
+
+        def moved_by_the_other_one_first(source, dest):
+            replace(source, dest)
+            replace(source, dest)
+
+        monkeypatch.setattr(os, "replace", moved_by_the_other_one_first)
+        assert audio_store.retain(upload, TASK_UUID) is None
+        assert (tmp_path / f"{TASK_UUID}.m4a").read_bytes() == b"audio-bytes"
 
 
 class TestRetainSourceGuard:

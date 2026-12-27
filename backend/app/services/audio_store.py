@@ -26,6 +26,7 @@ def enabled() -> bool:
 def retain(source: Path, task_uuid) -> Optional[str]:
     """未啟用或失敗時回傳 None。
     開著卻回 None 時，來源檔還在原處：呼叫端不能把它當成可以刪的副本。
+    保留成功時來源也可能還在（搬不動、改用複製），由呼叫端刪。
     """
     settings = get_settings()
     if not enabled():
@@ -44,12 +45,24 @@ def retain(source: Path, task_uuid) -> Optional[str]:
         if not in_store and not is_within(source, settings.temp_uploads_path):
             logger.warning(f"音檔保留略過：來源不在 temp_uploads 內，不搬移 {source}")
             return None
-        shutil.move(str(source), str(dest))
+        _move_or_copy(source, dest)
         logger.info(f"已保留原始音檔: {dest.name}")
         return dest.name
     except Exception as e:
         logger.warning(f"音檔保留失敗 ({source}): {e}")
         return None
+
+
+def _move_or_copy(source: Path, dest: Path) -> None:
+    try:
+        os.replace(source, dest)
+    except OSError:  # 在另一個磁碟，或在 Windows 上正被別的程式開著
+        try:
+            shutil.copy2(source, dest)
+        except BaseException:
+            if source.exists():  # 不見了，就是另一個「恢復」剛搬走，dest 是它保留好的
+                dest.unlink(missing_ok=True)
+            raise
 
 
 def resolve(filename: Optional[str]) -> Optional[Path]:
@@ -101,6 +114,26 @@ def discard_upload(filename: str, base_dir: Optional[Path] = None) -> None:
         logger.warning(f"刪除上傳檔失敗 ({filename}): {e}")
 
 
+def _derived_from(upload: str, name: str) -> bool:
+    """轉錄時寫進暫存區的檔案，檔名都是上傳檔隨機的主檔名再接 ``_`` 或 ``.``。"""
+    stem = Path(upload).stem
+    return name != upload and name.startswith((f"{stem}_", f"{stem}."))
+
+
+def delete_temporary_files(upload: str, *, keep_upload: bool = False) -> None:
+    for path in _files_in(get_settings().temp_uploads_path):
+        if _derived_from(upload, path.name) or (path.name == upload and not keep_upload):
+            _delete_temporary(path)
+
+
+def _delete_temporary(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+        logger.info(f"已刪除暫存音檔: {path.name}")
+    except OSError as e:
+        logger.warning(f"暫存音檔刪不掉，留給下次啟動 ({path.name}): {e}")
+
+
 @dataclass(frozen=True)
 class Usage:
     file_count: int
@@ -113,11 +146,14 @@ class Deleted:
     failed: int
 
 
-def _stored_files() -> list[Path]:
-    directory = store_path()
+def _files_in(directory: Path) -> list[Path]:
     if not directory.is_dir():
         return []
     return [path for path in directory.iterdir() if path.is_file()]
+
+
+def _stored_files() -> list[Path]:
+    return _files_in(store_path())
 
 
 def usage() -> Usage:
@@ -163,17 +199,24 @@ def purge_expired() -> int:
     return removed
 
 
+def purge_unused_uploads(in_use: Collection[str]) -> None:
+    """只能在沒有任何轉錄在跑的時候用。"""
+    for path in _files_in(get_settings().temp_uploads_path):
+        if path.name not in in_use:
+            _delete_temporary(path)
+
+
 def purge_stale_uploads(in_use: Collection[str] = ()) -> int:
     settings = get_settings()
-    directory = settings.temp_uploads_path
     hours = settings.temp_uploads_max_age_hours
-    if not directory.is_dir() or hours <= 0:
+    if hours <= 0:
         return 0
     cutoff = time.time() - hours * 3600
     removed = 0
-    for path in directory.iterdir():
+    for path in _files_in(settings.temp_uploads_path):
+        used = path.name in in_use or any(_derived_from(upload, path.name) for upload in in_use)
         try:
-            if path.name not in in_use and path.is_file() and path.stat().st_mtime < cutoff:
+            if not used and path.stat().st_mtime < cutoff:
                 path.unlink()
                 removed += 1
         except OSError as e:

@@ -126,6 +126,7 @@ class TaskLifecycle:
         self._environment = environment
         self._started: Optional[dict] = None
         self._deleted = False
+        self._outcome_recorded = True
         self._records = TranscriptionLogRepository()
         self._notice: Optional[str] = None
         self._progress = ProgressAndCancel(self._report, self._cancel_requested, self._set_notice)
@@ -171,6 +172,10 @@ class TaskLifecycle:
     @property
     def duration(self) -> float:
         return self._duration
+
+    @property
+    def outcome_recorded(self) -> bool:
+        return self._outcome_recorded
 
     def queue(self, hand_over: Callable[[], None]) -> None:
         try:
@@ -228,6 +233,7 @@ class TaskLifecycle:
                 error = without_db_details(e)
                 logger.error(f"任務 {self._task_uuid} 無法更新任務紀錄: {error}")
                 outcome = _failed(describe(error), error)
+                self._outcome_recorded = False
             finally:
                 # Docker 模式的 gevent 丟 GreenletExit，不是 Exception
                 self._finish(db)
@@ -254,6 +260,7 @@ class TaskLifecycle:
                 raise TaskFailedError(result.error_code or ErrorCode.NO_TRANSCRIPT, result.text)
             return self._complete(db, result)
         except Exception as e:
+            self._outcome_recorded = not isinstance(e, SQLAlchemyError)
             return self._failed_attempt(db, e, usage=result)
 
     def _failed_attempt(self, db: Session, error: Exception,
@@ -359,8 +366,9 @@ class TaskLifecycle:
         status = self._records.current_status(db, self._task_uuid) if self._task.has_record else TaskStatus.QUEUED
         self._deleted = status is None
         retained = self._finish(db)
-        if self._task.has_record and self._input is not None and _is_upload(self._input):
-            logger.warning(f"任務 {self._task_uuid} 的上傳檔還在暫存區，下次啟動再收拾")
+        if (self._task.has_record and audio_store.enabled() and not retained
+                and self._input is not None and _is_upload(self._input)):
+            logger.warning(f"任務 {self._task_uuid} 的錄音沒有保留成，下次啟動再收拾")
             return
         if retained:
             audio_store.restart_retention(retained)
@@ -384,8 +392,8 @@ class TaskLifecycle:
         with best_effort("收掉排隊中的任務紀錄", self._task_uuid), SessionLocal() as db:
             withdrawn = self._records.withdraw_queued(db, self._task_uuid)
         if withdrawn and self._input is not None:
-            with best_effort("清理上傳檔", self._task_uuid):
-                _delete_upload(self._input)
+            with best_effort("清理暫存音檔", self._task_uuid):
+                audio_store.delete_temporary_files(self._input.name)
 
     def _fail(self, db: Session, error: Exception,
               usage: Optional[TranscriptionTaskResult] = None) -> _Outcome:
@@ -406,22 +414,28 @@ class TaskLifecycle:
 
     def _finish(self, db: Session) -> Optional[str]:
         retained = None
-        if self._input is not None and not self._deleted:
+        deleted = self._deleted
+        if self._input is not None and not deleted:
             with best_effort("保留音檔", self._task_uuid):
                 retained = audio_store.retain(self._input, self._task_uuid)
         if retained:
             with best_effort("記下保留音檔", self._task_uuid):
                 # 失敗的寫入可能讓 session 停在 pending rollback
                 db.rollback()
-                self._records.update_log(db, self._task_uuid, {"audio_filename": retained})
+                record = self._records.update_log(db, self._task_uuid, {"audio_filename": retained})
+                had_record = self._task.has_record or self._started is not None
+                deleted = had_record and record is None
+        if retained and deleted:
+            audio_store.delete(retained)
+            retained = None
 
-        if not retained and self._input is not None:
-            if audio_store.enabled() and not self._deleted:
+        if self._input is not None:
+            not_kept = audio_store.enabled() and not deleted and not retained
+            if not_kept:
                 logger.warning(
                     f"音檔沒保留成，上傳檔留在暫存區 (task={self._task_uuid}): {self._input}")
-            else:
-                with best_effort("清理上傳檔", self._task_uuid):
-                    _delete_upload(self._input)
+            with best_effort("清理暫存音檔", self._task_uuid):
+                audio_store.delete_temporary_files(self._input.name, keep_upload=not_kept)
         with best_effort("清除取消旗標", self._task_uuid), suppress(run_mode.RunModeClosedError):
             run_mode.get().clear_cancel(self._task_uuid)
         return retained
@@ -641,21 +655,16 @@ def _discount(service_tier: Optional[str]) -> Optional[float]:
 def _resolve_input(file_path: Optional[str], task_uuid: str) -> Optional[Path]:
     if not file_path:
         return None
-    path = Path(file_path)
+    # 升級時 data 會複製到新的資料夾，批次記的是舊資料夾的路徑，舊資料夾通常還在
+    path = get_settings().temp_uploads_path / Path(file_path).name
     if path.exists():
         return path
     retained = audio_store.resolve(f"{task_uuid}{path.suffix.lower()}")
     if retained:
         logger.info(f"輸入檔已不在 temp_uploads，改用保留的音檔: {retained.name}")
         return retained
-    return path
+    return Path(file_path)
 
 
 def _is_upload(path: Path) -> bool:
     return path.exists() and is_temp_upload(path)
-
-
-def _delete_upload(path: Path) -> None:
-    if _is_upload(path):
-        path.unlink()
-        logger.info(f"已清理上傳檔: {path.name}")

@@ -5,6 +5,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import fakeredis
 import pytest
@@ -256,20 +257,25 @@ def test_tasks_queued_across_an_api_restart_are_transcribed_once(
     fake.hold = threading.Event()
     uploads = data_dir / "temp_uploads"
     with api_client(test_engine) as api:
-        running = send_task(api, "uid-docker-ahead", "ahead.wav")
+        ahead = upload(api, "ahead.wav")
+        running = send_task(api, "uid-docker-ahead", filename=ahead)
         assert fake.started.wait(TIMEOUT)
         waiting, unwanted = upload(api, "waiting.wav"), upload(api, "unwanted.wav")
         queued = send_task(api, "uid-docker-waiting", filename=waiting)
         given_up = send_task(api, "uid-docker-unwanted", filename=unwanted)
-    (uploads / "abandoned.wav").write_bytes(b"")
+    in_use = sorted([ahead, f"{Path(ahead).stem}_speech_only.wav", waiting, unwanted])
+    assert leftovers(data_dir) == in_use
+    for name in ("abandoned.wav", "abandoned_speech_only.wav"):
+        (uploads / name).touch()
     two_days_ago = time.time() - 2 * 86400
-    for name in (waiting, unwanted, "abandoned.wav"):
-        os.utime(uploads / name, (two_days_ago, two_days_ago))
+    for path in uploads.iterdir():
+        os.utime(path, (two_days_ago, two_days_ago))
+    (uploads / "just-uploaded.wav").touch()
 
     main.end_unfinished_tasks()
     main.purge_stale_uploads()
 
-    assert not (uploads / "abandoned.wav").exists()
+    assert leftovers(data_dir) == [*in_use, "just-uploaded.wav"]
     with api_client(test_engine) as api:
         assert [record(api, task)["status"] for task in (running, queued)] == ["PROCESSING", "QUEUED"]
         assert api.delete(f"/api/v1/history/{given_up}").status_code == 409
@@ -309,13 +315,14 @@ def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_with
 
 @pytest.mark.usefixtures("google_key")
 def test_a_batch_runs_on_the_container_worker_and_a_queued_recovery_finds_it_completed(
-        api, fake, container_worker, docker_run_mode, db_session):
+        api, fake, container_worker, docker_run_mode, db_session, data_dir):
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     fake.script = [list(LINES)]
     poll = threading.Event()
     fake.poll_holds = [poll]
     name = "docker-batch.wav"
-    request = {"files": [{"filename": upload(api, name), "original_filename": name,
+    filename = upload(api, name)
+    request = {"files": [{"filename": filename, "original_filename": name,
                           "file_uid": name, **FILE_TIMES}],
                "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"}
 
@@ -324,6 +331,9 @@ def test_a_batch_runs_on_the_container_worker_and_a_queued_recovery_finds_it_com
         assert fake.polling.wait(TIMEOUT)
         assert listed(api, "batch-dispatched")["is_alive"] is True
         assert listed(api, "batch-dispatched")["recoverable"] is False
+        two_days_ago = time.time() - 2 * 86400
+        os.utime(data_dir / "temp_uploads" / filename, (two_days_ago, two_days_ago))
+        main.purge_stale_uploads()
         response = api.post("/api/v1/batch/batch-dispatched/recover", json={})
         assert response.status_code == 200, response.text
         poll.set()
@@ -337,3 +347,4 @@ def test_a_batch_runs_on_the_container_worker_and_a_queued_recovery_finds_it_com
     assert listed(api, "batch-dispatched")["status"] == "COMPLETED"
     assert record(api, ends[0]["task_uuid"])["status"] == TaskStatus.COMPLETED
     assert recorded_file_times(db_session, ends[0]["task_uuid"]) == FILE_TIMES
+    assert api.get(f"/api/v1/transcripts/{ends[0]['task_uuid']}/audio").content == synthetic_audio()

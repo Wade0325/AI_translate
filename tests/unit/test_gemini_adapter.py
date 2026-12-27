@@ -1,6 +1,7 @@
 import threading
 from contextlib import suppress
 
+import httpx
 import pytest
 from google.genai import types
 
@@ -12,8 +13,10 @@ from tests.support.fake_genai import (
     Blocked,
     FakeGenaiClient,
     Reply,
+    disconnected,
     invalid_argument,
     rate_limited,
+    server_error,
     unavailable,
 )
 
@@ -445,6 +448,17 @@ class TestErrors:
         with pytest.raises(GeminiPermanentError, match="API key not valid"):
             gemini.transcribe(audio, request(), PROGRESS)
 
+    @pytest.mark.parametrize("error", [disconnected(), server_error()], ids=["disconnected", "500"])
+    def test_a_lost_request_gemini_may_have_billed_is_not_transient(
+            self, gemini, genai, audio, tmp_path, error):
+        genai.replies = [error]
+        with pytest.raises(GeminiPermanentError):
+            gemini.transcribe(audio, request(), PROGRESS)
+
+        genai.failing["batches.create"] = error
+        with pytest.raises(GeminiPermanentError):
+            submit(gemini, tmp_path, ["轉錄 A"])
+
 
 def audio_file(tmp_path, name: str):
     path = tmp_path / name
@@ -526,6 +540,19 @@ class TestBatch:
         genai.failing[operation] = unavailable()
         with pytest.raises(GeminiTransientError):
             gemini.poll_batch(submit(gemini, tmp_path, ["轉錄 A"]))
+
+    @pytest.mark.parametrize("error", [
+        disconnected(), httpx.ConnectError("getaddrinfo failed"), httpx.ReadTimeout("timed out"),
+        server_error(), server_error(502, "BAD_GATEWAY"), server_error(504, "DEADLINE_EXCEEDED"),
+    ], ids=["disconnected", "no-network", "timeout", "500", "502", "504"])
+    def test_a_lost_poll_is_reported_as_transient(self, gemini, genai, tmp_path, error):
+        genai.batch_states = [error, "JOB_STATE_SUCCEEDED"]
+        name = submit(gemini, tmp_path, ["轉錄 A"])
+
+        with pytest.raises(GeminiTransientError):
+            gemini.poll_batch(name)
+
+        assert gemini.poll_batch(name).succeeded
 
     def test_release_deletes_the_uploaded_files(self, gemini, genai, tmp_path):
         gemini.poll_batch(submit(gemini, tmp_path, ["轉錄 A", "轉錄 B"]))

@@ -69,8 +69,11 @@ def end_interrupted_minutes() -> None:
 def purge_stale_uploads() -> None:
     try:
         with SessionLocal() as db:
-            unfinished = TranscriptionLogRepository().unfinished_single_tasks(db)
-        audio_store.purge_stale_uploads(in_use={name for _, name in unfinished if name})
+            in_use = TranscriptionLogRepository().uploads_in_use(db)
+        if get_settings().is_standalone:
+            audio_store.purge_unused_uploads(in_use)
+        else:
+            audio_store.purge_stale_uploads(in_use)
     except Exception as e:
         logger.warning(f"清理暫存上傳檔失敗: {without_db_details(e)}")
 
