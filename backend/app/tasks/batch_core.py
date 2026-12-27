@@ -516,7 +516,7 @@ class _Watch:
             lifecycle.progress.report(f"整理結果中 {file.request_index + 1}/{len(submitted)}")
             if _end_file(self._batch_id, lifecycle, outcome) is not None:
                 completed += 1
-            all_recorded &= lifecycle.recorded_as_is
+            all_recorded &= lifecycle.outcome_recorded
         if not all_recorded:
             run_mode.raise_if_closing()
             raise TaskDatabaseError("有檔案的結果沒有寫進任務紀錄")

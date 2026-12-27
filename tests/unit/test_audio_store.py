@@ -69,6 +69,17 @@ class TestRetain:
         assert upload.read_bytes() == b"audio-bytes"
         assert [path.name for path in tmp_path.iterdir()] == ["uploads"]
 
+    def test_a_recording_another_recovery_just_retained_is_left_alone(self, store, upload, tmp_path, monkeypatch):
+        replace = os.replace
+
+        def moved_by_the_other_one_first(source, dest):
+            replace(source, dest)
+            replace(source, dest)
+
+        monkeypatch.setattr(os, "replace", moved_by_the_other_one_first)
+        assert audio_store.retain(upload, TASK_UUID) is None
+        assert (tmp_path / f"{TASK_UUID}.m4a").read_bytes() == b"audio-bytes"
+
 
 class TestRetainSourceGuard:
     @pytest.fixture

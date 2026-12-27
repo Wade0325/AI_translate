@@ -60,7 +60,8 @@ def _move_or_copy(source: Path, dest: Path) -> None:
         try:
             shutil.copy2(source, dest)
         except BaseException:
-            dest.unlink(missing_ok=True)
+            if source.exists():  # 不見了，就是另一個「恢復」剛搬走，dest 是它保留好的
+                dest.unlink(missing_ok=True)
             raise
 
 
@@ -207,16 +208,15 @@ def purge_unused_uploads(in_use: Collection[str]) -> None:
 
 def purge_stale_uploads(in_use: Collection[str] = ()) -> int:
     settings = get_settings()
-    directory = settings.temp_uploads_path
     hours = settings.temp_uploads_max_age_hours
-    if not directory.is_dir() or hours <= 0:
+    if hours <= 0:
         return 0
     cutoff = time.time() - hours * 3600
     removed = 0
-    for path in directory.iterdir():
+    for path in _files_in(settings.temp_uploads_path):
         used = path.name in in_use or any(_derived_from(upload, path.name) for upload in in_use)
         try:
-            if not used and path.is_file() and path.stat().st_mtime < cutoff:
+            if not used and path.stat().st_mtime < cutoff:
                 path.unlink()
                 removed += 1
         except OSError as e:
