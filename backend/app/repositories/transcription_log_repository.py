@@ -87,13 +87,21 @@ class TranscriptionLogRepository:
         return [(row.task_uuid, row.upload_filename) for row in rows]
 
     def uploads_in_use(self, db: Session) -> Set[str]:
+        return self._uploads(db, TranscriptionLog.status.in_(UNFINISHED),
+                             BatchJob.status.is_distinct_from(BatchState.RETRIEVED))
+
+    def uploads_of(self, db: Session, task_uuid: uuid.UUID) -> Set[str]:
+        return self._uploads(db, TranscriptionLog.task_uuid == task_uuid)
+
+    @staticmethod
+    def _uploads(db: Session, *conditions: ColumnElement[bool]) -> Set[str]:
         """v0.1.0 送出的批次，上傳檔只記在 ``batch_files.file_path``。"""
         log, job, file = TranscriptionLog, BatchJob, BatchFile
         rows = db.execute(
             select(log.upload_filename, file.file_path)
             .outerjoin(file, file.task_uuid == log.task_uuid)
             .outerjoin(job, job.batch_id == log.batch_id)
-            .where(log.status.in_(UNFINISHED), job.status.is_distinct_from(BatchState.RETRIEVED)))
+            .where(*conditions))
         return {Path(name).name for row in rows for name in row if name}
 
     def current(self, db: Session) -> Current:

@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+import threading
 import uuid
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -27,7 +28,7 @@ from tests.support.open_files import open_elsewhere
 from tests.support.synthetic_audio import synthetic_audio
 from tests.support.synthetic_video import synthetic_video
 from tests.support.task_api import current_tasks, leftovers, listed, send_task, task_record, upload
-from tests.support.waiting import wait_until
+from tests.support.waiting import TIMEOUT, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
@@ -470,17 +471,25 @@ def test_files_of_a_batch_are_left_to_the_batch(api, settings, data_dir, left_be
     assert len(leftovers(data_dir)) == 1
 
 
-def batch_waiting_for_results(api, fake, batch_id: str) -> str:
+def submit_batch(api, fake, batch_id: str) -> None:
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     fake.script = [[(0.2, 1.5, 0, "おはよう。")]]
-    fake.batch_polls = [Restart()]
     response = api.post("/api/v1/tasks/batches", json={
         "batch_id": batch_id, "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
         "files": [{"filename": upload(api, "batch.flac"), "original_filename": "batch.flac", "file_uid": batch_id}]})
     assert response.status_code == 200, response.text
-    wait_until(lambda: listed(api, batch_id)["is_alive"] is False)
+
+
+def file_in(api, batch_id: str) -> str:
     [batch] = [batch for batch in current_tasks(api)["batches"] if batch["batch_id"] == batch_id]
     return batch["files"][0]["task_uuid"]
+
+
+def batch_waiting_for_results(api, fake, batch_id: str) -> str:
+    fake.batch_polls = [Restart()]
+    submit_batch(api, fake, batch_id)
+    wait_until(lambda: listed(api, batch_id)["is_alive"] is False)
+    return file_in(api, batch_id)
 
 
 @pytest.mark.usefixtures("google_key")
@@ -498,6 +507,40 @@ def test_a_batch_still_waiting_for_its_results_gets_them_and_keeps_its_recording
 
 
 @pytest.mark.usefixtures("google_key")
+@pytest.mark.parametrize("sent_by", ["this-version", "v0.1.0"])
+def test_deleting_the_record_of_a_file_waiting_for_its_result_deletes_its_recording(
+        api, settings, fake, data_dir, db_session, sent_by):
+    task = batch_waiting_for_results(api, fake, f"batch-deleted-{sent_by}")
+    [recording] = (data_dir / "temp_uploads").iterdir()
+    recording.with_name(f"{recording.stem}_converted.wav").touch()
+    if sent_by == "v0.1.0":
+        task_record(db_session, task).upload_filename = None
+        db_session.commit()
+
+    assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+    assert audio_files(data_dir) == set()
+
+
+@pytest.mark.usefixtures("google_key")
+def test_a_recording_that_could_not_be_deleted_with_its_record_is_not_retained_when_the_batch_ends(
+        api, settings, fake, data_dir):
+    results_are_ready = threading.Event()
+    fake.poll_holds = [results_are_ready]
+    submit_batch(api, fake, "batch-deleted-meanwhile")
+    assert fake.polling.wait(TIMEOUT)
+    [recording] = (data_dir / "temp_uploads").iterdir()
+    with open_elsewhere(recording):
+        assert api.delete(f"/api/v1/history/{file_in(api, 'batch-deleted-meanwhile')}").status_code == 200
+        results_are_ready.set()
+        wait_until(lambda: listed(api, "batch-deleted-meanwhile")["status"] == "COMPLETED")
+
+    assert audio_files(data_dir) == {recording.name}
+    start_again()
+    assert audio_files(data_dir) == set()
+
+
+@pytest.mark.usefixtures("google_key")
 def test_only_the_recordings_a_batch_can_still_get_results_for_are_kept(api, settings, fake, data_dir, db_session):
     tasks = {name: batch_waiting_for_results(api, fake, f"batch-{name}")
              for name in ("polling", "failed", "sent-by-v0.1.0", "removed", "record-deleted")}
@@ -506,7 +549,9 @@ def test_only_the_recordings_a_batch_can_still_get_results_for_are_kept(api, set
     task_record(db_session, tasks["sent-by-v0.1.0"]).upload_filename = None
     db_session.commit()
     assert api.post("/api/v1/batch/batch-removed/dismiss").status_code == 200
-    assert api.delete(f"/api/v1/history/{tasks['record-deleted']}").status_code == 200
+    with open_elsewhere(data_dir / "temp_uploads" / uploads["record-deleted"]):
+        assert api.delete(f"/api/v1/history/{tasks['record-deleted']}").status_code == 200
+    assert leftovers(data_dir) == sorted(uploads.values())
 
     start_again()
 

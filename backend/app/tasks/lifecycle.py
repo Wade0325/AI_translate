@@ -407,7 +407,8 @@ class TaskLifecycle:
 
     def _finish(self, db: Session) -> Optional[str]:
         retained = None
-        if self._input is not None and not self._deleted:
+        deleted = self._deleted
+        if self._input is not None and not deleted:
             with best_effort("保留音檔", self._task_uuid):
                 retained = audio_store.retain(self._input, self._task_uuid)
         if retained:
@@ -415,9 +416,14 @@ class TaskLifecycle:
                 # 失敗的寫入可能讓 session 停在 pending rollback
                 db.rollback()
                 self._records.update_log(db, self._task_uuid, {"audio_filename": retained})
+                had_record = self._task.has_record or self._started is not None
+                deleted = had_record and self._records.current_status(db, self._task_uuid) is None
+        if retained and deleted:
+            audio_store.delete(retained)
+            retained = None
 
         if self._input is not None:
-            not_kept = audio_store.enabled() and not self._deleted and not retained
+            not_kept = audio_store.enabled() and not deleted and not retained
             if not_kept:
                 logger.warning(
                     f"音檔沒保留成，上傳檔留在暫存區 (task={self._task_uuid}): {self._input}")
