@@ -6,7 +6,7 @@ import sys
 import textwrap
 import threading
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -130,8 +130,11 @@ class Server:
         assert response.status_code == 200, response.text
 
     def start_extracting(self, video: bytes) -> None:
-        with pytest.raises(httpx.ReadTimeout):
-            self.http.post("/upload", files={"file": ("clip.mp4", video, "video/mp4")}, timeout=httpx.Timeout(10, read=0.1))
+        def send() -> None:
+            with suppress(httpx.TransportError):  # 伺服器被結束時，網頁還在等這個請求
+                self.upload("clip.mp4", video)
+
+        threading.Thread(target=send, daemon=True).start()
 
     def wait_until_halfway(self, count: int) -> None:
         wait_until(lambda: len(list(self._signals.glob("halfway-*"))) == count)
