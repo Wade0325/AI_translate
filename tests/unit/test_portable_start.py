@@ -311,8 +311,9 @@ class TestMain:
 
         assert start.main(["8267"], root, run=_Calls(), serve=_Calls()) == 0
 
-        assert ("視窗出現「Uvicorn running on http://127.0.0.1:8267」之後，"
-                "用瀏覽器開啟 http://127.0.0.1:8267/?v=v0.2.1.400") in capsys.readouterr().out.splitlines()
+        out = capsys.readouterr().out
+        assert "視窗出現「Uvicorn running on」之後，用瀏覽器開啟 http://127.0.0.1:8267/?v=v0.2.1.400" in out.splitlines()
+        assert re.findall(r"http://127\.0\.0\.1\S*", out) == ["http://127.0.0.1:8267/?v=v0.2.1.400"]
 
     @pytest.mark.parametrize("version", [None, b"\r\n", b"\xff\xfe"], ids=["missing", "blank", "unreadable"])
     def test_unknown_version_does_not_stop_the_start(self, tmp_path, capsys, version):
@@ -892,3 +893,8 @@ class TestReadme:
         readme = self._readme()
         troubleshooting = readme[readme.index("疑難排解"):]
         assert "start.bat" in troubleshooting
+
+    def test_start_bat_address_is_the_one_in_the_window(self):
+        readme = self._readme()
+        assert "視窗出現「Uvicorn running on」之後" in readme
+        assert "http://127.0.0.1" not in readme

@@ -497,7 +497,7 @@ def _start(root: Path, port: int, run: Callable[..., int],
     write_url_file(root, url)
     print(f"正在啟動 {APP_NAME} 伺服器（port {port}）...")
     print("首次啟動需載入模型函式庫，可能需要一兩分鐘，請稍候。")
-    print(f"視窗出現「Uvicorn running on {url}」之後，用瀏覽器開啟 {page_url(root, url)}")
+    print(f"視窗出現「Uvicorn running on」之後，用瀏覽器開啟 {page_url(root, url)}")
     print(f"關閉此視窗即停止 {APP_NAME}。")
     print(flush=True)
     code = serve(root, port)

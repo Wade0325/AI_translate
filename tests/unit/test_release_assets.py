@@ -198,6 +198,7 @@ class TestKnownLimitations:
         assert RELATIVE_LINK.findall(text) == []
 
 
+CLOSE_OLD_TABS = "從舊版升級：先關掉瀏覽器裡還開著的 Mimiji 分頁，再啟動新版。"
 CHANGES = "## What's Changed\n* 改了一件事 by @someone in https://github.com/o/r/pull/1\n"
 
 
@@ -229,6 +230,15 @@ class TestReleaseNotes:
             notes = self._notes(stage)
             assert "\n## 回報問題\n" in notes
             assert "不要附私人錄音或轉錄內容" in notes
+
+    def test_every_stage_says_to_close_the_old_tabs_before_upgrading(self):
+        for stage in release_assets.STAGES:
+            notes = self._notes(stage)
+            assert CLOSE_OLD_TABS in notes[notes.index("## 下載"):notes.index("其他附件：")]
+
+    @pytest.mark.parametrize("readme", ["README.md", "tools/portable/README.txt"])
+    def test_readmes_say_it_too(self, readme):
+        assert CLOSE_OLD_TABS in (ROOT / readme).read_text(encoding="utf-8")
 
     def test_changes_go_last(self):
         notes = self._notes(changes=CHANGES)

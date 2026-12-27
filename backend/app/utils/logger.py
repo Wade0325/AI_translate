@@ -4,6 +4,7 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable, Optional, TextIO
+from urllib.parse import quote
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -181,6 +182,21 @@ def start_log_file(folder: Path) -> None:
 def stop_log_file() -> None:
     logging.getLogger(_SERVER_LOGGER).removeHandler(LOG_FILE)
     LOG_FILE.stop()
+
+
+def show_version_in_address(version: str) -> None:
+    """升級後打開不帶版本的網址，瀏覽器會拿出之前存的舊畫面（tools/launcher.cs 的 PageUrl）。"""
+    address = "%s://%s:%d"
+    page = f"{address}/?v={quote(version, safe='').replace('%', '%%')}"
+
+    def edit(record: logging.LogRecord) -> bool:
+        for field in ("msg", "color_message"):  # 印在主控台上的是 color_message
+            text = getattr(record, field, None)
+            if isinstance(text, str):
+                setattr(record, field, text.replace(address, page))
+        return True
+
+    logging.getLogger(_SERVER_LOGGER).addFilter(edit)
 
 
 def setup_logger(name: str = None) -> logging.Logger:

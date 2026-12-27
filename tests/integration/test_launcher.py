@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -498,6 +499,7 @@ class TestPageUrl:
         page_url = f"http://127.0.0.1:{_server_port(app)}/?v={version}"
         assert _opened(result.log) == [page_url]
         assert f"伺服器已就緒：{page_url}" in result.output.splitlines()
+        assert set(re.findall(r"http://127\.0\.0\.1\S*", result.output)) == {page_url}
 
     def test_address_file_keeps_the_format_older_launchers_read(self, app):
         first, output = app.start(server="serve")

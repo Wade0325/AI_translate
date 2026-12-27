@@ -65,15 +65,16 @@ Mimiji {VERSION} — Windows 免安裝版
 ----
 程式不會自己檢查或下載更新。目前的版本號在 Settings 頁的 About；
 新版本請到 https://github.com/Wade0325/AI_translate/releases 下載。
+從舊版升級：先關掉瀏覽器裡還開著的 Mimiji 分頁，再啟動新版。
 
 疑難排解
 --------
 - 防毒軟體攔下 Mimiji.exe 時，改雙擊同一個資料夾裡的 start.bat。
   它做的事和 Mimiji.exe 相同（第一次執行時下載執行環境，再啟動程式），
-  但不會自動開啟瀏覽器：視窗出現「Uvicorn running on http://127.0.0.1:8000」
-  之後，用瀏覽器開啟視窗裡帶著版本號的那個網址（後面有 ?v=）
+  但不會自動開啟瀏覽器：視窗出現「Uvicorn running on」之後，用瀏覽器開啟
+  它後面的網址
 - Mimiji.exe 與 start.bat 合起來同時只會跑一個：已經有一個在執行時，
   再開哪一個都不會啟動第二個，只會顯示（或打開）已經在跑的那個網址
 - 用 start.bat 時 8000 埠被占用：在這個資料夾開啟命令提示字元，執行
-  start.bat 8001（換成沒用到的埠），一樣開啟帶著版本號的那個網址
+  start.bat 8001（換成沒用到的埠），一樣開啟「Uvicorn running on」後面的網址
 - 用 Mimiji.exe 時 8000 埠被占用會自動改用其他埠，以視窗顯示的網址為準

@@ -177,6 +177,8 @@ def release_notes(tag: str, repo: str, readme: str, pins: ffmpeg_sources.Pins, *
 
 一般使用者只要下載 **`{package}`**：Windows 免安裝版，解壓縮後雙擊 `{portable_zip.PRODUCT}.exe`。系統需求與安裝步驟見 [README]({blob}/README.md#-安裝)。
 
+從舊版升級：先關掉瀏覽器裡還開著的 {portable_zip.PRODUCT} 分頁，再啟動新版。
+
 其他附件：
 
 - `{SUMS}`：每個附件的 SHA-256。要確認下載的檔案完整，在 PowerShell 執行 `Get-FileHash .\\{package}`，印出的 Hash 和 `{SUMS}` 裡同一個檔名的那一行相同就對了（不分大小寫）。

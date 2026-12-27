@@ -86,6 +86,8 @@ Mimiji 只發布 Windows 免安裝版：下載 zip、解壓縮就能用。本機
 
 > 所有資料（資料庫、模型權重）都在解壓資料夾的 `data\` 內；升級新版時把舊版 `data\` 複製過來即可保留紀錄。哪些是個人資料、怎麼清掉，見[資料與隱私](#-資料與隱私)。
 >
+> 從舊版升級：先關掉瀏覽器裡還開著的 Mimiji 分頁，再啟動新版。
+>
 > 程式不會自己檢查或下載更新。目前的版本號在 Settings 頁的 About 卡片，新版本請到 [Releases](https://github.com/Wade0325/AI_translate/releases) 下載；想在新版發布時收到通知，可以在 GitHub 上對這個專案按 **Watch**，選 **Custom** 裡的 **Releases**。
 
 ---

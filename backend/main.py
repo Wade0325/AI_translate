@@ -37,7 +37,7 @@ from app.repositories.transcription_log_repository import TranscriptionLogReposi
 from app.services import audio_store
 from app.tasks import batch_core, older_batches, transcribe_core
 from app.transcription.local import model_process
-from app.utils.logger import setup_logger, start_log_file, stop_log_file
+from app.utils.logger import setup_logger, show_version_in_address, start_log_file, stop_log_file
 
 logger = setup_logger(__name__)
 
@@ -244,6 +244,7 @@ if _static_path is not None:
     if _static_path.is_dir():
         app.mount("/", _SPAStaticFiles(directory=str(_static_path), html=True),
                   name="spa")
+        show_version_in_address(APP_VERSION)
         logger.info(f"前端靜態檔已掛載: {_static_path}")
     else:
         logger.warning(
