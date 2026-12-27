@@ -43,10 +43,11 @@ SERVER = textwrap.dedent("""
 
     import uvicorn
     from app.provider import registry
+    from app.provider.base import BatchStatus
     from app.runtime import keep_awake
     from app.transcription.local import asr, device_menu
     from app.transcription.local.device import gpu
-    from tests.support.fake_provider import FakeProvider
+    from tests.support.fake_provider import Fail, FakeProvider
     from tests.support.fake_system_power import FakeSystemPower
 
     power = FakeSystemPower()  # 不真的向 Windows 提出電源要求
@@ -66,6 +67,17 @@ SERVER = textwrap.dedent("""
     register("fake")
     register("cloud", queue="celery", supports_batch=True)
     register("in-parts", queue="celery", single_pass_seconds=4)
+
+    waiting = FakeProvider()
+    waiting.model_capabilities = replace(waiting.model_capabilities, queue="celery", supports_batch=True)
+    finished, released = signals.parent / "batch-finished", signals.parent / "uploads-released"
+    waiting.release = released.touch
+    if finished.exists():  # 和 Gemini 一樣，輪到時才讀傳上去的檔案
+        heard = Fail() if released.exists() else [(0.2, 1.5, 0, "おはよう。")]
+        waiting.submitted["fake-batches/1"] = (waiting._result(heard, "batch"),) * 2
+    else:
+        waiting.poll_batch = lambda name: halfway() or BatchStatus(state="JOB_STATE_RUNNING", done=False)
+    registry.register("waiting", waiting)
 
     def moss(wav, progress, device):
         halfway()
@@ -123,10 +135,11 @@ class Server:
             "provider": provider, "model": model, "source_lang": "ja"})
         assert response.status_code == 200, response.text
 
-    def submit_batch(self, name: str, content: bytes) -> None:
+    def submit_batch(self, recordings: dict[str, bytes], provider: str = "cloud") -> None:
         response = self.http.post("/tasks/batches", json={
-            "batch_id": f"batch-{name}", "provider": "cloud", "model": FAKE_MODEL, "source_lang": "ja",
-            "files": [{"filename": self.upload(name, content), "original_filename": name, "file_uid": f"uid-{name}"}]})
+            "batch_id": "batch", "provider": provider, "model": FAKE_MODEL, "source_lang": "ja",
+            "files": [{"filename": self.upload(name, content), "original_filename": name, "file_uid": f"uid-{name}"}
+                      for name, content in recordings.items()]})
         assert response.status_code == 200, response.text
 
     def start_extracting(self, video: bytes) -> None:
@@ -232,7 +245,7 @@ def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_del
     settings = {"RETAIN_AUDIO": str(kept), "TEMP_UPLOADS_MAX_AGE_HOURS": "0"}
     with serve(tmp_path, **settings) as server:
         transcribe_halfway(server, recordings)
-        server.submit_batch("batch.flac", recordings["batch.flac"])
+        server.submit_batch({"batch.flac": recordings["batch.flac"]})
         server.start_extracting(video.read_bytes())
         server.wait_until_halfway(len(HALFWAY) + 2)
         video.unlink()
@@ -252,6 +265,26 @@ def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_del
 
         assert server.http.delete("/local-data/retained-audio").status_code == 200
         assert audio_files(tmp_path) == set()
+
+
+@pytest.mark.parametrize("stop", [Server.kill, Server.close], ids=["killed", "closed"])
+def test_a_batch_gets_every_result_and_recording_after_the_app_was_stopped_while_waiting(tmp_path, stop):
+    recordings = recordings_for(["first.flac", "second.flac"])
+    with serve(tmp_path) as server:
+        server.http.post("/setting/models", json={"provider": "Google", "apiKeys": ["test-key"], "model": FAKE_MODEL})
+        server.submit_batch(recordings, provider="waiting")
+        server.wait_until_halfway(1)
+        stop(server)
+    (tmp_path / "batch-finished").touch()
+
+    with serve(tmp_path) as server:
+        [batch] = server.now()["batches"]
+        assert batch["recoverable"]
+        assert server.http.post("/batch/batch/recover", json={}).status_code == 200
+        wait_until(lambda: not server.now()["batches"])
+        assert endings(server) == dict.fromkeys(recordings, ("COMPLETED", None, None))
+        assert server.audio() == recordings
+        assert audio_files(tmp_path) == {f"{task['task_uuid']}.flac" for task in server.tasks()}
 
 
 def test_a_database_from_an_older_version_keeps_working(tmp_path):
