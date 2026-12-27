@@ -18,7 +18,13 @@ from app.repositories.correction_repository import Correction, CorrectionField, 
 from app.exceptions import TransientError
 from app.runtime import run_mode
 from app.tasks import batch_core
-from tests.support.db_faults import NOT_NULL, assert_logged_without, rejected_row, writes_fail
+from tests.support.db_faults import (
+    NOT_NULL,
+    assert_logged_without,
+    rejected_row,
+    result_unwritable,
+    writes_fail,
+)
 from tests.support.fake_provider import FAKE_MODEL, Fail, Restart
 from tests.support.older_batches import (
     SPANS,
@@ -650,8 +656,7 @@ def test_a_batch_with_a_result_missing_from_its_record_can_be_recovered(
     if entry == "recovery":
         batch_fake.batch_polls = [Restart()]
         submit_batch(api, in_process_run_mode, batch_id, names)
-    with writes_fail(test_engine, "transcription_logs", "UPDATE",
-                     when=f"NEW.original_filename = '{names[1]}' AND NEW.status <> 'PROCESSING'"):
+    with result_unwritable(test_engine, names[1]):
         messages = (run_batch(api, in_process_run_mode, batch_id, names) if entry == "run"
                     else recover(api, batch_id))
         wait_until(lambda: not listed(api, batch_id)["is_alive"])

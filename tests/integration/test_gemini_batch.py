@@ -9,7 +9,7 @@ from app.core.task_status import TaskStatus
 from app.runtime import run_mode
 from app.runtime.in_process import InProcessRunMode
 from app.tasks import batch_core
-from tests.support.db_faults import writes_fail
+from tests.support.db_faults import result_unwritable, writes_fail
 from tests.support.fake_genai import Reply, disconnected, invalid_argument, server_error, unavailable
 from tests.support.fake_provider import Restart
 from tests.support.run_modes import run_mode_with
@@ -108,11 +108,6 @@ def give_up(api: TestClient, mode: InProcessRunMode, genai, batch_id: str, names
     run_batch(api, mode, batch_id, names, **GEMINI)
     assert shown(api, batch_id) == ("FAILED", None, True)
     genai.batch_states = ["JOB_STATE_SUCCEEDED"]
-
-
-def result_unwritable(engine, name: str):
-    return writes_fail(engine, "transcription_logs", "UPDATE",
-                       when=f"NEW.original_filename = '{name}' AND NEW.status <> 'PROCESSING'")
 
 
 @contextmanager

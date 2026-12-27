@@ -393,7 +393,7 @@ class TaskLifecycle:
             withdrawn = self._records.withdraw_queued(db, self._task_uuid)
         if withdrawn and self._input is not None:
             with best_effort("清理暫存音檔", self._task_uuid):
-                audio_store.delete_upload(self._input.name)
+                audio_store.delete_temporary_files(self._input.name)
 
     def _fail(self, db: Session, error: Exception,
               usage: Optional[TranscriptionTaskResult] = None) -> _Outcome:
@@ -435,7 +435,7 @@ class TaskLifecycle:
                 logger.warning(
                     f"音檔沒保留成，上傳檔留在暫存區 (task={self._task_uuid}): {self._input}")
             with best_effort("清理暫存音檔", self._task_uuid):
-                audio_store.delete_upload(self._input.name, only_derived=not_kept)
+                audio_store.delete_temporary_files(self._input.name, keep_upload=not_kept)
         with best_effort("清除取消旗標", self._task_uuid), suppress(run_mode.RunModeClosedError):
             run_mode.get().clear_cancel(self._task_uuid)
         return retained

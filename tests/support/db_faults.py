@@ -40,6 +40,11 @@ def writes_fail(engine, table: str, statement: str, message: str = DISK_FULL,
         _change_schema(engine, f"DROP TRIGGER {trigger}")
 
 
+def result_unwritable(engine, name: str):
+    return writes_fail(engine, "transcription_logs", "UPDATE",
+                       when=f"NEW.original_filename = '{name}' AND NEW.status <> 'PROCESSING'")
+
+
 @contextmanager
 def reads_fail(engine, table: str):
     _change_schema(engine, f"ALTER TABLE {table} RENAME TO {table}_away")

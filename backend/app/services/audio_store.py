@@ -120,9 +120,9 @@ def _derived_from(upload: str, name: str) -> bool:
     return name != upload and name.startswith((f"{stem}_", f"{stem}."))
 
 
-def delete_upload(filename: str, *, only_derived: bool = False) -> None:
+def delete_temporary_files(upload: str, *, keep_upload: bool = False) -> None:
     for path in _files_in(get_settings().temp_uploads_path):
-        if _derived_from(filename, path.name) or (path.name == filename and not only_derived):
+        if _derived_from(upload, path.name) or (path.name == upload and not keep_upload):
             _delete_temporary(path)
 
 

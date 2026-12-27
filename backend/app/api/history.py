@@ -246,5 +246,5 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     if audio_filename:
         audio_store.delete(audio_filename)
     for upload in uploads:
-        audio_store.delete_upload(upload)
+        audio_store.delete_temporary_files(upload)
     return {"success": True, "message": "已刪除此紀錄"}
