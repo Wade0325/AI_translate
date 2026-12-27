@@ -1,4 +1,7 @@
 import os
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
 import httpx
@@ -126,3 +129,35 @@ class TestMissingFiles:
 
         assert response.status_code == 404
         assert "text/html" not in response.headers["content-type"]
+
+
+def test_content_types_do_not_follow_the_windows_registry(dist, tmp_path_factory):
+    (dist / "icon.png").write_bytes(b"\x89PNG")
+    (dist / "assets" / "index-AAAAAAAA.css").write_text("body {}", encoding="utf-8")
+    probe = textwrap.dedent("""
+        import mimetypes
+        for extension in (".html", ".js", ".css", ".svg", ".png"):
+            mimetypes.add_type("text/plain", extension)
+
+        from fastapi.testclient import TestClient
+        from main import app
+
+        client = TestClient(app, base_url="http://127.0.0.1:8000")
+        for path in ("/", "/assets/index-AAAAAAAA.js", "/assets/index-AAAAAAAA.css", "/icon.svg", "/icon.png"):
+            print("PROBE", path, client.get(path).headers["content-type"])
+    """)
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "APP_MODE": "standalone",
+           "AIT_DATA_DIR": str(tmp_path_factory.mktemp("data")), "AIT_STATIC_DIR": str(dist)}
+    env.pop("DATABASE_URL", None)
+    result = subprocess.run(
+        [sys.executable, "-c", probe], cwd=ROOT / "backend", capture_output=True,
+        text=True, encoding="utf-8", errors="replace", timeout=120, env=env)
+
+    assert result.returncode == 0, result.stderr
+    assert [line for line in result.stdout.splitlines() if line.startswith("PROBE ")] == [
+        "PROBE / text/html; charset=utf-8",
+        "PROBE /assets/index-AAAAAAAA.js text/javascript; charset=utf-8",
+        "PROBE /assets/index-AAAAAAAA.css text/css; charset=utf-8",
+        "PROBE /icon.svg image/svg+xml",
+        "PROBE /icon.png image/png",
+    ]
