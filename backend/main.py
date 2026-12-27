@@ -1,6 +1,6 @@
 import hashlib
 import os
-from mimetypes import guess_type
+from mimetypes import add_type, guess_type
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -238,6 +238,13 @@ class _SPAStaticFiles(StaticFiles):
             request_headers = Headers({"if-none-match": request_headers["if-none-match"]})
         return super().is_not_modified(response_headers, request_headers)
 
+
+# Windows 上 mimetypes 讀登錄檔：有的電腦把 .js 設成 text/plain，瀏覽器不執行，整個畫面空白（#380）
+add_type("text/html", ".html")
+add_type("text/javascript", ".js")
+add_type("text/css", ".css")
+add_type("image/svg+xml", ".svg")
+add_type("image/png", ".png")
 
 _static_path = get_settings().static_path
 if _static_path is not None:
