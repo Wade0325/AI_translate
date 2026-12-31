@@ -1418,6 +1418,64 @@ def test_a_batch_stopped_while_uploading_is_recorded_as_failed_at_startup(
     assert leftovers(data_dir) == []
 
 
+@pytest.mark.parametrize("stopped", [False, True], ids=["upload-failed", "upload-interrupted"])
+@pytest.mark.parametrize("retain_audio", [True, False], ids=["retain", "no-retain"])
+def test_startup_ends_an_unrecorded_upload_failure(
+        api, in_process_run_mode, batch_fake, test_engine, monkeypatch, data_dir, stopped, retain_audio):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "retain_audio", retain_audio)
+    batch_id = f"stranded-{stopped}-{retain_audio}"
+    names = [f"{batch_id}-a.wav", f"{batch_id}-b.wav"]
+    batch_fake.script = [list(LINES)]
+    batch_fake.upload_errors = [None, Restart() if stopped else RuntimeError("讀不到檔案")]
+    with result_unwritable(test_engine, names[1]):
+        if stopped:
+            stop_while_uploading(api, batch_id, names)
+            batch_core.end_stopped_uploads()
+        else:
+            run_batch(api, in_process_run_mode, batch_id, names)
+
+    entries = {item["original_filename"]: item for item in api.get(
+        "/api/v1/history", params={"keyword": batch_id}).json()["items"]}
+    first, second = (entries[name] for name in names)
+    assert shown(api, batch_id) == ("FAILED" if stopped else "COMPLETED", None, False)
+    assert second["status"] == TaskStatus.PROCESSING
+
+    batch_core.end_stopped_uploads()
+
+    task_uuid = second["task_uuid"]
+    saved = record(api, task_uuid)
+    assert (saved["status"], saved["error_code"]) == (TaskStatus.FAILED, ErrorCode.INTERRUPTED)
+    assert record(api, first["task_uuid"])["status"] == (TaskStatus.FAILED if stopped else TaskStatus.COMPLETED)
+    audio = api.get(f"/api/v1/transcripts/{task_uuid}/audio")
+    if retain_audio:
+        assert audio.content == synthetic_audio()
+    else:
+        assert audio.status_code == 404
+    assert leftovers(data_dir) == []
+    batch_core.end_stopped_uploads()
+    assert record(api, task_uuid)["completed_at"] == saved["completed_at"]
+
+
+def test_startup_leaves_an_unrecorded_upload_in_a_recoverable_batch(
+        api, in_process_run_mode, batch_fake, test_engine):
+    batch_id = "batch-recoverable-upload"
+    names = ["recoverable-a.wav", "recoverable-b.wav"]
+    batch_fake.upload_errors = [None, RuntimeError("讀不到檔案")]
+    batch_fake.script = [list(LINES)]
+    batch_fake.batch_outcome = "EXPIRED"
+    with result_unwritable(test_engine, names[1]):
+        messages = run_batch(api, in_process_run_mode, batch_id, names)
+    task_uuid = of_file(messages, names[1])[-1]["task_uuid"]
+    assert shown(api, batch_id) == ("FAILED", None, True)
+
+    batch_core.end_stopped_uploads()
+
+    assert shown(api, batch_id) == ("FAILED", None, True)
+    assert record(api, task_uuid)["status"] == TaskStatus.PROCESSING
+
+
 def test_a_batch_already_sent_is_left_for_recovery_at_startup(
         api, in_process_run_mode, batch_fake):
     batch_fake.script = [list(LINES)]

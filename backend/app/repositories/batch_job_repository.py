@@ -6,8 +6,8 @@ from sqlalchemy import and_, exists, or_
 from sqlalchemy.orm import Session
 
 from app.core.batch_state import ALLOWED_FROM, IN_PROGRESS, BatchState
-from app.core.task_status import TaskStatus
-from app.database.models import BatchFile, BatchJob
+from app.core.task_status import UNFINISHED, TaskStatus
+from app.database.models import BatchFile, BatchJob, TranscriptionLog
 from app.utils.identifiers import coerce_uuid
 
 
@@ -94,6 +94,23 @@ class BatchJobRepository:
         if commit:
             db.commit()
         return bool(updated)
+
+    def unfinished_uploads_in_ended_batches(self, db: Session) -> List[BatchFile]:
+        """只找沒送出的檔案。供應商那邊有批次的 FAILED 還能按「恢復」，先留給它。"""
+        return (
+            db.query(BatchFile)
+            .join(BatchJob, BatchJob.batch_id == BatchFile.batch_id)
+            .join(TranscriptionLog, TranscriptionLog.task_uuid == BatchFile.task_uuid)
+            .filter(
+                BatchFile.request_index.is_(None),
+                TranscriptionLog.status.in_(UNFINISHED),
+                or_(
+                    BatchJob.status.in_((BatchState.COMPLETED, BatchState.RETRIEVED)),
+                    and_(BatchJob.status == BatchState.FAILED, BatchJob.gemini_job_name.is_(None)),
+                ),
+            )
+            .all()
+        )
 
     def get_active_tasks(self, db: Session) -> List[BatchJob]:
         cutoff = datetime.now() - timedelta(hours=24)
