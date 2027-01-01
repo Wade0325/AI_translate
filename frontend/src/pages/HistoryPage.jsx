@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { useState, useEffect, useCallback } from "react"
+import { useState, useCallback, useRef } from "react"
 import { Card, Table, Button, Input, Select, Tag, Typography, Row, Col, Popconfirm, message, Space, Tooltip } from "antd"
 import {
     SearchOutlined,
@@ -18,6 +18,7 @@ import { FailureSummary } from "../components/FailureNotice"
 import { TailLossSummary } from "../components/TailLossNotice"
 import { failureOf } from "../utils/failure"
 import { correctionPath } from "../utils/correction"
+import { useSeen } from "../hooks/useCurrentTasks"
 import { TranscriptDownloadMenu } from "../components/transcript-download-menu"
 
 const { Text } = Typography
@@ -26,35 +27,33 @@ const UNDER_FILENAME = { display: "block", maxWidth: 250, marginLeft: 22, fontSi
 
 export default function HistoryPage() {
     const [historyData, setHistoryData] = useState([])
-    const [loading, setLoading] = useState(false)
+    const [loading, setLoading] = useState(true)
     const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 })
     const [searchKeyword, setSearchKeyword] = useState("")
     const [statusFilter, setStatusFilter] = useState(null)
     const [modeFilter, setModeFilter] = useState(null)
     const [stats, setStats] = useState({ total_tasks: 0, completed_tasks: 0, failed_tasks: 0, success_rate: 0, total_cost: 0, total_tokens: 0 })
 
-    const fetchHistory = useCallback(async (page = 1, pageSize = 10, overrides = {}) => {
-        setLoading(true)
-        const keyword = "keyword" in overrides ? overrides.keyword : searchKeyword
-        const status = "status" in overrides ? overrides.status : statusFilter
-        const mode = "mode" in overrides ? overrides.mode : modeFilter
+    const lastQuery = useRef({ page: 1, pageSize: 10 })
+
+    const readHistory = useCallback(async (query) => {
+        lastQuery.current = query
+        let data = null
         try {
-            const data = await api.history.list({
-                page,
-                pageSize,
-                keyword: keyword || undefined,
-                status: status || undefined,
-                mode: mode || undefined,
-            })
-            setHistoryData(data.items || [])
-            setPagination({ current: page, pageSize, total: data.total || 0 })
+            data = await api.history.list(query)
         } catch (error) {
             console.error("Error fetching history:", error)
-            setHistoryData([])
-        } finally {
-            setLoading(false)
         }
-    }, [searchKeyword, statusFilter, modeFilter])
+        if (query !== lastQuery.current) return
+        setLoading(false)
+        setHistoryData(data?.items || [])
+        if (data) setPagination({ current: query.page, pageSize: query.pageSize, total: data.total || 0 })
+    }, [])
+
+    const fetchHistory = (page, pageSize, overrides) => {
+        setLoading(true)
+        readHistory({ page, pageSize, keyword: searchKeyword, status: statusFilter, mode: modeFilter, ...overrides })
+    }
 
     const fetchStats = useCallback(async () => {
         try {
@@ -65,15 +64,10 @@ export default function HistoryPage() {
         }
     }, [])
 
-    useEffect(() => {
+    useSeen(useCallback(() => {
+        readHistory({ ...lastQuery.current })
         fetchStats()
-    }, [fetchStats])
-
-    // 下拉篩選改變時自動查詢；關鍵字只在按下搜尋 / Enter 時查詢，避免逐字打 API
-    useEffect(() => {
-        fetchHistory(1, pagination.pageSize)
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [statusFilter, modeFilter])
+    }, [readHistory, fetchStats]))
 
     const handleDelete = async (taskUuid) => {
         try {
@@ -314,7 +308,10 @@ export default function HistoryPage() {
                     <Select
                         placeholder="狀態"
                         value={statusFilter}
-                        onChange={setStatusFilter}
+                        onChange={(status) => {
+                            setStatusFilter(status)
+                            fetchHistory(1, pagination.pageSize, { status })
+                        }}
                         style={{ width: 120 }}
                         allowClear
                         options={Object.entries(STATUS_META).map(([value, { label }]) => ({ value, label }))}
@@ -322,7 +319,10 @@ export default function HistoryPage() {
                     <Select
                         placeholder="模式"
                         value={modeFilter}
-                        onChange={setModeFilter}
+                        onChange={(mode) => {
+                            setModeFilter(mode)
+                            fetchHistory(1, pagination.pageSize, { mode })
+                        }}
                         style={{ width: 120 }}
                         allowClear
                         options={[
@@ -336,15 +336,10 @@ export default function HistoryPage() {
                     <Button
                         icon={<ReloadOutlined />}
                         onClick={() => {
-                            // 篩選有值時，setState 會觸發 [statusFilter, modeFilter] effect 重新查詢；
-                            // 只有兩者皆空（effect 不會觸發）才需要自己補一次查詢，避免重複請求競態
-                            const filtersActive = statusFilter !== null || modeFilter !== null
                             setSearchKeyword("")
                             setStatusFilter(null)
                             setModeFilter(null)
-                            if (!filtersActive) {
-                                fetchHistory(1, pagination.pageSize, { keyword: "" })
-                            }
+                            fetchHistory(1, pagination.pageSize, { keyword: "", status: null, mode: null })
                             fetchStats()
                         }}
                     >

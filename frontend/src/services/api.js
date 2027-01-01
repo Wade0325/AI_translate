@@ -187,6 +187,10 @@ export const api = {
     current({ signal } = {}) {
       return request('/tasks', { signal });
     },
+    /** @returns {Promise<{ seen: number }>} */
+    seen() {
+      return request('/tasks/seen', { method: 'POST' });
+    },
   },
   /** @returns {Promise<Provider[]>} */
   providers() {

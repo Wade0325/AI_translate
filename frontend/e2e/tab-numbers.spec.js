@@ -1,7 +1,7 @@
 import { test, expect } from './support/test.js'
 import { currentTasks, reply, transcriptionMessages } from './support/backend.js'
 import { MEETING, transcript } from './support/correction.js'
-import { addAudio, addFiles, audioFile, showTab, startTranscription, tab, tabStrip, waitUntilDone } from './support/steps.js'
+import { addAudio, addFiles, audioFile, litTab, showTab, startTranscription, tab, tabStrip, waitUntilDone } from './support/steps.js'
 
 const TEXT = { PROCESSING: '轉錄中', QUEUED: '排隊中', FAILED: '顯示卡記憶體不足' }
 const task = (status_code, n) => ({
@@ -12,7 +12,9 @@ const task = (status_code, n) => ({
 })
 const tasks = (status_code, count) => Array.from({ length: count }, (_, i) => task(status_code, i))
 
-for (const path of ['/transcribe', '/tasks', '/settings', '/correction/task-1']) {
+for (const { path, finished = '已完成 4 個新的' } of [
+    { path: '/transcribe' }, { path: '/tasks' }, { path: '/history', finished: '已完成' }, { path: '/settings' }, { path: '/correction/task-1' },
+]) {
     test(`在 ${path} 看得到數字，重新整理之後一樣`, async ({ page, mockBackend }) => {
         await mockBackend({
             routes: {
@@ -25,7 +27,8 @@ for (const path of ['/transcribe', '/tasks', '/settings', '/correction/task-1'])
         await page.goto(path)
 
         for (let opened = 0; opened < 2; opened += 1) {
-            await expect(tabStrip(page).getByRole('link')).toHaveText(['加入檔案', '轉錄中 1・排隊中 3 失敗 2', '已完成 4 個新的', '設定'])
+            await expect(tabStrip(page).getByRole('link')).toHaveText(['加入檔案', '轉錄中 1・排隊中 3 失敗 2', finished, '設定'])
+            await expect(tabStrip(page).getByText('失敗 2')).toHaveCSS('background-color', 'rgb(196, 65, 79)')
             await page.reload()
         }
     })
@@ -116,6 +119,111 @@ test('一個檔案從加入到轉好，標籤上從頭到尾都是一個，不�
         '加入檔案｜轉錄中 1｜已完成',
         '加入檔案｜轉錄中｜已完成 1 個新的',
     ])
+})
+
+/** 假後端記得有幾個還沒看過，送來 POST /tasks/seen 才歸零 */
+function unseenOnServer(unseen, processing = []) {
+    const server = { unseen, processing }
+    return Object.assign(server, {
+        routes: {
+            'GET /tasks': () => currentTasks({ processing: server.processing, unseen_completed: server.unseen }),
+            'POST /tasks/seen': () => {
+                const seen = server.unseen
+                server.unseen = 0
+                return { seen }
+            },
+        },
+    })
+}
+
+test('轉好一個，「已完成」加一；打開清單就歸零，離開之後也不會再出現', async ({ page, mockBackend }) => {
+    const server = unseenOnServer(1)
+    await mockBackend({ routes: server.routes })
+    await page.clock.install()
+    await page.goto('/transcribe')
+    await expect(tab(page, '已完成')).toHaveText('已完成 1 個新的')
+    server.unseen = 2
+    await page.clock.fastForward(5000)
+    await expect(tab(page, '已完成')).toHaveText('已完成 2 個新的')
+    await page.clock.pauseAt(Date.now() + 60_000)
+
+    await tab(page, '已完成').click()
+    await expect(litTab(page)).toHaveText('已完成')
+    await expect.poll(() => server.unseen).toBe(0)
+    await tab(page, '設定').click()
+
+    await expect(litTab(page)).toHaveText('設定')
+    await expect(tab(page, '已完成')).toHaveText('已完成')
+})
+
+for (const { name, path } of [{ name: '校正頁', path: '/correction/task-1' }, { name: '結果頁', path: '/result' }]) {
+    test(`停在${name}時，轉好的還算沒看過`, async ({ page, mockBackend }) => {
+        const server = unseenOnServer(0)
+        const backend = await mockBackend({
+            routes: { ...server.routes, 'GET /transcripts/task-1': transcript('task-1', MEETING, { audio_available: false }) },
+        })
+        await page.clock.install()
+        await page.goto(path)
+        await expect(litTab(page)).toHaveText('已完成')
+
+        server.unseen = 1
+        await askTwice(page, backend)
+
+        await expect(litTab(page)).toHaveText('已完成 1 個新的')
+        expect(server.unseen).toBe(1)
+    })
+}
+
+test('停在「已完成」再切到別的網頁，這時轉好的還算沒看過；切回來之後歸零，標題回到原來的', async ({ page, mockBackend }) => {
+    const server = unseenOnServer(0, tasks('PROCESSING', 1))
+    await mockBackend({ routes: server.routes })
+    await page.clock.install()
+    await page.goto('/history')
+    await expect(page).toHaveTitle('轉錄中 1 - Mimiji')
+    await showTab(page, false)
+
+    Object.assign(server, { unseen: 1, processing: [] })
+    await page.clock.fastForward(10_000)
+    await expect(page).toHaveTitle('轉好了 - Mimiji')
+    await expect(tab(page, '已完成')).toHaveText('已完成 1 個新的')
+    await page.waitForTimeout(200)
+    expect(server.unseen).toBe(1)
+
+    await showTab(page, true)
+    await expect(page).toHaveTitle('Mimiji - 日文、中文語音轉錄與字幕')
+    await expect(tab(page, '已完成')).toHaveText('已完成')
+    await expect.poll(() => server.unseen).toBe(0)
+})
+
+test('記成看過還沒有回應時，不再送第二次', async ({ page, mockBackend }) => {
+    const backend = await mockBackend({
+        routes: { 'GET /tasks': currentTasks({ unseen_completed: 1 }), 'POST /tasks/seen': () => new Promise(() => {}) },
+    })
+    const timesMarked = () => backend.requests.filter((r) => r.path === '/tasks/seen').length
+    await page.clock.install()
+    await page.goto('/history')
+    await askTwice(page, backend)
+    const marked = timesMarked()
+    expect(marked).toBeGreaterThan(0)
+
+    await askTwice(page, backend)
+
+    expect(timesMarked()).toBe(marked)
+})
+
+test('在背景打開的「已完成」照樣讀清單，看到了才算看過', async ({ page, mockBackend }) => {
+    const server = unseenOnServer(1)
+    const backend = await mockBackend({ routes: server.routes })
+    await page.addInitScript(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }))
+    await page.goto('/history')
+    await expect.poll(() => backend.requests.some((r) => r.path === '/history')).toBe(true)
+    await expect(tab(page, '已完成')).toHaveText('已完成 1 個新的')
+    expect(server.unseen).toBe(1)
+
+    await showTab(page, true)
+
+    await expect(tab(page, '已完成')).toHaveText('已完成')
+    await expect.poll(() => server.unseen).toBe(0)
 })
 
 test('上傳被拒的檔案算在「加入檔案」，不算失敗', async ({ page, mockBackend }) => {

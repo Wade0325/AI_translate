@@ -1,5 +1,5 @@
 import { test, expect, download } from './support/test.js'
-import { TRANSCRIPTS, reply } from './support/backend.js'
+import { TRANSCRIPTS, currentTasks, reply } from './support/backend.js'
 import { openPage } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
@@ -33,6 +33,9 @@ const HISTORY_ROUTES = {
 
 const recordRow = (page, filename) => page.getByRole('row', { name: filename })
 
+const pageOf = (items, fields) => ({ items, total: items.length, page: 1, page_size: 10, total_pages: 1, ...fields })
+const listRequests = (backend) => backend.requests.filter((r) => r.method === 'GET' && r.path === '/history')
+
 async function openDownloadMenu(page, filename) {
     await recordRow(page, filename).getByRole('button', { name: 'download' }).hover()
 }
@@ -54,6 +57,96 @@ test('列出任務紀錄，從已完成的那一列下載 SRT', async ({ page, m
     await openDownloadMenu(page, 'meeting.wav')
     expect(await download(page, () => page.getByRole('menuitem', { name: 'SRT' }).click()))
         .toEqual({ filename: 'meeting.srt', text: TRANSCRIPTS.srt })
+})
+
+test('打開清單時先記成看過，記完才讀清單：反過來的話，中間轉好的會算看過，清單上卻沒有', async ({ page, mockBackend }) => {
+    let readBeforeSeen = null
+    const backend = await mockBackend({
+        routes: {
+            ...HISTORY_ROUTES,
+            'POST /tasks/seen': async () => {
+                await new Promise((resolve) => setTimeout(resolve, 300))
+                readBeforeSeen ??= listRequests(backend).length
+                return { seen: 1 }
+            },
+        },
+    })
+    await openPage(page, PAGES.history)
+
+    await expect(recordRow(page, 'meeting.wav')).toBeVisible()
+    expect(readBeforeSeen).toBe(0)
+})
+
+test('停在清單上又有轉好的：用上一次查詢的條件重讀，不跳回第一頁；打了還沒按搜尋的字不算', async ({ page, mockBackend }) => {
+    let unseen = 0
+    let items = RECORDS
+    const backend = await mockBackend({
+        routes: {
+            ...HISTORY_ROUTES,
+            'GET /tasks': () => currentTasks({ unseen_completed: unseen }),
+            'POST /tasks/seen': () => {
+                const seen = unseen
+                unseen = 0
+                return { seen }
+            },
+            'GET /history': ({ query }) => pageOf(items, { total: 25, page: Number(query.page), total_pages: 3 }),
+            'GET /history/stats': () => ({ ...HISTORY_ROUTES['GET /history/stats'], completed_tasks: items.length - 1 }),
+        },
+    })
+    await page.clock.install()
+    await openPage(page, PAGES.history)
+    const keyword = page.getByPlaceholder('搜尋檔案名稱...')
+    await keyword.fill('會議')
+    await page.getByRole('button', { name: '搜尋' }).click()
+    await page.getByRole('listitem', { name: '2', exact: true }).click()
+    await expect.poll(() => listRequests(backend).at(-1).query).toEqual({ page: '2', page_size: '10', keyword: '會議' })
+    await keyword.fill('會議 還沒按搜尋')
+
+    items = [{ ...RECORDS[0], task_uuid: 'task-9', original_filename: 'just_finished.wav' }, ...RECORDS]
+    unseen = 1
+    await page.clock.fastForward(5000)
+
+    await expect(recordRow(page, 'just_finished.wav')).toBeVisible()
+    await expect(page.getByText('2 完成 / 1 失敗')).toBeVisible()
+    expect(listRequests(backend).at(-1).query).toEqual({ page: '2', page_size: '10', keyword: '會議' })
+    await expect(page.locator('.ant-pagination-item-active')).toHaveText('2')
+    await expect(keyword).toHaveValue('會議 還沒按搜尋')
+})
+
+test('晚到的舊清單不會蓋掉新的', async ({ page, mockBackend }) => {
+    let answerFirst
+    const firstAnswered = new Promise((resolve) => { answerFirst = resolve })
+    await mockBackend({
+        routes: {
+            ...HISTORY_ROUTES,
+            'GET /history': async ({ query }) => {
+                if (query.keyword) return pageOf([RECORDS[1]])
+                await firstAnswered
+                return pageOf([RECORDS[0]])
+            },
+        },
+    })
+    await openPage(page, PAGES.history)
+    await page.getByPlaceholder('搜尋檔案名稱...').fill('interview')
+    await page.getByRole('button', { name: '搜尋' }).click()
+    await expect(recordRow(page, 'interview.mp3')).toBeVisible()
+
+    const late = page.waitForResponse((response) => response.url().includes('/api/v1/history?') && !response.url().includes('keyword'))
+    answerFirst()
+    await late
+    await page.waitForTimeout(200)
+
+    await expect(recordRow(page, 'interview.mp3')).toBeVisible()
+    await expect(recordRow(page, 'meeting.wav')).toHaveCount(0)
+})
+
+test('記成看過失敗時照樣讀得到清單', async ({ page, mockBackend }) => {
+    await mockBackend({
+        routes: { ...HISTORY_ROUTES, 'POST /tasks/seen': reply(500, { detail: 'Internal Server Error' }) },
+    })
+    await openPage(page, PAGES.history)
+
+    await expect(recordRow(page, 'meeting.wav')).toBeVisible()
 })
 
 test('有校正的任務：下載選單分成校正後版本與原始轉錄，原始轉錄的檔名多一段 .original（#346）', async ({ page, mockBackend }) => {

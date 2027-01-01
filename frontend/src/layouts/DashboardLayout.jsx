@@ -19,7 +19,7 @@ export function DashboardLayout() {
         <Layout style={{ minHeight: '100vh' }}>
             {/* 50 高過表格裡固定的欄，低過選單與對話框（antd：1000 起） */}
             <div style={{ position: 'sticky', top: 0, zIndex: 50 }}>
-                <TabStrip lit={PAGES[page?.tab]} />
+                <TabStrip page={page} />
                 <VersionNotice />
             </div>
             {page && !page.tab && (

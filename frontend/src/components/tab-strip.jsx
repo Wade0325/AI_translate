@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react"
 import { Link, NavigationType, useLocation, useNavigationType } from "react-router-dom"
 import { TopNotice } from "@/components/TopNotice"
 import { PAGES } from "@/constants/pages"
+import { useShown } from "@/hooks/useCurrentTasks"
 import { usePageTitle } from "@/hooks/usePageTitle"
 import { useTabNumbers } from "@/hooks/useTabNumbers"
 import "./tab-strip.css"
@@ -24,13 +25,15 @@ function Tab({ page, lit, className = "", children = page.name }) {
     )
 }
 
-export function TabStrip({ lit }) {
+export function TabStrip({ page }) {
+    const lit = PAGES[page?.tab]
     const strip = useRef(null)
     const { key } = useLocation()
     const wentBack = useNavigationType() === NavigationType.Pop
     const { numbers, unreachable } = useTabNumbers()
-    const { adding, running, queued, failed, unseen } = numbers
-    usePageTitle(numbers, unreachable)
+    const { adding, running, queued, failed } = numbers
+    const unseen = useShown() && page === PAGES.history ? 0 : numbers.unseen
+    usePageTitle({ ...numbers, unseen }, unreachable)
 
     useEffect(() => {
         const focused = document.activeElement
