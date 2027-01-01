@@ -1,5 +1,3 @@
-import { tabNumbers } from './tabNumbers';
-
 const TIMEOUT_MS = 10_000;
 
 /**
@@ -15,6 +13,13 @@ function waitMs(hidden, busy) {
   if (hidden) return busy ? 10_000 : null;
   return busy ? 1000 : 5000;
 }
+
+/** @param {CurrentTasks} tasks */
+const unfinished = ({ processing, queued, batches }) => (
+  processing.length + queued.length > 0
+  // 恢復中的批次，裡面的檔案可能都先記成失敗了
+  || batches.some((batch) => batch.is_alive !== false)
+);
 
 /**
  * @param {{
@@ -38,8 +43,7 @@ export function createCurrentTasksStore({ load, visibility, schedule = setTimeou
   function planNext() {
     if (asking || !listeners.size) return;
     cancel(timer);
-    const { running, queued } = tabNumbers([], 0, state.tasks);
-    const wait = waitMs(visibility.hidden(), sending || running + queued > 0);
+    const wait = waitMs(visibility.hidden(), sending || (state.tasks && unfinished(state.tasks)));
     timer = wait === null ? null : schedule(ask, wait);
   }
 

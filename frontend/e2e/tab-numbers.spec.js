@@ -262,6 +262,21 @@ test('切到別的網頁：還有沒結束的檔案就繼續問，都結束了�
     expect(timesAsked(backend)).toBe(asked + 1)
 })
 
+test('恢復中的批次，檔案都先記成失敗了；切到別的網頁照樣繼續問，轉好之後標題跟著變', async ({ page, mockBackend }) => {
+    const files = tasks('FAILED', 3).map((file) => ({ ...file, batch_id: 'batch-1' }))
+    let answer = currentTasks({ failed: files, batches: [{ batch_id: 'batch-1', is_alive: true, files }] })
+    await mockBackend({ routes: { 'GET /tasks': () => answer } })
+    await page.clock.install()
+    await page.goto('/settings')
+    await expect(page).toHaveTitle('失敗 3 - Mimiji')
+    await showTab(page, false)
+
+    answer = currentTasks({ unseen_completed: 3 })
+    await page.clock.fastForward(10_000)
+
+    await expect(page).toHaveTitle('轉好了 - Mimiji')
+})
+
 test('連不上時最上面寫出來，標籤上的數字留著；開了之後自己接上', async ({ page, mockBackend }) => {
     let answer = currentTasks({ queued: tasks('QUEUED', 2) })
     const backend = await mockBackend({ routes: { 'GET /tasks': () => answer } })

@@ -121,6 +121,22 @@ describe('現在的狀況：一直問伺服器（#422 決定 28、30）', () => 
     expect(asks).toHaveLength(3);
   });
 
+  it('看不到畫面時，還在跑的批次算還沒結束，裡面的檔案都記成失敗了也一樣；停住的批次不算', async () => {
+    const withBatch = (is_alive) => answer({ batches: [{ batch_id: 'b', is_alive, files: [{ status_code: 'FAILED' }] }] });
+    const { asks, answer: reply, timePasses, waiting, show } = setUp();
+    await reply(0, withBatch(true));
+    show(false);
+    await timePasses();
+    expect(asks).toHaveLength(2);
+
+    await reply(1, withBatch(null));
+    await timePasses();
+    expect(asks).toHaveLength(3);
+
+    await reply(2, withBatch(false));
+    expect(waiting()).toBe(0);
+  });
+
   it('看不到畫面時，這個瀏覽器還在上傳也算還沒結束', async () => {
     const { store, asks, answer: reply, timePasses, show } = setUp();
     await reply(0, DONE);
