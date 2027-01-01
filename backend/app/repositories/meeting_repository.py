@@ -35,10 +35,13 @@ class MeetingRepository:
         return db.scalar(select(MeetingFile.meeting_id).where(MeetingFile.task_uuid == task_uuid))
 
     @staticmethod
-    def of_tasks(db: Session, task_uuids: Collection[uuid.UUID]) -> Dict[uuid.UUID, bool]:
-        meetings = db.scalars(select(MeetingFile.meeting_id).where(MeetingFile.task_uuid.in_(task_uuids)).distinct())
-        return {meeting_id: set(MeetingRepository.task_uuids(db, meeting_id)) <= set(task_uuids)
-                for meeting_id in meetings.all()}
+    def of_tasks(db: Session, task_uuids: Collection[uuid.UUID]) -> List[uuid.UUID]:
+        return list(db.scalars(
+            select(MeetingFile.meeting_id).where(MeetingFile.task_uuid.in_(task_uuids)).distinct()))
+
+    @staticmethod
+    def has_other_files(db: Session, meeting_id: uuid.UUID, task_uuids: Collection[uuid.UUID]) -> bool:
+        return not set(MeetingRepository.task_uuids(db, meeting_id)) <= set(task_uuids)
 
     @staticmethod
     def task_uuids(db: Session, meeting_id: uuid.UUID) -> List[uuid.UUID]:

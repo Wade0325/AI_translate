@@ -600,6 +600,36 @@ def test_a_recording_that_was_playing_is_gone_once_another_record_is_deleted(api
     assert audio_files(data_dir) == set()
 
 
+class Clock:
+    now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_recordings_playing_in_several_tabs_are_waited_for_once_not_one_after_another(
+        api, settings, data_dir, left_behind, monkeypatch):
+    playing = [left_behind(), left_behind()]
+    another = left_behind()
+    start_again()
+    clock = Clock()
+    monkeypatch.setattr(audio_store, "time", clock)
+    waited = []
+    with ExitStack() as tabs:
+        for task in playing:
+            tabs.enter_context(open_elsewhere(data_dir / "audio_store" / f"{task}.wav", given_up_after=2))
+        for task in (*playing, another):
+            before = clock.now
+            assert api.delete(f"/api/v1/history/{task}").status_code == 200
+            waited.append(round(clock.now - before, 1))
+
+    assert waited == [2, 2, 2]
+    assert audio_files(data_dir) == {f"{task}.wav" for task in playing}
+
+
 def test_a_recording_retained_just_as_its_record_is_deleted_is_gone_too(
         api, settings, fake, data_dir, monkeypatch):
     fake.script = [[(0.2, 1.5, 0, "おはよう。")]]

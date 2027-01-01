@@ -22,8 +22,7 @@ def mark_for_deletion(db: Session, filenames: Iterable[Optional[str]]) -> None:
 def delete_marked(db: Session) -> None:
     try:
         names = _marked(db)
-        for name in names:
-            audio_store.delete(name)
+        audio_store.delete_together(names)
         gone = [name for name in names if audio_store.resolve(name) is None]
         db.execute(delete(AudioMarkedForDeletion).where(AudioMarkedForDeletion.audio_filename.in_(gone)))
         db.commit()

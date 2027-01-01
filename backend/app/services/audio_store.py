@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,11 +95,18 @@ RELEASED_WITHIN = 2.0
 """網頁放開錄音之後，伺服器把沒送完的讀完才關檔（實測 72 MB 約 0.2 秒），Windows 上這段時間刪不掉。"""
 
 
-def delete(filename: Optional[str]) -> bool:
+def delete_together(filenames: Iterable[str]) -> None:
+    give_up_at = time.monotonic() + RELEASED_WITHIN
+    for filename in filenames:
+        delete(filename, give_up_at=give_up_at)
+
+
+def delete(filename: Optional[str], *, give_up_at: Optional[float] = None) -> bool:
     path = resolve(filename)
     if path is None:
         return False
-    give_up_at = time.monotonic() + RELEASED_WITHIN
+    if give_up_at is None:
+        give_up_at = time.monotonic() + RELEASED_WITHIN
     while True:
         try:
             path.unlink(missing_ok=True)

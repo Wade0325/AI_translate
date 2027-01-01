@@ -39,12 +39,14 @@ def refusal_for_retained_audio(db: Session, task_uuids: Collection[uuid.UUID]) -
 def preview(db: Session, task_uuids: Collection[uuid.UUID]) -> DeletionResponse:
     logs = _logs(db, task_uuids)
     minutes, items = False, 0
-    for meeting_id, whole in MeetingRepository.of_tasks(db, task_uuids).items():
+    for meeting_id in MeetingRepository.of_tasks(db, task_uuids):
         shown = MeetingRepository.latest(db, meeting_id, status=MinutesStatus.COMPLETED)
-        if shown is not None and whole:
-            minutes = True
-        elif shown is not None:
+        if shown is None:
+            continue
+        if MeetingRepository.has_other_files(db, meeting_id, task_uuids):
             items += len(MeetingRepository.resting_only_on(db, cast(uuid.UUID, shown.id), task_uuids))
+        else:
+            minutes = True
     return DeletionResponse(
         retained_audio=sum(audio_store.resolve(cast(Optional[str], log.audio_filename)) is not None for log in logs),
         transcripts=sum(cast(str, log.status) == TaskStatus.COMPLETED for log in logs),
@@ -61,9 +63,10 @@ def delete(db: Session, task_uuids: Collection[uuid.UUID]) -> bool:
     audio_names = _audio_names(db, task_uuids)
     speaker_names = {task_uuid: CorrectionRepository.speaker_names(db, task_uuid) for task_uuid in task_uuids}
     organizing = []
-    for meeting_id, whole in MeetingRepository.of_tasks(db, task_uuids).items():
-        organizing += (MeetingRepository.delete(db, meeting_id) if whole
-                       else MeetingRepository.remove_files(db, meeting_id, task_uuids, speaker_names))
+    for meeting_id in MeetingRepository.of_tasks(db, task_uuids):
+        organizing += (MeetingRepository.remove_files(db, meeting_id, task_uuids, speaker_names)
+                       if MeetingRepository.has_other_files(db, meeting_id, task_uuids)
+                       else MeetingRepository.delete(db, meeting_id))
     found = False
     for task_uuid in task_uuids:
         CorrectionRepository.delete_for_task(db, task_uuid, commit=False)

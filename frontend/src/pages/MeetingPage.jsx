@@ -53,23 +53,23 @@ const STATUS_TEXT = {
     cancelled: "已取消",
 }
 
-const BUTTON_TEXT = {
-    waiting_for_files: "現在整理",
-    organizing: "取消",
-    failed: "再試一次",
-    cancelled: "整理",
+const BUTTONS = {
+    waiting_for_files: { text: "現在整理", action: "organize" },
+    organizing: { text: "取消", action: "cancel" },
+    failed: { text: "再試一次", action: "organize" },
+    cancelled: { text: "整理", action: "organize" },
 }
 
-function MeetingStatus({ meeting, organize, cancel }) {
+function MeetingStatus({ meeting, ...actions }) {
     const [sending, setSending] = useState(false)
     const [messageApi, messageHolder] = message.useMessage()
     const text = STATUS_TEXT[meeting.status]
     if (!text) return null
-    const button = BUTTON_TEXT[meeting.status]
+    const button = BUTTONS[meeting.status]
     const press = async () => {
         setSending(true)
         try {
-            await (meeting.status === "organizing" ? cancel() : organize())
+            await actions[button.action]()
         } catch {
             messageApi.error("沒有送出，請再試一次")
         } finally {
@@ -82,7 +82,7 @@ function MeetingStatus({ meeting, organize, cancel }) {
             {isUnfinished(meeting) && <Spin size="small" />}
             <span role="status">{text}</span>
             {meeting.status === "failed" && <span style={{ color: "#a8a8c8" }}>{failureReason(meeting.error_code)}</span>}
-            {button && <Button size="small" autoInsertSpace={false} loading={sending} onClick={press}>{button}</Button>}
+            {button && <Button size="small" autoInsertSpace={false} loading={sending} onClick={press}>{button.text}</Button>}
         </div>
     )
 }
