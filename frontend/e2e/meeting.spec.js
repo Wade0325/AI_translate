@@ -251,7 +251,8 @@ test('「現在整理」「取消」「整理」各送出自己的請求，畫�
     await expect(shownStatus(page)).toHaveText('整理中')
     await page.getByRole('button', { name: '取消' }).click()
     await expect(shownStatus(page)).toHaveText('已取消')
-    await page.getByRole('button', { name: '整理', exact: true }).click()
+    // antd 轉圈的圖示縮到看不見之後，可能還留在按鈕裡，按鈕的名稱就是「loading 整理」
+    await page.getByRole('button').filter({ hasText: /^整理$/ }).click()
     await expect(shownStatus(page)).toHaveText('整理中')
     expect(pressed).toEqual([
         '/meetings/meeting-1/organize', '/meetings/meeting-1/cancel', '/meetings/meeting-1/organize'])
