@@ -136,6 +136,12 @@ class TranscriptionLog(Base):
         return func.coalesce(cls.started_at, cls.request_timestamp)
 
 
+class AudioMarkedForDeletion(Base):
+    __tablename__ = 'audio_marked_for_deletion'
+
+    audio_filename = Column(String, primary_key=True)
+
+
 class TranscriptSegment(Base):
     __tablename__ = 'transcript_segments'
     __table_args__ = (

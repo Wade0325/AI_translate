@@ -18,7 +18,7 @@ from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.runtime import run_mode
-from app.services import audio_store, correctability
+from app.services import audio_store, correctability, retained_audio
 from app.schemas.schemas import (
     HistoryLogResponse,
     HistoryListResponse,
@@ -234,17 +234,18 @@ def delete_history(task_uuid: str, db: Session = Depends(get_db)):
             and run_mode.get().is_alive(str(log.task_uuid)) is not False):
         raise HTTPException(status_code=409, detail="任務還沒結束，結束或取消之後才能刪除")
 
-    audio_filename = log.audio_filename
+    audio_filename = cast(Optional[str], log.audio_filename)
     audio_names = TranscriptionLogRepository().audio_names_of(db, cast(UUID, log.task_uuid))
     CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
     segment_repo.delete_for_task(db, task_uuid, commit=False)
     meeting_id = MeetingRepository.of_task(db, cast(UUID, log.task_uuid))
     organizing = MeetingRepository.delete(db, meeting_id) if meeting_id is not None else []
+    if audio_filename:
+        retained_audio.mark_for_deletion(db, [audio_filename])
     if not history_repo.delete_log(db, task_uuid):
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
     organizer.stop(organizing)
-    if audio_filename:
-        audio_store.delete(audio_filename)
+    retained_audio.delete_marked(db)
     for name in audio_names:
         audio_store.delete_temporary_files(name)
     return {"success": True, "message": "已刪除此紀錄"}

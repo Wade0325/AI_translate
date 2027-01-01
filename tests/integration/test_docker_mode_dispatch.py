@@ -29,6 +29,7 @@ from app.tasks import heartbeat
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL, FakeProvider, Listen
 from tests.support.fake_redis import fake_redis_run_mode
+from tests.support.open_files import open_elsewhere
 from tests.support.run_modes import recording_broadcasts, run_mode_with, unreachable
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.task_api import (
@@ -236,6 +237,7 @@ def ended_as(api, task_uuid: str) -> tuple:
 
 def start_the_api() -> None:
     main.end_unfinished_tasks()
+    main.delete_marked_audio()
     audio_store.purge_expired()
     main.purge_stale_uploads()
 
@@ -462,6 +464,18 @@ def test_the_recording_of_a_task_cancelled_after_its_worker_was_killed_is_retain
     assert record(api, task)["status"] == TaskStatus.CANCELLED
     assert api.get(f"/api/v1/transcripts/{task}/audio").content == synthetic_audio()
     assert leftovers(data_dir) == []
+
+
+def test_a_recording_that_could_not_be_deleted_with_its_record_is_deleted_at_the_next_start(api, celery_app, data_dir):
+    tasks = deleted, other = [send_task(api, f"uid-docker-{name}") for name in ("deleted", "other")]
+    _purge(celery_app)
+    assert [cancel(api, task)["cancelled"] for task in tasks] == [True, True]
+    with open_elsewhere(data_dir / "audio_store" / f"{deleted}.wav"):
+        assert api.delete(f"/api/v1/history/{deleted}").status_code == 200
+
+    start_the_api()
+
+    assert [path.name for path in (data_dir / "audio_store").iterdir()] == [f"{other}.wav"]
 
 
 def test_an_api_restart_does_not_make_the_worker_miss_a_cancellation(api, fake, gpu_worker, data_dir):

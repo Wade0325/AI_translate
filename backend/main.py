@@ -34,7 +34,7 @@ from app.meetings import organizer
 from app.database.session import (
     init_db, SessionLocal, traceback_without_db_details, without_db_details)
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
-from app.services import audio_store
+from app.services import audio_store, retained_audio
 from app.tasks import batch_core, older_batches, transcribe_core
 from app.transcription.local import model_process
 from app.utils.logger import setup_logger, show_version_in_address, start_log_file, stop_log_file
@@ -61,6 +61,11 @@ def end_interrupted_minutes() -> None:
             logger.info(f"啟動清掃：{ended} 份沒有整理完的會議紀錄記成失敗")
     except Exception as e:
         logger.warning(f"啟動清掃沒有整理完的會議紀錄失敗: {without_db_details(e)}")
+
+
+def delete_marked_audio() -> None:
+    with SessionLocal() as db:
+        retained_audio.delete_marked(db)
 
 
 def purge_stale_uploads() -> None:
@@ -101,6 +106,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"替舊版送出的批次補列失敗: {without_db_details(e)}")
 
+    delete_marked_audio()
     try:
         audio_store.purge_expired()
     except Exception as e:

@@ -23,7 +23,7 @@ from app.core.task_status import TaskStatus
 from app.database.models import BatchJob, TranscriptionLog
 from app.services import audio_store
 from app.tasks import batch_core, transcribe_core
-from tests.support.db_faults import reads_fail, writes_fail
+from tests.support.db_faults import assert_logged_without, reads_fail, rejected_row, writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Restart
 from tests.support.open_files import open_elsewhere
 from tests.support.synthetic_audio import synthetic_audio
@@ -272,6 +272,36 @@ def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_del
         assert audio_files(tmp_path) == set()
 
 
+def test_a_recording_playing_while_its_record_is_deleted_is_gone_once_the_app_is_opened_again(tmp_path):
+    # 短的錄音一次就送完，伺服器馬上關掉檔案，就不算正在播放
+    recordings = {"played.wav": synthetic_audio(length=600), "other.wav": synthetic_audio()}
+    with serve(tmp_path) as server:
+        for name, content in recordings.items():
+            server.transcribe(name, content)
+        tasks = {task["original_filename"]: task["task_uuid"] for task in server.tasks()}
+        for task in tasks.values():
+            assert server.http.post(f"/tasks/{task}/cancel").status_code == 200
+        wait_until(lambda: server.audio() == recordings)
+        with server.http.stream("GET", f"/transcripts/{tasks['played.wav']}/audio"):
+            assert server.http.delete(f"/history/{tasks['played.wav']}").status_code == 200
+        server.close()
+
+    with serve(tmp_path) as server:
+        assert server.audio() == {"other.wav": recordings["other.wav"]}
+        assert audio_files(tmp_path) == {f"{tasks['other.wav']}.wav"}
+
+
+def test_opening_the_app_with_an_empty_database_deletes_no_retained_audio(tmp_path):
+    retained = {f"{uuid.uuid4()}.wav" for _ in range(3)}
+    (tmp_path / "audio_store").mkdir()
+    for name in retained:
+        (tmp_path / "audio_store" / name).write_bytes(synthetic_audio())
+
+    with serve(tmp_path) as server:
+        assert server.tasks() == []
+        assert audio_files(tmp_path) == retained
+
+
 def test_a_recording_that_cannot_be_moved_is_not_deleted_when_its_stopped_batch_is_ended(tmp_path):
     recordings = recordings_for(["batch.flac"])
     with serve(tmp_path) as server:
@@ -383,6 +413,7 @@ def left_behind(db_session, data_dir):
 
 def start_again() -> None:
     main.end_unfinished_tasks()
+    main.delete_marked_audio()
     audio_store.purge_expired()
     main.purge_stale_uploads()
     batch_core.end_stopped_uploads()
@@ -480,6 +511,91 @@ def test_a_task_is_ended_although_its_recording_is_open_in_another_program(
     start_again()
 
     assert audio_files(data_dir) == set()
+
+
+def delete_while_playing(api, data_dir, task: str) -> None:
+    with open_elsewhere(data_dir / "audio_store" / f"{task}.wav"):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+
+def test_a_recording_playing_when_its_record_is_deleted_is_gone_after_the_next_start_and_the_others_stay(
+        api, settings, data_dir, left_behind):
+    deleted, other, _without_audio = left_behind(), left_behind(), left_behind(TaskStatus.COMPLETED)
+    start_again()
+    delete_while_playing(api, data_dir, deleted)
+
+    start_again()
+
+    assert audio_files(data_dir) == {f"{other}.wav"}
+    assert api.get(f"/api/v1/transcripts/{other}/audio").content == other.encode()
+
+
+def test_a_recording_that_was_playing_is_gone_once_another_record_is_deleted(api, settings, data_dir, left_behind):
+    played, another = left_behind(), left_behind()
+    start_again()
+    delete_while_playing(api, data_dir, played)
+    assert audio_files(data_dir) == {f"{played}.wav", f"{another}.wav"}
+
+    assert api.delete(f"/api/v1/history/{another}").status_code == 200
+
+    assert audio_files(data_dir) == set()
+
+
+def test_a_recording_a_record_points_at_again_stays_until_that_record_is_deleted_too(
+        api, settings, data_dir, left_behind):
+    deleted = left_behind()
+    start_again()
+    delete_while_playing(api, data_dir, deleted)
+    again = left_behind(TaskStatus.COMPLETED, audio_filename=f"{deleted}.wav")
+
+    start_again()
+    assert api.get(f"/api/v1/transcripts/{again}/audio").content == deleted.encode()
+
+    assert api.delete(f"/api/v1/history/{again}").status_code == 200
+    assert audio_files(data_dir) == set()
+
+
+@pytest.mark.parametrize("unreadable", ["transcription_logs", "audio_marked_for_deletion"])
+def test_a_start_that_cannot_read_the_records_or_the_list_deletes_no_retained_audio(
+        api, settings, test_engine, data_dir, left_behind, unreadable):
+    deleted, other = left_behind(), left_behind()
+    start_again()
+    delete_while_playing(api, data_dir, deleted)
+    with reads_fail(test_engine, unreadable):
+        start_again()
+    assert audio_files(data_dir) == {f"{deleted}.wav", f"{other}.wav"}
+
+    start_again()
+
+    assert audio_files(data_dir) == {f"{other}.wav"}
+
+
+@pytest.mark.parametrize("table, statement", [
+    ("transcription_logs", "DELETE"), ("audio_marked_for_deletion", "INSERT")], ids=["record", "list"])
+def test_a_record_and_its_recording_both_stay_when_the_deletion_cannot_be_written(
+        api, settings, test_engine, left_behind, table, statement):
+    task = left_behind()
+    start_again()
+    with writes_fail(test_engine, table, statement):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 500
+
+    start_again()
+
+    assert ended_as(api, task) == INTERRUPTED
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == task.encode()
+
+
+def test_a_record_is_deleted_with_its_recording_although_the_list_cannot_be_updated_afterwards(
+        api, settings, test_engine, data_dir, left_behind, app_log):
+    task = left_behind()
+    start_again()
+    with writes_fail(test_engine, "audio_marked_for_deletion", "DELETE",
+                     rejected_row("audio_marked_for_deletion", f"{task}.wav")):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+    assert api.get(f"/api/v1/history/{task}").status_code == 404
+    assert audio_files(data_dir) == set()
+    assert_logged_without(app_log)
 
 
 def test_a_recording_that_cannot_be_deleted_is_logged_once(api, settings, data_dir, left_behind, app_log):
