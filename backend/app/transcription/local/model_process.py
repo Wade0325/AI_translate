@@ -37,10 +37,14 @@ Work = Callable[[J, "Child"], R]
 class Child:
     def __init__(self, send: Callable[[tuple], None]):
         self._send = send
-        self.progress = ProgressAndCancel(report=self._report, cancel_requested=lambda: False)
+        self.progress = ProgressAndCancel(report=self._report, cancel_requested=lambda: False,
+                                          transcribed_to=self._transcribed_to)
 
     def _report(self, text: str) -> None:
         self._send(("progress", text))
+
+    def _transcribed_to(self, seconds: float) -> None:
+        self._send(("transcribed_to", seconds))
 
     def loaded(self) -> None:
         """載入完才調：#404 量到一開始就調低、又有別的程式佔著效能核心時，光是 import 就卡 8～16 分鐘。"""
@@ -122,6 +126,8 @@ class ModelProcesses:
                 raise _ended_without_result(name, process.exitcode) from None
             if message[0] == "progress":
                 progress.report(message[1])
+            elif message[0] == "transcribed_to":
+                progress.transcribed_to(message[1])
             elif message[0] == "threads":
                 watch.threads = message[1]
             elif message[0] == "log":

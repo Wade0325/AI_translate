@@ -33,21 +33,21 @@ def three_threads(monkeypatch):
 
 
 def progress(reports: list | None = None, cancelled=lambda: False) -> ProgressAndCancel:
-    return ProgressAndCancel(report=(reports.append if reports is not None else lambda text: None),
-                             cancel_requested=cancelled)
+    heard = reports.append if reports is not None else lambda reported: None
+    return ProgressAndCancel(report=heard, cancel_requested=cancelled, transcribed_to=heard)
 
 
 def test_the_result_and_progress_come_back_in_order():
-    reports: list[str] = []
+    reports: list[str | float] = []
 
     result = model_process.run(
         fake_model_work.report_and_return,
-        {"reports": ["轉錄中 0/1 分鐘", "轉錄中 1/1 分鐘"],
+        {"reports": ["轉錄中 0/1 分鐘", 0.5, 42.25, "轉錄中 1/1 分鐘", 60.5],
          "result": {"segments": [{"Start": 0.5, "End": 2.0, "Speaker": 1, "Content": "おはよう。"}]}},
         progress(reports), name="MOSS")
 
     assert result == {"segments": [{"Start": 0.5, "End": 2.0, "Speaker": 1, "Content": "おはよう。"}]}
-    assert reports == ["轉錄中 0/1 分鐘", "轉錄中 1/1 分鐘"]
+    assert reports == ["轉錄中 0/1 分鐘", 0.5, 42.25, "轉錄中 1/1 分鐘", 60.5]
 
 
 @pytest.mark.parametrize("error, reason, code", [

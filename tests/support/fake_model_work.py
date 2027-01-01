@@ -27,8 +27,11 @@ def give_children_a_fake_torch(folder: Path, monkeypatch: Any) -> Path:
 
 
 def report_and_return(job: dict, child: Any) -> Any:
-    for text in job["reports"]:
-        child.progress.report(text)
+    for reported in job["reports"]:
+        if isinstance(reported, str):
+            child.progress.report(reported)
+        else:
+            child.progress.transcribed_to(reported)
     return job["result"]
 
 

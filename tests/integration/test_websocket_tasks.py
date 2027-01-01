@@ -181,7 +181,8 @@ def test_a_file_that_cannot_be_recorded_gets_a_fixed_message_and_the_log_leaves_
     assert_logged_without(app_log, name)
 
 
-SAME_AS_LISTED = ("status_text", "progress_notice", "error_code", "error_message")
+SAME_AS_LISTED = ("status_text", "progress_notice", "progress_seconds", "progress_total_seconds",
+                  "error_code", "error_message")
 
 
 def told(status: dict) -> dict:
@@ -191,7 +192,7 @@ def told(status: dict) -> dict:
 def test_a_task_reads_the_same_on_its_websocket_as_in_the_list(api, fake):
     fake.script = [list(LINES)] * 2
     first, second = fake.holds = [threading.Event(), threading.Event()]
-    fake.reports = ["轉到一半了"]
+    fake.reports = [2.0, "轉到一半了"]
     fake.notice = "可用的記憶體不夠"
     send_task(api, "uid-ahead", "ahead.wav")
     wait_until(lambda: len(fake.calls) == 1)
@@ -203,7 +204,7 @@ def test_a_task_reads_the_same_on_its_websocket_as_in_the_list(api, fake):
 
         first.set()
         running = receive_until_text(ws, fake.reports[-1])
-        assert running["progress_notice"] == fake.notice
+        assert (running["progress_notice"], running["progress_seconds"]) == (fake.notice, 2.0)
         assert told(current_tasks(api)["processing"][0]) == told(running)
         second.set()
 

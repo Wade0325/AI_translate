@@ -128,8 +128,11 @@ class TaskLifecycle:
         self._deleted = False
         self._outcome_recorded = True
         self._records = TranscriptionLogRepository()
+        self._status_text = ""
         self._notice: Optional[str] = None
-        self._progress = ProgressAndCancel(self._report, self._cancel_requested, self._set_notice)
+        self._transcribed_seconds: Optional[float] = None
+        self._progress = ProgressAndCancel(
+            self._report, self._cancel_requested, self._set_notice, self._transcribed_to)
 
     @classmethod
     def resume(cls, task_uuid: str, *, file_path: Optional[str],
@@ -441,10 +444,25 @@ class TaskLifecycle:
         return retained
 
     def _report(self, text: str) -> None:
+        self._status_text = text
         self._publish(text, TaskStatus.PROCESSING, notice=self._notice)
 
     def _set_notice(self, text: Optional[str]) -> None:
         self._notice = text
+
+    def _transcribed_to(self, seconds: float) -> None:
+        if self._duration <= 0:
+            return
+        seconds = min(seconds, self._duration)
+        before = self._transcribed_seconds
+        if before is not None and seconds <= before:
+            return
+        self._transcribed_seconds = seconds
+        if before is None or self._percent(seconds) > self._percent(before):
+            self._report(self._status_text)
+
+    def _percent(self, seconds: float) -> int:
+        return int(100 * seconds / self._duration)
 
     def _cancel_requested(self) -> bool:
         return run_mode.get().is_cancel_requested(self._task_uuid)
@@ -460,6 +478,8 @@ class TaskLifecycle:
             fields.update(failure.fields())
         if status == TaskStatus.PROCESSING:
             fields["progress_notice"] = notice
+            fields["progress_seconds"] = self._transcribed_seconds
+            fields["progress_total_seconds"] = None if self._transcribed_seconds is None else self._duration
         publish_status(
             task.client_id,
             self._task_uuid,

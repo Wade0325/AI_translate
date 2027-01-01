@@ -125,7 +125,8 @@ def _run_moss(wav_path: Path, progress: ProgressAndCancel, device: Device) -> Mo
         wav_path,
         device=device,
         stopping_criteria=_make_cancel_stopping_criteria(progress),
-        status_callback=progress.report)
+        status_callback=progress.report,
+        transcribed_to=progress.transcribed_to)
     progress.raise_if_cancelled()
     return output
 
@@ -143,7 +144,8 @@ def _moss_on_the_cpu(wav_path: Path, progress: ProgressAndCancel, device: Device
 def _moss_in_its_process(job: _MossJob, child: model_process.Child) -> MossOutput:
     from app.transcription.local import moss
 
-    return moss.transcribe(job.wav, device=job.device, status_callback=child.progress.report, loaded=child.loaded)
+    return moss.transcribe(job.wav, device=job.device, status_callback=child.progress.report,
+                           transcribed_to=child.progress.transcribed_to, loaded=child.loaded)
 
 
 LOW_MEMORY_NOTICE = "其他程式佔用了很多記憶體，轉錄可能很慢，關掉一些程式會快一點"
