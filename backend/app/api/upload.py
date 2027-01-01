@@ -21,9 +21,9 @@ settings = get_settings()
 TEMP_UPLOADS_DIR = settings.temp_uploads_path
 
 _EXTRACTION_FAILED = {
-    AudioExtraction.NO_AUDIO: "這個影片沒有聲音，沒有可以轉錄的內容",
-    AudioExtraction.FAILED: "沒辦法從這個影片抽出聲音：檔案可能損壞，或用了不支援的編碼。"
-                            "請確認影片能正常播放；一直失敗的話請回報問題",
+    AudioExtraction.NO_AUDIO: "這個檔案沒有聲音，沒有可以轉錄的內容",
+    AudioExtraction.FAILED: "讀不出這個檔案的聲音：檔案可能損壞，或用了不支援的編碼。"
+                            "請確認檔案能正常播放；一直失敗的話請回報問題",
 }
 
 
@@ -49,8 +49,8 @@ async def upload_file(
     上傳檔案到臨時目錄，供後續處理使用。
 
     收不收照 :func:`app.core.upload_formats.check_upload`（只看副檔名與大小）；不收時回 400，``detail``
-    是給使用者看的原因。影片（以及副檔名是音檔、裡面卻有影像的檔案）在這裡就抽出音訊，回傳的是
-    抽出的音訊（FLAC）的檔名，影片本身刪掉：之後的任務、保留音檔與供應商都只碰得到音訊（#258）。
+    是給使用者看的原因。清單沒有標 ``kept_as_is`` 的格式，以及裡面有影像的檔案，在這裡就轉成 FLAC，回傳的是
+    FLAC 的檔名，原檔刪掉：之後的任務、保留音檔與供應商都只碰得到音訊（#258、#416）。
 
     ``recorded_at`` 是檔案裡記的錄音時間，沒有就是 null。這時候還沒有任務紀錄可以記，由瀏覽器在送出任務時
     帶回來（#441）。
@@ -83,7 +83,7 @@ async def upload_file(
         await file.close()
 
     recorded_at = await run_in_threadpool(read_recorded_at, temp_file_path)
-    if checked.kind == "video" or await run_in_threadpool(has_video, temp_file_path):
+    if not checked.kept_as_is or await run_in_threadpool(has_video, temp_file_path):
         temp_file_path = await _audio_of(temp_file_path)
     return {"filename": temp_file_path.name, "recorded_at": recorded_at}
 
@@ -97,12 +97,12 @@ def _received_size(file: UploadFile) -> int:
     return size
 
 
-async def _audio_of(video: Path) -> Path:
+async def _audio_of(source: Path) -> Path:
     audio = resolve_upload_path(stored_name(f"audio{EXTRACTED_AUDIO_SUFFIX}"), TEMP_UPLOADS_DIR)
     try:
-        extraction = await run_in_threadpool(extract_audio, video, audio)
+        extraction = await run_in_threadpool(extract_audio, source, audio)
     finally:
-        video.unlink(missing_ok=True)
+        source.unlink(missing_ok=True)
     if extraction is not AudioExtraction.EXTRACTED:
         raise HTTPException(status_code=400, detail=_EXTRACTION_FAILED[extraction])
     return audio

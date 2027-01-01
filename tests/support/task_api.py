@@ -14,7 +14,7 @@ from app.repositories.transcription_log_repository import TranscriptionLogReposi
 from app.runtime import run_mode
 from tests.support.fake_provider import FAKE_MODEL
 from tests.support.synthetic_audio import VOICED, synthetic_audio
-from tests.support.synthetic_video import synthetic_video
+from tests.support.synthetic_video import synthetic_video, tagged_audio
 from tests.support.waiting import TIMEOUT, wait_until
 
 _reader = ThreadPoolExecutor(max_workers=4)
@@ -37,13 +37,17 @@ def ping(ws) -> None:
     ws.send_json({"type": "ping"})
 
 
+MADE_BY_FFMPEG = {".mp4": (synthetic_video, "video/mp4"), ".aac": (tagged_audio, "audio/aac")}
+
+
 def upload(api: TestClient, name: str = "voice.wav", voiced=VOICED,
            length: float | None = None) -> str:
-    if name.endswith(".mp4"):
-        assert length is None, "合成影片不補靜音"
+    suffix = Path(name).suffix
+    if suffix in MADE_BY_FFMPEG:
+        assert length is None, "ffmpeg 合成的檔案不補靜音"
+        make, content_type = MADE_BY_FFMPEG[suffix]
         with TemporaryDirectory() as folder:
-            content = synthetic_video(Path(folder) / "clip.mp4", voiced).read_bytes()
-        content_type = "video/mp4"
+            content = make(Path(folder) / f"clip{suffix}", voiced=voiced).read_bytes()
     else:
         fmt, content_type = ("FLAC", "audio/flac") if name.endswith(".flac") else ("WAV", "audio/wav")
         content = synthetic_audio(fmt, voiced, length)

@@ -17,14 +17,22 @@ class UploadFormat:
     extension: str
     label: str
     kind: Kind
+    kept_as_is: bool
+    """瀏覽器播得了、Gemini 收、長度也讀得準的才照原檔留著，其他的上傳時轉成 FLAC（#416）。"""
 
 
-def _formats(kind: Kind, *labels: str) -> Tuple[UploadFormat, ...]:
-    return tuple(UploadFormat(f".{label.lower()}", label, kind) for label in labels)
+_MORE_EXTENSIONS = {"AMR": (".awb",), "OGG": (".oga",), "3GP": (".3gpp",)}
+
+
+def _formats(kind: Kind, *labels: str, kept_as_is: bool = False) -> Tuple[UploadFormat, ...]:
+    return tuple(UploadFormat(extension, label, kind, kept_as_is)
+                 for label in labels
+                 for extension in (f".{label.lower()}", *_MORE_EXTENSIONS.get(label, ())))
 
 
 UPLOAD_FORMATS: Tuple[UploadFormat, ...] = (
-    *_formats("audio", "MP3", "WAV", "M4A", "FLAC"),
+    *_formats("audio", "MP3", "WAV", "M4A", "FLAC", kept_as_is=True),
+    *_formats("audio", "AAC", "AMR", "3GA", "OGG", "OPUS", "QTA"),
     *_formats("video", "MP4", "MOV", "MKV", "WebM", "AVI", "WMV", "M4V", "3GP", "MPG", "MPEG"),
 )
 
@@ -60,7 +68,7 @@ def limits() -> dict:
 
 
 def _labels(kind: Kind) -> str:
-    return "、".join(f.label for f in UPLOAD_FORMATS if f.kind == kind)
+    return "、".join(dict.fromkeys(f.label for f in UPLOAD_FORMATS if f.kind == kind))
 
 
 def _size_text(size: int) -> str:

@@ -491,16 +491,27 @@ test('上傳被拒絕時，檔案卡寫出伺服器說的原因（#24 門檻 4�
     await expect(notice.getByText(`錯誤碼 UPLOAD_FAILED · ${detail}`)).toBeVisible()
 })
 
-const SUPPORTED = '（音檔可以用 MP3、WAV、M4A、FLAC；影片可以用 MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG）'
+const AUDIO_FORMATS = 'MP3、WAV、M4A、FLAC、AAC、AMR、3GA、OGG、OPUS、QTA'
+const VIDEO_FORMATS = 'MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG'
+const SUPPORTED = `（音檔可以用 ${AUDIO_FORMATS}；影片可以用 ${VIDEO_FORMATS}）`
+
+async function dropFiles(page, files) {
+    const dropped = await page.evaluateHandle((items) => {
+        const transfer = new DataTransfer()
+        for (const { name, type } of items) transfer.items.add(new File(['錄音'], name, { type }))
+        return transfer
+    }, files)
+    await page.locator('.ant-upload-drag .ant-upload-btn').dispatchEvent('drop', { dataTransfer: dropped })
+}
 
 test('上傳區照伺服器的清單列出音檔與影片格式、上限，說明影片只轉錄聲音（#258）', async ({ page, mockBackend }) => {
     await mockBackend()
     await openPage(page, PAGES.transcribe)
 
-    await expect(page.getByText('音檔 MP3、WAV、M4A、FLAC，影片 MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG（上限 2 GB）')).toBeVisible()
+    await expect(page.getByText(`音檔 ${AUDIO_FORMATS}，影片 ${VIDEO_FORMATS}（上限 2 GB）`)).toBeVisible()
     await expect(page.getByText('影片會先在這台電腦抽出聲音，只轉錄聲音，畫面不會送出')).toBeVisible()
     await expect(fileInput(page)).toHaveAttribute(
-        'accept', '.mp3,.wav,.m4a,.flac,.mp4,.mov,.mkv,.webm,.avi,.wmv,.m4v,.3gp,.mpg,.mpeg')
+        'accept', '.mp3,.wav,.m4a,.flac,.aac,.amr,.awb,.3ga,.ogg,.oga,.opus,.qta,.mp4,.mov,.mkv,.webm,.avi,.wmv,.m4v,.3gp,.3gpp,.mpg,.mpeg')
 })
 
 test('影片可以直接加入並轉錄；瀏覽器沒給 MIME 類型也照副檔名收（#258）', async ({ page, mockBackend }) => {
@@ -519,28 +530,56 @@ test('影片可以直接加入並轉錄；瀏覽器沒給 MIME 類型也照副�
     expect(backend.requests.filter((r) => r.path === '/upload')).toHaveLength(2)
 })
 
+test('手機錄音用拖的、用選的都能加入並轉錄，副檔名大寫也收（#416）', async ({ page, mockBackend }) => {
+    await mockBackend({ routes: { 'POST /upload': { filename: 'recording_1.flac' } } })
+    await openPage(page, PAGES.transcribe)
+
+    await dropFiles(page, [{ name: 'call.AMR' }, { name: 'memo.qta' }])
+    await expect(page.getByText('memo.qta')).toBeVisible()
+    await page.locator('input[type=file][multiple]').setInputFiles({ name: 'voice.opus', mimeType: '', buffer: Buffer.from('OggS') })
+    await expect(page.getByText('voice.opus')).toBeVisible()
+    await startTranscription(page)
+
+    await waitUntilDone(page, 3)
+    await expect(page.getByText('call.AMR')).toBeVisible()
+})
+
+test('一次加入的檔案有一個讀不了時，它的檔案卡寫出原因，其他檔案照樣轉錄（#416）', async ({ page, mockBackend }) => {
+    const detail = '讀不出這個檔案的聲音：檔案可能損壞，或用了不支援的編碼。請確認檔案能正常播放；一直失敗的話請回報問題'
+    await mockBackend({
+        routes: {
+            'POST /upload': ({ body }) => (body.includes('filename="wechat.amr"')
+                ? reply(400, { detail }) : { filename: 'recording_1.flac' }),
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+
+    await addFiles(page, ['call.amr', 'wechat.amr', 'memo.aac'].map(
+        (name) => ({ name, mimeType: '', buffer: Buffer.from('#!AMR') })))
+    await startTranscription(page)
+
+    await waitUntilDone(page, 2)
+    await expect(page.getByTestId('failure-notice')).toHaveCount(1)
+    await expect(page.getByTestId('failure-notice').getByText(`錯誤碼 UPLOAD_FAILED · ${detail}`)).toBeVisible()
+})
+
 test('加入伺服器不收的格式時，當場說明不支援並列出可以用的格式', async ({ page, mockBackend }) => {
     await mockBackend()
     await openPage(page, PAGES.transcribe)
 
     await addFiles(page, {
-        name: 'voice.ogg', mimeType: 'audio/ogg', buffer: Buffer.from('OggS'),
+        name: 'voice.wma', mimeType: 'audio/x-ms-wma', buffer: Buffer.from('ASF'),
     })
 
-    await expect(page.getByText(`不支援這種格式：voice.ogg${SUPPORTED}`)).toBeVisible()
-    await expect(page.getByText('voice.ogg', { exact: true })).toHaveCount(0)
+    await expect(page.getByText(`不支援這種格式：voice.wma${SUPPORTED}`)).toBeVisible()
+    await expect(page.getByText('voice.wma', { exact: true })).toHaveCount(0)
 })
 
 test('拖進不收的格式時也說明原因，不會默默沒反應（#258）', async ({ page, mockBackend }) => {
     await mockBackend()
     await openPage(page, PAGES.transcribe)
 
-    const dropped = await page.evaluateHandle(() => {
-        const transfer = new DataTransfer()
-        transfer.items.add(new File(['%PDF-1.4'], 'slides.pdf', { type: 'application/pdf' }))
-        return transfer
-    })
-    await page.locator('.ant-upload-drag .ant-upload-btn').dispatchEvent('drop', { dataTransfer: dropped })
+    await dropFiles(page, [{ name: 'slides.pdf', type: 'application/pdf' }])
 
     await expect(page.getByText(`不支援這種格式：slides.pdf${SUPPORTED}`)).toBeVisible()
 })
@@ -558,16 +597,16 @@ test('超過伺服器的大小上限時，當場說明檔案太大（#258）', a
 })
 
 test('讀不到格式清單時照樣可以加入檔案，交給伺服器上傳時檢查（#258）', async ({ page, mockBackend }) => {
-    const detail = '不支援這種檔案格式（.ogg）。可以上傳的音檔：MP3、WAV、M4A、FLAC；影片：MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG'
+    const detail = `不支援這種檔案格式（.wma）。可以上傳的音檔：${AUDIO_FORMATS}；影片：${VIDEO_FORMATS}`
     await mockBackend({
         routes: { 'GET /upload/limits': reply(500, { detail: 'Internal Server Error' }), 'POST /upload': reply(400, { detail }) },
     })
     await openPage(page, PAGES.transcribe)
 
     await addFiles(page, {
-        name: 'voice.ogg', mimeType: 'audio/ogg', buffer: Buffer.from('OggS'),
+        name: 'voice.wma', mimeType: 'audio/x-ms-wma', buffer: Buffer.from('ASF'),
     })
-    await expect(page.getByText('voice.ogg')).toBeVisible()
+    await expect(page.getByText('voice.wma')).toBeVisible()
     await startTranscription(page)
 
     await expect(page.getByTestId('failure-notice').getByText(`錯誤碼 UPLOAD_FAILED · ${detail}`)).toBeVisible()
