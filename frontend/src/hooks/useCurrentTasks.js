@@ -21,13 +21,13 @@ export function useCurrentTasks() {
 const COMPARED = ['processing', 'queued', 'failed', 'batches', 'files', 'task_uuid', 'batch_id', 'status_code', 'is_alive'];
 const statuses = () => JSON.stringify(store.getSnapshot().tasks, COMPARED);
 
-function version() {
+function changeKey() {
   const { tasks, unreachable } = store.getSnapshot();
   return unreachable ? null : `${isSending()} ${tasks?.unseen_completed} ${statuses()}`;
 }
 
-export function useCurrentTasksVersion() {
-  return useSyncExternalStore(store.subscribe, version);
+export function useCurrentTasksChangeKey() {
+  return useSyncExternalStore(store.subscribe, changeKey);
 }
 
 const isShown = () => !visibility.hidden();
