@@ -1,6 +1,6 @@
 import { test, expect } from './support/test.js'
 import { LONG_RECORDING, MEETING, openCorrection, playerTime, rowAt, transcript } from './support/correction.js'
-import { litTab, tab, tabStrip } from './support/steps.js'
+import { addAudio, litTab, startTranscription, tab, tabStrip } from './support/steps.js'
 
 const A_MEETING = {
     id: '7', title: '產品週會', held_at: '2026-12-22T14:30:00', duration_seconds: 3780, participants: ['王小明'],
@@ -147,5 +147,20 @@ for (const width of [1280, 360]) {
         }
         expect(tops.length).toBeGreaterThan(10)
         expect(Math.min(...tops)).toBeGreaterThan(strip.height - 1)
+    })
+}
+
+for (const width of [1280, 360]) {
+    test(`視窗寬 ${width} 時，轉好了的訊息出現在分頁列下面，不蓋住分頁`, async ({ page, mockBackend }) => {
+        await mockBackend({ routes: { 'POST /upload': { filename: 'meeting_1.wav' } } })
+        await page.setViewportSize({ width, height: 800 })
+        await page.goto('/transcribe')
+        await addAudio(page)
+        await startTranscription(page)
+
+        const notice = page.locator('.ant-message-notice', { hasText: '1 個任務已完成' })
+        await expect(notice).toBeVisible()
+        const strip = await tabStrip(page).boundingBox()
+        await expect.poll(async () => (await notice.boundingBox()).y, { timeout: 2000 }).toBeGreaterThanOrEqual(strip.height)
     })
 }

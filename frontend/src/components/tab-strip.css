@@ -1,5 +1,11 @@
 html {
-  scroll-padding-top: 53px;
+  --tab-strip-height: 53px;
+  scroll-padding-top: var(--tab-strip-height);
+}
+
+/* antd 把位置寫在元素上，是視窗最上面，會蓋住分頁 */
+.ant-message {
+  top: var(--tab-strip-height) !important;
 }
 
 .tab-strip {
@@ -114,7 +120,7 @@ html {
 
 @media (max-width: 720px) {
   html {
-    scroll-padding-top: 88px;
+    --tab-strip-height: 88px;
   }
   .tab-strip {
     flex-wrap: wrap;
