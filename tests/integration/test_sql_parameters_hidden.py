@@ -371,7 +371,7 @@ def test_sending_a_file_logs_the_reason_but_not_the_sql(api, fake, test_engine, 
     assert_the_reason_is_logged_without_the_sql(app_log)
 
 
-def test_websocket_logs_the_reason_but_not_the_sql(api, fake, test_engine, app_log):
+def test_sending_a_batch_logs_the_reason_but_not_the_sql(api, fake, test_engine, app_log):
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     filename = upload(api, "ws-178.wav")
     payload = {"files": [{"filename": filename, "original_filename": "ws-178.wav", "file_uid": "uid-178"}],

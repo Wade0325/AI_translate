@@ -34,7 +34,7 @@ from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Empty, Fail, Listen, ServedAs
 from tests.support import fake_cpu
 from tests.support.fake_torch import RTX_4080, fake_torch
-from tests.support.run_modes import run_mode_with
+from tests.support.run_modes import run_mode_with, unreachable
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.synthetic_video import stream_types
 from tests.support.task_api import (
@@ -130,22 +130,6 @@ class DispatchHeld:
         return getattr(self._inner, name)
 
 
-class DispatchFails:
-    ERROR = "Redis 連不上：redis://:secret-password@localhost:6379"
-
-    def __init__(self, inner):
-        self._inner = inner
-
-    def submit_transcription(self, task_id, task_params_dict, queue):
-        raise ConnectionError(self.ERROR)
-
-    def submit_batch(self, task_params_dict):
-        raise ConnectionError(self.ERROR)
-
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-
-
 class HandedOverWithAnError:
     def __init__(self, inner, started: threading.Event):
         self._inner = inner
@@ -177,7 +161,6 @@ def api(api, run_mode_spy, fake):
 
 
 def ends_of(task_uuid: str) -> list[dict]:
-    """任務宣告過的每一次結束：轉錄中被取消的有兩次，取消當下一次、它自己停下來再一次。"""
     return [message for message in until_ended(task_uuid) if message["status_code"] in TERMINAL]
 
 
@@ -1693,22 +1676,18 @@ class TestQueuedAndNotSubmitted:
     def test_batch_not_handed_over_fails_every_file_and_leaves_no_upload(
             self, api, fake, data_dir):
         fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
-        failing = DispatchFails(run_mode.get())
         files = [upload(api, "a.wav"), upload(api, "b.wav")]
-        previous = run_mode.use(failing)
-        try:
-            with api.websocket_connect("/api/v1/batch/ws/batch-not-handed-over") as ws:
-                ws.send_json({
-                    "files": [{"filename": f, "original_filename": f, "file_uid": f} for f in files],
-                    "provider": "fake",
-                    "model": FAKE_MODEL,
-                    "source_lang": "ja",
-                })
-                message = receive(ws)
-                with pytest.raises(WebSocketDisconnect) as closed:
-                    receive(ws)
-        finally:
-            run_mode.use(previous)
+        with run_mode_with(submit_batch=unreachable), \
+                api.websocket_connect("/api/v1/batch/ws/batch-not-handed-over") as ws:
+            ws.send_json({
+                "files": [{"filename": f, "original_filename": f, "file_uid": f} for f in files],
+                "provider": "fake",
+                "model": FAKE_MODEL,
+                "source_lang": "ja",
+            })
+            message = receive(ws)
+            with pytest.raises(WebSocketDisconnect) as closed:
+                receive(ws)
 
         assert message == {"client_id": "batch-not-handed-over", "status_code": TaskStatus.FAILED,
                            "status_text": SUBMISSION_FAILED_TEXT,
@@ -1841,8 +1820,8 @@ class TestQueuedTasksAreRecorded:
             self, api, fake, data_dir, behind_a_running_task, flag_seen):
         name = f"deleted-{flag_seen}.wav"
         task_uuid = send_task(api, "uid-deleted", name)
-        unreachable = RevokesLost(run_mode.get())
-        previous = run_mode.use(unreachable if flag_seen else CancelFlagUnreadable(unreachable))
+        revokes_lost = RevokesLost(run_mode.get())
+        previous = run_mode.use(revokes_lost if flag_seen else CancelFlagUnreadable(revokes_lost))
         try:
             assert cancel(api, task_uuid)["cancelled"] is True
             assert api.delete(f"/api/v1/history/{task_uuid}").status_code == 200
@@ -2480,14 +2459,11 @@ class TestCancel:
                              ids=["transient", "failure"])
     def test_error_after_the_cancel_is_a_cancellation(self, api, fake, error):
         fake.raises_when_cancelled = error
-        fake.hold = threading.Event()
-        task_uuid = send_task(api, "uid-error-after-cancel")
-        assert fake.started.wait(TIMEOUT)
-        assert cancel(api, task_uuid)["cancelled"] is True
+        ends = cancel_while_transcribing(api, fake, "uid-error-after-cancel")
 
-        assert codes(ends_of(task_uuid)) == [TaskStatus.CANCELLED] * 2
+        assert codes(ends) == [TaskStatus.CANCELLED] * 2
         assert len(fake.calls) == 1
-        record = api.get(f"/api/v1/history/{task_uuid}").json()
+        record = api.get(f"/api/v1/history/{ends[-1]['task_uuid']}").json()
         assert record["status"] == TaskStatus.CANCELLED
 
     def test_cancel_while_the_task_is_being_dispatched_does_not_lose_it(self, api, fake):

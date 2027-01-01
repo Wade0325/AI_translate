@@ -69,9 +69,9 @@ def system_power():
 def in_process_run_mode(request):
     from app.runtime import run_mode
     from app.runtime.in_process import InProcessRunMode
-    from tests.support.run_modes import recording
+    from tests.support.run_modes import recording_broadcasts
 
-    mode = recording(InProcessRunMode(concurrency=getattr(request, "param", 1)))
+    mode = recording_broadcasts(InProcessRunMode(concurrency=getattr(request, "param", 1)))
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)

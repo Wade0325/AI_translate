@@ -29,7 +29,7 @@ from app.tasks import heartbeat
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL, FakeProvider, Listen
 from tests.support.fake_redis import fake_redis_run_mode
-from tests.support.run_modes import recording, run_mode_with, unreachable
+from tests.support.run_modes import recording_broadcasts, run_mode_with, unreachable
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.task_api import (
     broadcasts_of,
@@ -69,7 +69,7 @@ def redis_server():
 
 @pytest.fixture
 def docker_run_mode(redis_server):
-    mode = recording(fake_redis_run_mode(redis_server))
+    mode = recording_broadcasts(fake_redis_run_mode(redis_server))
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)

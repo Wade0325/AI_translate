@@ -147,7 +147,8 @@ def test_a_task_is_listed_as_queued_and_then_with_what_it_last_broadcast(api, fa
     assert (waiting["status_text"], waiting["progress_notice"]) == (QUEUED_TEXT, None)
 
     first.set()
-    wait_until(lambda: [task["status_text"] for task in current_tasks(api)["processing"]] == fake.reports)
+    wait_until(lambda: [(task["task_uuid"], task["status_text"]) for task in current_tasks(api)["processing"]]
+               == [(task_uuid, fake.reports[-1])])
     [running] = current_tasks(api)["processing"]
     assert seen_from_here(running) == last_broadcast(task_uuid)
     assert running["progress_notice"] == fake.notice

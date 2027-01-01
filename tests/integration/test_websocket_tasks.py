@@ -54,9 +54,13 @@ def api(api, fake):
     return api
 
 
+def request(filename: str, **fields) -> dict:
+    return {"filename": filename, "original_filename": "voice.wav", "provider": "fake", "model": FAKE_MODEL,
+            "source_lang": "ja", **fields}
+
+
 def submit(ws, filename: str, **fields) -> None:
-    ws.send_json({"filename": filename, "original_filename": "voice.wav", "provider": "fake", "model": FAKE_MODEL,
-                  "source_lang": "ja", **fields})
+    ws.send_json(request(filename, **fields))
 
 
 def test_the_page_that_sent_a_file_hears_every_status_from_queued_to_completed(api, fake):
@@ -103,11 +107,9 @@ def test_a_page_that_is_slow_to_receive_does_not_hold_up_other_submissions(api, 
         reached.set()
         received.wait(TIMEOUT)
 
-    request = json.dumps({"filename": upload(api, "slow-page.wav"), "original_filename": "slow-page.wav",
-                          "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"})
     task_uuid = str(uuid4())
-    slow = threading.Thread(target=start_transcription_task_sync,
-                            args=(request, "uid-slow-page", task_uuid, slow_page))
+    slow = threading.Thread(target=start_transcription_task_sync, args=(
+        json.dumps(request(upload(api))), "uid-slow-page", task_uuid, slow_page))
     slow.start()
     try:
         assert reached.wait(TIMEOUT)
@@ -125,10 +127,10 @@ def test_a_page_that_is_slow_to_receive_does_not_hold_up_other_submissions(api, 
 ], ids=["unknown-model", "unsupported-mode", "plaintext-key", "unsafe-filename", "missing-upload"])
 def test_a_refusal_reads_the_same_as_over_http_and_closes_the_connection(api, fields):
     answer = post_task(api, "uid-refused", **fields).json()
-    request = {"filename": upload(api), **fields}
+    filename = upload(api)
 
     with api.websocket_connect("/api/v1/ws/uid-refused") as ws:
-        submit(ws, **request)
+        submit(ws, **{"filename": filename, **fields})
         message = receive(ws)
         with pytest.raises(WebSocketDisconnect) as closed:
             receive(ws)
@@ -140,21 +142,19 @@ def test_a_refusal_reads_the_same_as_over_http_and_closes_the_connection(api, fi
     assert closed.value.code == 1008
 
 
-def not_submitted(api, file_uid: str, request: dict) -> tuple[list[dict], int]:
-    """送出之後收到的每一則，和連線關閉時的代碼。"""
+def not_submitted(api, file_uid: str, sent: dict) -> tuple[list[dict], int]:
     messages = []
     with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws, pytest.raises(WebSocketDisconnect) as closed:
-        ws.send_json(request)
+        ws.send_json(sent)
         while True:
             messages.append(receive(ws))
     return messages, closed.value.code
 
 
 def test_error_while_handing_over_the_task_fails_it_with_a_fixed_message(api, data_dir, app_log):
-    request = {"filename": upload(api), "original_filename": "voice.wav", "provider": "fake",
-               "model": FAKE_MODEL, "source_lang": "ja"}
+    sent = request(upload(api))
     with run_mode_with(submit_transcription=unreachable):
-        [queued, failed], code = not_submitted(api, "uid-not-handed-over", request)
+        [queued, failed], code = not_submitted(api, "uid-not-handed-over", sent)
 
     assert queued["status_text"] == QUEUED_TEXT
     assert (failed["status_code"], failed["status_text"]) == (TaskStatus.FAILED, SUBMISSION_FAILED_TEXT)

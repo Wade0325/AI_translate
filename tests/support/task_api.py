@@ -75,7 +75,7 @@ def run_task(api: TestClient, file_uid: str, name: str = "voice.wav", voiced=VOI
 
 
 def until_ended(task_uuid: str) -> list[dict]:
-    """等到任務離開執行模式：那時錄音與暫存檔都收好了，也不會再廣播。回傳它廣播過的每一則。"""
+    """等到任務離開執行模式：那時錄音與暫存檔都收好了，也不會再廣播。"""
     mode = run_mode.get()
     wait_until(lambda: mode.is_alive(task_uuid) is False,
                so_far=lambda: f"，任務還沒有結束；已經廣播：{broadcasts_of(task_uuid)}")
@@ -83,7 +83,7 @@ def until_ended(task_uuid: str) -> list[dict]:
 
 
 def broadcasts_of(task_uuid: str) -> list[dict]:
-    return [message for message in run_mode.get().broadcasts if message["task_uuid"] == task_uuid]
+    return [message for message in run_mode.get().broadcasts() if message["task_uuid"] == task_uuid]
 
 
 def cancel(api: TestClient, task_uuid: str) -> dict:
