@@ -12,8 +12,16 @@ from app.core.task_status import TaskStatus
 from app.core.version import APP_VERSION
 from tests.support.fake_genai import FakeGenaiClient, Reply, invalid_argument, unavailable
 from tests.support.synthetic_audio import VOICED
-from tests.support.task_api import receive_until, stored_segments, task_record, upload
-from tests.support.waiting import TIMEOUT, wait_until
+from tests.support.task_api import (
+    cancel,
+    post_task,
+    run_task,
+    send_task,
+    stored_segments,
+    task_record,
+    until_ended,
+)
+from tests.support.waiting import TIMEOUT
 
 MODEL = "gemini-4-hydrogen"
 
@@ -27,13 +35,7 @@ def api(gemini, embedder, api):
 
 
 def transcribe(api: TestClient, run_mode, name: str, voiced=VOICED, **fields) -> list[dict]:
-    filename = upload(api, name, voiced)
-    with api.websocket_connect(f"/api/v1/ws/{name}") as ws:
-        ws.send_json({"filename": filename, "original_filename": name,
-                      "provider": "Google", "model": MODEL, "source_lang": "ja", **fields})
-        messages = receive_until(ws, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
-    wait_until(lambda: not run_mode.is_alive(messages[-1]["task_uuid"]))
-    return messages
+    return run_task(api, name, name, voiced, **{"provider": "Google", "model": MODEL, **fields})
 
 
 def history(api: TestClient, original_filename: str) -> dict:
@@ -73,13 +75,10 @@ def test_every_listed_model_transcribes_with_a_thinking_level_gemini_accepts(
 
 @pytest.mark.parametrize("model", ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.5-pro"])
 def test_a_model_taken_off_the_list_is_rejected_and_nothing_reaches_gemini(api, genai, model):
-    filename = upload(api, "gemini-retired.wav")
-    with api.websocket_connect("/api/v1/ws/uid-gemini-retired") as ws:
-        ws.send_json({"filename": filename, "original_filename": "gemini-retired.wav",
-                      "provider": "Google", "model": model, "source_lang": "ja"})
-        end = receive_until(ws, TaskStatus.FAILED)[-1]
+    response = post_task(api, "uid-gemini-retired", "gemini-retired.wav", provider="Google", model=model)
 
-    assert f"模型 {model} 不屬於供應商" in end["status_text"]
+    assert response.status_code == 400
+    assert f"模型 {model} 不屬於供應商" in response.json()["detail"]
     assert genai.display_names == []
     assert genai.generated == []
 
@@ -107,12 +106,7 @@ def test_status_tells_uploading_from_waiting_for_gemini(api, in_process_run_mode
 def test_gemini_gets_neither_the_original_filename_nor_does_the_log(
         api, in_process_run_mode, genai, log_file):
     genai.replies = [Reply(text="[00:01.00]おはよう。")]
-    filename = upload(api, "王小明的會議.wav")
-    with api.websocket_connect("/api/v1/ws/uid-gemini-name") as ws:
-        ws.send_json({"filename": filename, "original_filename": "王小明的會議.wav",
-                      "provider": "Google", "model": MODEL, "source_lang": "ja"})
-        end = receive_until(ws, TaskStatus.COMPLETED, TaskStatus.FAILED)[-1]
-    wait_until(lambda: not in_process_run_mode.is_alive(end["task_uuid"]))
+    end = run_task(api, "uid-gemini-name", "王小明的會議.wav", provider="Google", model=MODEL)[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert genai.display_names
@@ -219,17 +213,12 @@ def test_cancelling_a_running_task_stops_it_before_the_generation(
 
     gemini.sleep = sleep
     genai.processing_polls = 3
-    filename = upload(api, name)
-    with api.websocket_connect(f"/api/v1/ws/{name}") as ws:
-        ws.send_json({"filename": filename, "original_filename": name,
-                      "provider": "Google", "model": MODEL, "source_lang": "ja"})
-        assert polling.wait(TIMEOUT)
-        assert api.post(f"/api/v1/transcription/{name}/cancel").json()["cancelled"] is True
-        cancel_sent.set()
-        end = receive_until(ws, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)[-1]
-    wait_until(lambda: not in_process_run_mode.is_alive(end["task_uuid"]))
+    task_uuid = send_task(api, name, name, provider="Google", model=MODEL)
+    assert polling.wait(TIMEOUT)
+    assert cancel(api, task_uuid)["cancelled"] is True
+    cancel_sent.set()
 
-    assert end["status_code"] == TaskStatus.CANCELLED
+    assert until_ended(task_uuid)[-1]["status_code"] == TaskStatus.CANCELLED
     assert genai.generated == []
     assert genai.stored == {}
     assert history(api, name)["status"] == TaskStatus.CANCELLED

@@ -71,6 +71,7 @@ class TestStandaloneHostAllowList:
         assert response.status_code == 400
 
     def test_websocket_with_other_host_is_refused(self):
+        """#439 拿掉 WebSocket 時一起刪。"""
         with pytest.raises(WebSocketDenialResponse):
             with _client("standalone").websocket_connect(
                     "/api/v1/ws/uid", headers={"Host": "evil.example:8000",
@@ -89,6 +90,7 @@ class TestStandaloneHasNoCors:
         assert "access-control-allow-origin" not in response.headers
 
     def test_websocket_from_vite_dev_server_is_refused(self):
+        """#439 拿掉 WebSocket 時一起刪。"""
         with pytest.raises(WebSocketDisconnect) as exc_info:
             with _client("standalone").websocket_connect(
                     "/api/v1/ws/uid", headers={"Host": "127.0.0.1:8000", "Origin": VITE_ORIGIN}):
@@ -96,6 +98,7 @@ class TestStandaloneHasNoCors:
         assert exc_info.value.code == 1008
 
     def test_websocket_from_same_origin_is_accepted(self):
+        """#439 拿掉 WebSocket 時一起刪。"""
         with _client("standalone").websocket_connect(
                 "/api/v1/ws/uid", headers={"Host": "127.0.0.1:53123",
                                            "Origin": "http://127.0.0.1:53123"}):
