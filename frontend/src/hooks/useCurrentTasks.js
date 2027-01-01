@@ -12,7 +12,7 @@ const visibility = {
 
 const store = createCurrentTasksStore({ load: (signal) => api.tasks.current({ signal }), visibility });
 
-export const { setSending } = store;
+export const { isSending, setSending } = store;
 
 export function useCurrentTasks() {
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -23,7 +23,7 @@ const statuses = () => JSON.stringify(store.getSnapshot().tasks, COMPARED);
 
 function version() {
   const { tasks, unreachable } = store.getSnapshot();
-  return unreachable ? null : `${tasks?.unseen_completed} ${statuses()}`;
+  return unreachable ? null : `${isSending()} ${tasks?.unseen_completed} ${statuses()}`;
 }
 
 export function useCurrentTasksVersion() {

@@ -1,6 +1,6 @@
 import { test, expect } from './support/test.js'
-import { currentTasks } from './support/backend.js'
-import { openPage, tab } from './support/steps.js'
+import { currentTasks, gate, reply, transcriptionMessages } from './support/backend.js'
+import { addAudio, openPage, startTranscription, switchPage, tab } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const singleTask = (fields) => ({
@@ -87,6 +87,66 @@ test('標籤上的數字變了，清單就重讀一次：不會標籤寫「轉�
     await expect(tab(page, '轉錄中')).toHaveText('轉錄中 1')
     await expect(page.getByText('meeting.wav')).toBeVisible()
     await expect(page.getByText('現在沒有在轉錄的檔案')).toHaveCount(0)
+})
+
+const EMPTY = '現在沒有在轉錄的檔案'
+
+async function openTasksWhileUploading(page) {
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+    await switchPage(page, PAGES.tasks)
+    await expect(page.getByRole('main')).toHaveText('重新整理上傳中')
+    await expect(tab(page, '轉錄中')).toHaveText('轉錄中・排隊中 1')
+}
+
+test('第一個檔案還在上傳時寫「上傳中」，伺服器收下之後換成清單，從頭到尾不說沒有檔案', async ({ page, mockBackend }) => {
+    const uploaded = gate()
+    let processing = []
+    await mockBackend({
+        routes: {
+            'GET /tasks': () => currentTasks({ processing }),
+            'GET /history/active': () => processing,
+            'POST /upload': async () => {
+                await uploaded.opened
+                return { filename: 'meeting_1.wav' }
+            },
+        },
+        transcribe: async (request, send) => {
+            const message = transcriptionMessages(request).processing
+            processing = [singleTask({ task_uuid: message.task_uuid, status: 'PROCESSING', completed_at: null })]
+            send(message)
+        },
+    })
+    await openTasksWhileUploading(page)
+    await page.getByRole('main').evaluate((main) => {
+        window.said = [main.textContent]
+        new MutationObserver(() => window.said.push(main.textContent)).observe(main, { childList: true, subtree: true, characterData: true })
+    })
+
+    uploaded.open()
+    await expect(page.getByText('meeting.wav')).toBeVisible()
+
+    await expect(page.getByText('上傳中')).toHaveCount(0)
+    expect(await page.evaluate(() => window.said)).not.toContainEqual(expect.stringContaining(EMPTY))
+})
+
+test('上傳被拒絕、真的沒有檔案了，照樣寫「現在沒有在轉錄的檔案」', async ({ page, mockBackend }) => {
+    const uploaded = gate()
+    await mockBackend({
+        routes: {
+            'POST /upload': async () => {
+                await uploaded.opened
+                return reply(400, { detail: '檔案是空的' })
+            },
+        },
+    })
+    await openTasksWhileUploading(page)
+
+    uploaded.open()
+
+    await expect(page.getByText(EMPTY)).toBeVisible()
+    await expect(page.getByText('上傳中')).toHaveCount(0)
 })
 
 const batch = (batch_id, is_alive = true) => ({

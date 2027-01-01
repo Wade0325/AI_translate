@@ -5,13 +5,13 @@ import { Archive } from "lucide-react"
 import { ReloadOutlined, LoadingOutlined } from "@ant-design/icons"
 import { api } from "../services/api"
 import { downloadBlob, renameExtension } from "../utils/download"
-import { EmptyList, UnreadableList } from "@/components/ListState"
+import { EmptyList, UnreadableList, UploadingList } from "@/components/ListState"
 import TaskCard from "@/components/task/TaskCard"
 import SingleTaskRow from "@/components/task/SingleTaskRow"
 import TaskSessionDivider from "@/components/task/TaskSessionDivider"
 import { PAGES } from "@/constants/pages"
 import { TASK_STATUS } from "@/constants/taskStatus"
-import { useCurrentTasksVersion } from "@/hooks/useCurrentTasks"
+import { isSending, useCurrentTasksVersion } from "@/hooks/useCurrentTasks"
 import {
     buildTaskSessions,
     isBatchProcessing,
@@ -42,6 +42,7 @@ export default function TaskPage() {
     const [tasks, setTasks] = useState([])
     const [singleTasks, setSingleTasks] = useState([])
     const [loading, setLoading] = useState(true)
+    const [uploading, setUploading] = useState(false)
     const [unreadable, setUnreadable] = useState(false)
     const [retrievingIds, setRetrievingIds] = useState(new Set())
     const [recoveringIds, setRecoveringIds] = useState(new Set())
@@ -57,6 +58,7 @@ export default function TaskPage() {
             ])
             setTasks(batchData)
             setSingleTasks(singleData)
+            setUploading(isSending())
             setUnreadable(false)
         } catch (err) {
             console.error("取得任務列表失敗:", err)
@@ -208,6 +210,10 @@ export default function TaskPage() {
         return <SingleTaskRow key={task.task_uuid} task={task} />
     }
 
+    let nothingListed = <EmptyList text="現在沒有在轉錄的檔案" />
+    if (unreadable) nothingListed = <UnreadableList />
+    else if (uploading) nothingListed = <UploadingList />
+
     if (loading) {
         return (
             <div style={{ display: "flex", justifyContent: "center", alignItems: "center", height: 300 }}>
@@ -260,7 +266,7 @@ export default function TaskPage() {
 
             {!hasAny && (
                 <Card style={{ border: "1px solid #3a3a5c", background: "#1e1e3a" }}>
-                    {unreadable ? <UnreadableList /> : <EmptyList text="現在沒有在轉錄的檔案" />}
+                    {nothingListed}
                 </Card>
             )}
 

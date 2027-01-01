@@ -11,6 +11,10 @@ export function EmptyList({ text }) {
     )
 }
 
+export function UploadingList() {
+    return <div style={{ padding: 24, color: "#8888a8", textAlign: "center" }}>上傳中</div>
+}
+
 export function UnreadableList() {
     return <div style={{ padding: 24, color: "#e0b84a", textAlign: "center" }}>讀不到清單</div>
 }

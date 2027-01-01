@@ -47,6 +47,8 @@ export function createCurrentTasksStore({ load, visibility, schedule = setTimeou
     timer = wait === null ? null : schedule(ask, wait);
   }
 
+  const notify = () => listeners.forEach((listener) => listener());
+
   function giveUp() {
     asking?.abort();
     asking = null;
@@ -68,7 +70,7 @@ export function createCurrentTasksStore({ load, visibility, schedule = setTimeou
     if (asking !== turn) return;
     asking = null;
     state = { ...state, ...heard };
-    listeners.forEach((listener) => listener());
+    notify();
     planNext();
   }
 
@@ -89,10 +91,12 @@ export function createCurrentTasksStore({ load, visibility, schedule = setTimeou
       };
     },
     ask,
+    isSending: () => sending,
     /** @param {boolean} next 這個瀏覽器有檔案還在上傳 */
     setSending(next) {
       if (sending === next) return;
       sending = next;
+      notify();
       planNext();
     },
   };
