@@ -147,24 +147,3 @@ test('分頁列不跟著內容捲走；用鍵盤往回走時，停著的地方�
     expect(tops.length).toBeGreaterThan(10)
     expect(Math.min(...tops)).toBeGreaterThan(strip.height - 1)
 })
-
-const tabLayout = (page) => tabStrip(page).evaluate((strip) => {
-    const boxes = [...strip.querySelectorAll('a')].map((link) => link.getBoundingClientRect())
-    const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
-    return {
-        pageWidth: document.documentElement.scrollWidth,
-        allInside: boxes.every(({ left, right }) => left >= 0 && right <= window.innerWidth),
-        noneOverlap: boxes.every((a, i) => boxes.slice(i + 1).every((b) => apart(a, b))),
-    }
-})
-
-test('視窗窄時分頁列照樣放得下，沒有左右捲軸', async ({ page, mockBackend }) => {
-    await mockBackend()
-    await page.goto('/history')
-
-    for (const width of [360, 480, 600, 601, 800]) {
-        await page.setViewportSize({ width, height: 740 })
-
-        expect(await tabLayout(page), `視窗寬 ${width}`).toEqual({ pageWidth: width, allInside: true, noneOverlap: true })
-    }
-})

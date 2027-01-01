@@ -91,6 +91,10 @@ const EMPTY_STATS = {
     total_tokens: 0, total_audio_duration_seconds: 0.0, avg_processing_time_seconds: 0.0,
 }
 
+export const currentTasks = (fields = {}) => ({
+    processing: [], queued: [], failed: [], batches: [], unseen_completed: 0, ...fields,
+})
+
 const DEFAULT_ROUTES = {
     'GET /providers': PROVIDERS,
     'GET /version': { version: 'v0.1.0-test' },
@@ -109,6 +113,8 @@ const DEFAULT_ROUTES = {
     'GET /history/active': [],
     'GET /history/:task_uuid/download/:fmt': ({ params }) => TRANSCRIPTS[params.fmt],
     'GET /batch/tasks': [],
+    'GET /tasks': currentTasks(),
+    'POST /tasks/seen': { seen: 0 },
     'GET /meetings/:meeting_id': () => reply(404, { detail: '會議的功能沒有開' }),
     'GET /vad/enabled': { enabled: false },
 }

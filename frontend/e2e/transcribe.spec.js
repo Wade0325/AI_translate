@@ -6,7 +6,7 @@ import {
 } from './support/backend.js'
 import {
     AUDIO, addAudio, addFiles, audioFile, fileInput, openPage, openResults, showTab, startButton, startTranscription,
-    switchPage, waitUntilDone,
+    switchPage, tab, waitUntilDone,
 } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
@@ -591,7 +591,7 @@ test('排在別的任務後面時，檔案卡顯示排隊中，輪到時接著�
     await addAudio(page)
     await startTranscription(page)
 
-    await expect(page.getByText(QUEUED_TEXT)).toBeVisible()
+    await expect(page.getByRole('main').getByText(QUEUED_TEXT)).toBeVisible()
     start()
     await waitUntilDone(page)
 })
@@ -620,7 +620,7 @@ test('送出一個檔案時的狀態：檔案卡寫上傳中，送出後還沒�
     uploaded.open()
     await expect(page.getByText('提交中', { exact: true })).toBeVisible()
     answered.open()
-    await expect(page.getByText(QUEUED_TEXT, { exact: true })).toBeVisible()
+    await expect(page.getByRole('main').getByText(QUEUED_TEXT, { exact: true })).toBeVisible()
 })
 
 test('伺服器還沒回應就關掉連線時，檔案卡顯示提交失敗，可以重新轉錄（#24 門檻 4）', async ({ page, mockBackend }) => {
@@ -672,7 +672,7 @@ test('排隊中之後連線斷了：檔案卡寫出連線中斷，不再停在�
     await expect(notice.getByText('和伺服器的連線中斷了')).toBeVisible()
     await expect(notice.getByText(/連線中斷不會停止任務，不必重新轉錄/)).toBeVisible()
     await expect(page.getByText('重新連線中', { exact: true })).toBeVisible()
-    await expect(page.getByText(QUEUED_TEXT)).toHaveCount(0)
+    await expect(page.getByRole('main').getByText(QUEUED_TEXT)).toHaveCount(0)
     expect(backend.reattachments).toEqual([{ file_uid: messages.queued.file_uid, task_uuid: messages.queued.task_uuid }])
 
     reconnected.open()
@@ -1905,6 +1905,7 @@ test('開了開發者工具時，預覽一個檔案並顯示找到的切點', as
 
     await page.getByRole('button', { name: '去靜音與切點預覽' }).click()
     await expect(page.getByText('預覽中', { exact: true })).toBeVisible()
+    await expect(tab(page, PAGES.tasks.name)).toHaveText(PAGES.tasks.name)
     previewed.open()
 
     const dialog = page.getByRole('dialog', { name: '去靜音與切點預覽' })

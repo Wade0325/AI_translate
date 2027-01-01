@@ -162,18 +162,19 @@ test('整理中的時候定時來問，整理好就換成會議紀錄（#443）'
 test('整理到一半連不上時照樣再問；檔案被刪掉就寫找不到，不再問（#443）', async ({ page, mockBackend }) => {
     let answer = meeting({ status: 'organizing', minutes: null })
     const backend = await openMeeting(page, mockBackend, () => answer)
+    const timesAsked = () => backend.requests.filter(({ path }) => path.startsWith('/meetings/')).length
     await expect(page.getByText('整理中')).toBeVisible()
 
     answer = reply(500, { detail: '編的' })
-    const before = backend.requests.length
-    await expect.poll(() => backend.requests.length, { timeout: 10_000 }).toBeGreaterThan(before)
+    const before = timesAsked()
+    await expect.poll(timesAsked, { timeout: 10_000 }).toBeGreaterThan(before)
     await expect(page.getByText('整理中')).toBeVisible()
 
     answer = reply(404, { detail: '編的' })
     await expect(page.getByText('找不到這場會議')).toBeVisible({ timeout: 10_000 })
-    const asked = backend.requests.length
+    const asked = timesAsked()
     await page.waitForTimeout(3500)
-    expect(backend.requests).toHaveLength(asked)
+    expect(timesAsked()).toBe(asked)
 })
 
 test('整理失敗寫得出原因，按「再試一次」重新整理（#443）', async ({ page, mockBackend }) => {
