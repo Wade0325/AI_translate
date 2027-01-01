@@ -37,8 +37,8 @@ def api(gemini, embedder, api):
     return api
 
 
-def transcribe(api: TestClient, name: str, voiced=VOICED, **fields) -> list[dict]:
-    return run_task(api, name, name, voiced, **{"provider": "Google", "model": MODEL, **fields})
+def transcribe(api: TestClient, name: str, **fields) -> list[dict]:
+    return run_task(api, name, name, **{"provider": "Google", "model": MODEL, **fields})
 
 
 def history(api: TestClient, original_filename: str) -> dict:

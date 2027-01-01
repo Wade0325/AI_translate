@@ -24,7 +24,7 @@ from app.tasks import batch_core
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Fail, Restart
 from tests.support.older_batches import unreadable_older_batch
-from tests.support.run_modes import run_mode_with, unreachable
+from tests.support.run_modes import dispatch_held, run_mode_with, unreachable
 from tests.support.synthetic_audio import synthetic_audio
 from tests.support.task_api import (
     broadcasts_of,
@@ -348,22 +348,12 @@ def test_a_cancel_that_cannot_be_recorded_changes_nothing(api, fake, test_engine
 
 
 def test_a_task_cancelled_while_it_is_being_handed_over_never_starts(api, fake, data_dir):
-    handing_over, let_go = threading.Event(), threading.Event()
-    submit = run_mode.get().submit_transcription
-
-    def slow(*args) -> None:
-        handing_over.set()
-        let_go.wait(TIMEOUT)
-        submit(*args)
-
-    with run_mode_with(submit_transcription=slow), ThreadPoolExecutor(1) as page:
+    with ThreadPoolExecutor(1) as page, dispatch_held() as (reached, release):
         sending = page.submit(send_task, api, "uid-handing-over")
-        try:
-            assert handing_over.wait(TIMEOUT)
-            [listed] = current_tasks(api)["queued"]
-            assert cancel(api, listed["task_uuid"])["cancelled"] is True
-        finally:
-            let_go.set()
+        assert reached.wait(TIMEOUT)
+        [listed] = current_tasks(api)["queued"]
+        assert cancel(api, listed["task_uuid"])["cancelled"] is True
+        release.set()
         task_uuid = sending.result(TIMEOUT)
 
     assert task_uuid == listed["task_uuid"]

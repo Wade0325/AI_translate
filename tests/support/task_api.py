@@ -61,17 +61,15 @@ def post_task(api: TestClient, file_uid: str, name: str = "voice.wav", voiced=VO
         "source_lang": "ja", **fields})
 
 
-def send_task(api: TestClient, file_uid: str, name: str = "voice.wav", voiced=VOICED,
-              length: float | None = None, **fields) -> str:
-    response = post_task(api, file_uid, name, voiced, length, **fields)
+def send_task(api: TestClient, file_uid: str, name: str = "voice.wav", **fields) -> str:
+    response = post_task(api, file_uid, name, **fields)
     assert response.status_code == 200, response.text
     assert response.json()["file_uid"] == file_uid
     return response.json()["task_uuid"]
 
 
-def run_task(api: TestClient, file_uid: str, name: str = "voice.wav", voiced=VOICED,
-             length: float | None = None, **fields) -> list[dict]:
-    return until_ended(send_task(api, file_uid, name, voiced, length, **fields))
+def run_task(api: TestClient, file_uid: str, name: str = "voice.wav", **fields) -> list[dict]:
+    return until_ended(send_task(api, file_uid, name, **fields))
 
 
 def until_ended(task_uuid: str) -> list[dict]:

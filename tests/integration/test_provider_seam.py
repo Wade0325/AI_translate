@@ -34,7 +34,7 @@ from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Empty, Fail, Listen, ServedAs
 from tests.support import fake_cpu
 from tests.support.fake_torch import RTX_4080, fake_torch
-from tests.support.run_modes import run_mode_with, unreachable
+from tests.support.run_modes import dispatch_held, run_mode_with, unreachable
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.synthetic_video import stream_types
 from tests.support.task_api import (
@@ -110,21 +110,6 @@ class FinishingHeld:
         self.reached.set()
         self.release.wait(TIMEOUT)
         self._inner.clear_cancel(task_id)
-
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-
-
-class DispatchHeld:
-    def __init__(self, inner):
-        self._inner = inner
-        self.reached = threading.Event()
-        self.release = threading.Event()
-
-    def submit_transcription(self, task_id, task_params_dict, queue):
-        self.reached.set()
-        self.release.wait(TIMEOUT)
-        self._inner.submit_transcription(task_id, task_params_dict, queue)
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -2468,17 +2453,12 @@ class TestCancel:
 
     def test_cancel_while_the_task_is_being_dispatched_does_not_lose_it(self, api, fake):
         fake.script = list(SCRIPT)
-        held = DispatchHeld(run_mode.get())
-        previous = run_mode.use(held)
-        try:
-            with ThreadPoolExecutor(1) as page:
-                sending = page.submit(send_task, api, "uid-dispatching")
-                assert held.reached.wait(TIMEOUT)
-                early = cancel_by_file(api, "uid-dispatching")
-                held.release.set()
-            messages = until_ended(sending.result())
-        finally:
-            run_mode.use(previous)
+        with ThreadPoolExecutor(1) as page, dispatch_held() as (reached, release):
+            sending = page.submit(send_task, api, "uid-dispatching")
+            assert reached.wait(TIMEOUT)
+            early = cancel_by_file(api, "uid-dispatching")
+            release.set()
+            messages = until_ended(sending.result(TIMEOUT))
 
         assert early == {"file_uid": "uid-dispatching", "cancelled": True}
         assert codes(messages) == [TaskStatus.CANCELLED] * 2

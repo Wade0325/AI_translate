@@ -18,10 +18,9 @@ from app.api.transcription import (
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
-from app.runtime import run_mode
 from tests.support.db_faults import assert_logged_without, rejected_row, writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Fail
-from tests.support.run_modes import run_mode_with, unreachable
+from tests.support.run_modes import dispatch_held, run_mode_with, unreachable
 from tests.support.task_api import (
     cancel,
     current_tasks,
@@ -81,20 +80,12 @@ def test_the_page_that_sent_a_file_hears_every_status_from_queued_to_completed(a
 
 def test_queued_reaches_the_page_before_the_task_is_handed_over(api, fake):
     fake.script = [list(LINES)]
-    handing_over, let_go = threading.Event(), threading.Event()
-    hand_over = run_mode.get().submit_transcription
-
-    def slow(*args) -> None:
-        handing_over.set()
-        let_go.wait(TIMEOUT)
-        hand_over(*args)
-
     filename = upload(api)
-    with run_mode_with(submit_transcription=slow), api.websocket_connect("/api/v1/ws/uid-announced") as ws:
+    with api.websocket_connect("/api/v1/ws/uid-announced") as ws, dispatch_held() as (reached, release):
         submit(ws, filename)
-        assert handing_over.wait(TIMEOUT)
+        assert reached.wait(TIMEOUT)
         queued = receive(ws)
-        let_go.set()
+        release.set()
         rest = receive_until(ws, *ENDED)
 
     assert queued["status_text"] == QUEUED_TEXT
