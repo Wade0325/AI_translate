@@ -61,7 +61,7 @@ class HistoryRepository:
             TranscriptionLog.task_uuid == uuid_val
         ).first()
 
-    def delete_log(self, db: Session, task_uuid, *, commit: bool = True) -> bool:
+    def delete_log(self, db: Session, task_uuid) -> bool:
         uuid_val = coerce_uuid(task_uuid)
         if uuid_val is None:
             return False
@@ -70,8 +70,6 @@ class HistoryRepository:
         ).first()
         if log:
             db.delete(log)
-            if commit:
-                db.commit()
             return True
         return False
 

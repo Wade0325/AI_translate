@@ -108,15 +108,13 @@ class TranscriptionLogRepository:
         )
         return [SingleTask(row.task_uuid, row.upload_filename) for row in rows]
 
-    def lock(self, db: Session, task_uuids: Collection[uuid.UUID]) -> List[str]:
-        """改一次、但不改任何值：兩種資料庫都鎖到交易結束（correction_repository 的 ``_lock_task`` 也是）。
-        回這些任務現在的保留音檔：剛轉好的任務，錄音可能在鎖住之前才搬進去。
-        """
+    def lock(self, db: Session, task_uuids: Collection[uuid.UUID]) -> Dict[uuid.UUID, Optional[str]]:
+        """先鎖再讀：不改任何值的 UPDATE，SQLite 從這裡拿到寫入鎖，Postgres 鎖住這幾列，都到交易結束為止。"""
         log = TranscriptionLog
-        filenames = db.scalars(
+        locked = db.execute(
             update(log).where(log.task_uuid.in_(task_uuids)).values(status=log.status)
-            .returning(log.audio_filename).execution_options(synchronize_session=False))
-        return [filename for filename in filenames if filename]
+            .returning(log.task_uuid, log.audio_filename).execution_options(synchronize_session=False))
+        return {row.task_uuid: row.audio_filename for row in locked}
 
     def forget_audio(self, db: Session, task_uuids: Collection[uuid.UUID]) -> None:
         db.execute(update(TranscriptionLog).where(TranscriptionLog.task_uuid.in_(task_uuids))

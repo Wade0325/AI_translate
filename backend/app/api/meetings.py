@@ -94,7 +94,7 @@ def delete_meeting(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
 @router.delete("/{meeting_id}/audio", response_model=MeetingResponse)
 def delete_audio(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
     """只刪掉錄音，文字都留著。"""
-    deletion.delete_recordings(db, _deletable(db, meeting_id, deletion.refusal_for_recordings))
+    deletion.delete_retained_audio(db, _deletable(db, meeting_id, deletion.refusal_for_retained_audio))
     return view.for_meeting(db, _meeting(db, meeting_id))
 
 

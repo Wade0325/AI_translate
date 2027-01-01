@@ -1,4 +1,4 @@
-import { addTestAudio, chooseProvider, openPage, startTranscription, switchPage } from './steps.js'
+import { addTestAudio, chooseProvider, openPage, startTranscription, switchPage, waitUntilDone } from './steps.js'
 
 export const title = '設定頁的保留音檔，和刪除一筆紀錄'
 
@@ -25,7 +25,7 @@ export default async function retainedAudio(context) {
         await chooseProvider(context, '假供應商')
         await addTestAudio(context, NAMES)
         await startTranscription(context)
-        await expect(page.getByText(/^(任務)?完成$/)).toHaveCount(NAMES.length, { timeout: 60_000 })
+        await waitUntilDone(context, NAMES.length)
     })
     await step('打開歷史頁，按刪除會先問一次', async () => {
         await switchPage(context, 'history')

@@ -21,6 +21,7 @@ import main
 from app.core.config import get_settings
 from app.core.task_status import TaskStatus
 from app.database.models import BatchJob, TranscriptionLog
+from app.database.session import SessionLocal
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.services import audio_store
 from app.tasks import batch_core, transcribe_core
@@ -473,9 +474,7 @@ def left_behind(db_session, data_dir):
 
 def start_again() -> None:
     main.end_unfinished_tasks()
-    main.delete_marked_audio()
-    main.purge_expired_audio()
-    main.purge_stale_uploads()
+    main.clean_up_audio()
     batch_core.end_stopped_uploads()
 
 
@@ -700,6 +699,19 @@ def test_the_recording_of_a_meeting_stays_however_old_it_is_while_the_others_exp
     assert audio_files(data_dir) == {f"{in_a_meeting}.wav"}
 
 
+def test_the_old_recording_of_a_meeting_is_still_there_when_the_database_is_empty_at_the_next_start(
+        api, fake, fake_language_model, data_dir, own_database):
+    task = old_recording(api, fake, data_dir, "uid-database-lost")
+    fake_language_model.script = [extraction()]
+    organized(api, add_meeting(api, task))
+    start_again()
+
+    SessionLocal.configure(bind=own_database)
+    start_again()
+
+    assert audio_files(data_dir) == {f"{task}.wav"}
+
+
 @pytest.mark.parametrize("what", ["", "/audio"], ids=["the-meeting", "only-the-recording"])
 def test_the_recording_of_a_meeting_deleted_while_it_plays_is_gone_after_the_next_start(
         api, fake, fake_language_model, data_dir, what):
@@ -769,8 +781,8 @@ def test_the_recording_stays_when_the_app_is_ended_halfway_through_unmarking(
     def ended(_filename):
         raise RuntimeError("app 在這裡被結束")
 
-    monkeypatch.setattr(audio_store, "restart_retention", ended)
-    with pytest.raises(RuntimeError):
+    with monkeypatch.context() as first_run, pytest.raises(RuntimeError):
+        first_run.setattr(audio_store, "restart_retention", ended)
         api.post(f"/api/v1/meetings/{meeting_id}/unmark")
 
     start_again()

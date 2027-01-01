@@ -236,9 +236,7 @@ def ended_as(api, task_uuid: str) -> tuple:
 
 def start_the_api() -> None:
     main.end_unfinished_tasks()
-    main.delete_marked_audio()
-    main.purge_expired_audio()
-    main.purge_stale_uploads()
+    main.clean_up_audio()
 
 
 def recorded_file_times(db_session, task_uuid: str) -> dict:

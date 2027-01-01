@@ -36,7 +36,6 @@ def received(filename: str) -> None:
 
 
 def incoming(now: datetime) -> Tuple[bool, Set[str]]:
-    """有沒有正在收的，和剛收完、檔案還在的檔名。"""
     with _lock:
         receiving, recent = _receiving > 0, _recent(now)
     return receiving, recent.keys() & audio_store.temporary_files() if recent else set()

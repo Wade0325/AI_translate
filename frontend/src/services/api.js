@@ -43,7 +43,7 @@
  *   status: 'transcribing' | 'transcription_failed' | 'waiting_for_files' | 'waiting' | 'language_model_not_open'
  *     | 'organizing' | 'failed' | 'cancelled' | 'completed',
  *   error_code: string | null, files: MeetingFile[], participants: string[], minutes: Minutes | null }} Meeting
- * @typedef {{ recordings: number, transcripts: number, corrected_segments: number, minutes: boolean,
+ * @typedef {{ retained_audio: number, transcripts: number, corrected_segments: number, minutes: boolean,
  *   minutes_items: number }} Deletion
  */
 

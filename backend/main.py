@@ -87,6 +87,12 @@ def purge_stale_uploads() -> None:
         logger.warning(f"清理暫存上傳檔失敗: {without_db_details(e)}")
 
 
+def clean_up_audio() -> None:
+    delete_marked_audio()
+    purge_expired_audio()
+    purge_stale_uploads()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -111,9 +117,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"替舊版送出的批次補列失敗: {without_db_details(e)}")
 
-    delete_marked_audio()
-    purge_expired_audio()
-    purge_stale_uploads()
+    clean_up_audio()
 
     run_mode.get()
     websocket_manager.start()

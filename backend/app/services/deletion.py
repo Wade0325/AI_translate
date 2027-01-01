@@ -25,16 +25,14 @@ _NOT_ENDED = "任務還沒結束，結束或取消之後才能刪除"
 
 
 def refusal(db: Session, task_uuids: Collection[uuid.UUID]) -> Optional[str]:
-    """現在不能刪的原因。還沒結束的單檔任務要先取消：先刪了紀錄，之後轉錄的結果沒有地方記。執行模式確定它不在了的
-    可以刪，那筆紀錄才不會一直留著；批次的檔案不能單獨取消，也可以刪，復原時會略過它。
-    """
+    """還沒結束的單檔任務要先取消：先刪了紀錄，之後轉錄的結果沒有地方記。"""
     return _NOT_ENDED if any(
         cast(str, log.status) in UNFINISHED and not cast(Optional[bool], log.is_batch)
         and run_mode.get().is_alive(str(log.task_uuid)) is not False for log in _logs(db, task_uuids)) else None
 
 
-def refusal_for_recordings(db: Session, task_uuids: Collection[uuid.UUID]) -> Optional[str]:
-    """現在不能只刪錄音的原因。錄音在任務結束時才搬進保留音檔，所以批次的檔案也要等。"""
+def refusal_for_retained_audio(db: Session, task_uuids: Collection[uuid.UUID]) -> Optional[str]:
+    """錄音在任務結束時才搬進保留音檔，所以批次的檔案也要等。"""
     return _NOT_ENDED if any(cast(str, log.status) in UNFINISHED for log in _logs(db, task_uuids)) else None
 
 
@@ -48,7 +46,7 @@ def preview(db: Session, task_uuids: Collection[uuid.UUID]) -> DeletionResponse:
         elif shown is not None:
             items += len(MeetingRepository.resting_only_on(db, cast(uuid.UUID, shown.id), task_uuids))
     return DeletionResponse(
-        recordings=sum(audio_store.resolve(cast(Optional[str], log.audio_filename)) is not None for log in logs),
+        retained_audio=sum(audio_store.resolve(cast(Optional[str], log.audio_filename)) is not None for log in logs),
         transcripts=sum(cast(str, log.status) == TaskStatus.COMPLETED for log in logs),
         corrected_segments=sum(segment["corrected"] for log in logs
                                for segment in CorrectionRepository.corrected_version(db, log.task_uuid)),
@@ -58,8 +56,8 @@ def preview(db: Session, task_uuids: Collection[uuid.UUID]) -> DeletionResponse:
 
 
 def delete(db: Session, task_uuids: Collection[uuid.UUID]) -> bool:
-    """在同一個交易裡刪，任務紀錄刪不掉時，校正不會先不見（ADR 0007）。False 是紀錄已經不在了。"""
-    recordings = TranscriptionLogRepository().lock(db, task_uuids)
+    """False 是紀錄已經不在了。"""
+    retained = TranscriptionLogRepository().lock(db, task_uuids)
     audio_names = _audio_names(db, task_uuids)
     speaker_names = {task_uuid: CorrectionRepository.speaker_names(db, task_uuid) for task_uuid in task_uuids}
     organizing = []
@@ -70,8 +68,8 @@ def delete(db: Session, task_uuids: Collection[uuid.UUID]) -> bool:
     for task_uuid in task_uuids:
         CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
         TranscriptSegmentRepository.delete_for_task(db, task_uuid, commit=False)
-        found = HistoryRepository().delete_log(db, task_uuid, commit=False) or found
-    retained_audio.mark_for_deletion(db, recordings)
+        found = HistoryRepository().delete_log(db, task_uuid) or found
+    retained_audio.mark_for_deletion(db, retained.values())
     db.commit()
     organizer.stop(organizing)
     _delete_audio(db, audio_names)
@@ -79,12 +77,12 @@ def delete(db: Session, task_uuids: Collection[uuid.UUID]) -> bool:
     return found
 
 
-def delete_recordings(db: Session, task_uuids: Collection[uuid.UUID]) -> None:
+def delete_retained_audio(db: Session, task_uuids: Collection[uuid.UUID]) -> None:
     records = TranscriptionLogRepository()
-    recordings = records.lock(db, task_uuids)
+    retained = records.lock(db, task_uuids)
     audio_names = _audio_names(db, task_uuids)
     records.forget_audio(db, task_uuids)
-    retained_audio.mark_for_deletion(db, recordings)
+    retained_audio.mark_for_deletion(db, retained.values())
     db.commit()
     _delete_audio(db, audio_names)
 

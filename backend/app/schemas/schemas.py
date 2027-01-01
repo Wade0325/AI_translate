@@ -530,7 +530,7 @@ class DeleteRetainedAudioResponse(BaseModel):
 
 class DeletionResponse(BaseModel):
     """刪掉一筆任務或一場會議時，會一起刪掉什麼。"""
-    recordings: int
+    retained_audio: int
     transcripts: int
     corrected_segments: int
     minutes: bool

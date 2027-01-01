@@ -40,7 +40,7 @@ def test_what_deleting_a_meeting_deletes_is_told_first(api, fake, fake_language_
     meeting_id = add_meeting(api, task)
     organized(api, meeting_id)
 
-    expected = {"recordings": 1, "transcripts": 1, "corrected_segments": 2, "minutes": True, "minutes_items": 0}
+    expected = {"retained_audio": 1, "transcripts": 1, "corrected_segments": 2, "minutes": True, "minutes_items": 0}
     assert what_is_deleted(api, f"meetings/{meeting_id}") == expected
 
 
@@ -48,7 +48,7 @@ def test_what_deleting_a_file_deletes_is_told_first_whether_it_is_a_meeting_or_n
         api, fake, fake_language_model, monkeypatch):
     task = transcribe(api, fake, LINES)
     correct(api, task, 0, text="那預算就七十萬。")
-    expected = {"recordings": 1, "transcripts": 1, "corrected_segments": 1, "minutes": False, "minutes_items": 0}
+    expected = {"retained_audio": 1, "transcripts": 1, "corrected_segments": 1, "minutes": False, "minutes_items": 0}
     assert what_is_deleted(api, f"history/{task}") == expected
 
     fake_language_model.script = list(MINUTES)
@@ -130,7 +130,7 @@ def test_a_meeting_whose_recording_was_not_retained_works_all_the_same(
 
     assert (done["status"], done["files"]) == ("completed", [{"task_uuid": task, "audio_available": False}])
     assert what_is_deleted(api, f"meetings/{meeting_id}") == {
-        "recordings": 0, "transcripts": 1, "corrected_segments": 0, "minutes": True, "minutes_items": 0}
+        "retained_audio": 0, "transcripts": 1, "corrected_segments": 0, "minutes": True, "minutes_items": 0}
     assert api.delete(f"/api/v1/meetings/{meeting_id}/audio").json() == done
     assert api.post(f"/api/v1/meetings/{meeting_id}/unmark").status_code == 200
     again = add_meeting(api, task)
@@ -236,7 +236,7 @@ def test_deleting_one_of_two_files_deletes_only_what_rests_on_it_in_every_versio
     db_session.add_all(MinutesItem(minutes_id=minutes_id, seq=99, kind="decision", text="自己加的。", author="user")
                        for minutes_id in db_session.scalars(select(MeetingMinutes.id)))
     db_session.commit()
-    expected = {"recordings": 1, "transcripts": 1, "corrected_segments": 0, "minutes": False, "minutes_items": 2}
+    expected = {"retained_audio": 1, "transcripts": 1, "corrected_segments": 0, "minutes": False, "minutes_items": 2}
     assert what_is_deleted(api, f"history/{first}") == expected
 
     assert api.delete(f"/api/v1/history/{first}").status_code == 200

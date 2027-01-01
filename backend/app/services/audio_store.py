@@ -157,6 +157,12 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class Usages:
+    of_meetings: Usage
+    others: Usage
+
+
+@dataclass(frozen=True)
 class Deleted:
     deleted: int
     failed: int
@@ -168,24 +174,24 @@ def _files_in(directory: Path) -> list[Path]:
     return [path for path in directory.iterdir() if path.is_file()]
 
 
-def _stored_files(keep: Collection[str]) -> list[Path]:
-    """``keep`` 是任務 id：保留音檔的主檔名就是它。"""
-    return [path for path in _files_in(store_path()) if path.stem not in keep]
-
-
-def usage(keep: Collection[str]) -> tuple[Usage, Usage]:
-    """其他的，和 ``keep`` 的。"""
-    sizes: tuple[list[int], list[int]] = [], []
+def usage(meeting_tasks: Collection[str]) -> Usages:
+    of_meetings: list[int] = []
+    others: list[int] = []
     for path in _files_in(store_path()):
         with suppress(OSError):
-            sizes[path.stem in keep].append(path.stat().st_size)
-    others, kept = (Usage(file_count=len(found), total_bytes=sum(found)) for found in sizes)
-    return others, kept
+            (of_meetings if path.stem in meeting_tasks else others).append(path.stat().st_size)
+    return Usages(of_meetings=_usage_of(of_meetings), others=_usage_of(others))
+
+
+def _usage_of(sizes: list[int]) -> Usage:
+    return Usage(file_count=len(sizes), total_bytes=sum(sizes))
 
 
 def delete_all(keep: Collection[str]) -> Deleted:
     deleted = failed = 0
-    for path in _stored_files(keep):
+    for path in _files_in(store_path()):
+        if path.stem in keep:
+            continue
         try:
             path.unlink()
             deleted += 1
@@ -202,7 +208,10 @@ def purge_expired(keep: Collection[str]) -> int:
         return 0
     cutoff = time.time() - settings.audio_retention_days * 86400
     removed = 0
-    for path in _stored_files(keep):
+    for path in _files_in(store_path()):
+        if path.stem in keep:
+            restart_retention(path.name)
+            continue
         try:
             if path.stat().st_mtime < cutoff:
                 path.unlink()

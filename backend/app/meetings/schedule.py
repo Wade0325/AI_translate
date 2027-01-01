@@ -118,10 +118,7 @@ def _due(db: Session) -> bool:
 
 
 def _files_left(db: Session) -> bool:
-    """先看上傳、再看任務：檔案剛好從上傳變成任務時，才不會兩邊都沒看到。
-
-    結果寫不進資料庫的任務，紀錄會一直停在「處理中」，所以再問執行模式它還在不在；剛收完的可能還沒排進隊伍，不問。
-    """
+    """先看上傳、再看任務：檔案剛好從上傳變成任務時，才不會兩邊都沒看到。"""
     records = TranscriptionLogRepository()
     receiving, received = incoming_uploads.incoming(clock())
     if receiving or received - records.recorded_uploads(db, received):

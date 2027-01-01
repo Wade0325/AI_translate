@@ -272,7 +272,7 @@ test('「取消」沒有送出時寫出來，可以再按一次（#445）', asyn
 })
 
 const WITHOUT_RECORDING = { files: [{ task_uuid: 'task-1', audio_available: false }] }
-const DELETION = { recordings: 1, transcripts: 1, corrected_segments: 12, minutes: true, minutes_items: 0 }
+const DELETION = { retained_audio: 1, transcripts: 1, corrected_segments: 12, minutes: true, minutes_items: 0 }
 const menuItems = (page) => page.locator('.ant-dropdown').getByRole('menuitem')
 const dialog = (page) => page.getByRole('dialog')
 const sent = (backend) => backend.requests.filter(({ method }) => method !== 'GET').map(({ method, path }) => `${method} ${path}`)

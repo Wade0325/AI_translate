@@ -1,7 +1,7 @@
 /** @param {import('../services/api').Deletion} deletion */
-export function deletionNote({ recordings, transcripts, corrected_segments, minutes, minutes_items }) {
+export function deletionNote({ retained_audio, transcripts, corrected_segments, minutes, minutes_items }) {
   const things = [
-    recordings > 0 && `${recordings} 個錄音`,
+    retained_audio > 0 && `${retained_audio} 個錄音`,
     transcripts > 0 && `${transcripts} 份逐字稿`,
     corrected_segments > 0 && `${corrected_segments} 句校正`,
     minutes && '會議紀錄',

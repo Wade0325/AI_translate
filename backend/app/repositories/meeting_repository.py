@@ -36,7 +36,6 @@ class MeetingRepository:
 
     @staticmethod
     def of_tasks(db: Session, task_uuids: Collection[uuid.UUID]) -> Dict[uuid.UUID, bool]:
-        """採用這些任務的會議，和它的檔案是不是全部都在裡面。"""
         meetings = db.scalars(select(MeetingFile.meeting_id).where(MeetingFile.task_uuid.in_(task_uuids)).distinct())
         return {meeting_id: set(MeetingRepository.task_uuids(db, meeting_id)) <= set(task_uuids)
                 for meeting_id in meetings.all()}
@@ -88,7 +87,7 @@ class MeetingRepository:
     @staticmethod
     def remove_files(db: Session, meeting_id: uuid.UUID, task_uuids: Collection[uuid.UUID],
                      speaker_names: Mapping[uuid.UUID, Mapping[str, str]]) -> List[uuid.UUID]:
-        """會議還有別的檔案時。正在整理的那一版改回等著，用剩下的檔案重做；回那一版，commit 之後由呼叫的人停下。"""
+        """會議還有別的檔案時用。回正在整理的那一版，commit 之後由呼叫的人停下。"""
         used = select(MinutesFile.minutes_id).join(MeetingMinutes, MeetingMinutes.id == MinutesFile.minutes_id).where(
             MeetingMinutes.meeting_id == meeting_id, MinutesFile.task_uuid.in_(task_uuids)).distinct()
         for minutes_id in db.scalars(used).all():
@@ -103,7 +102,6 @@ class MeetingRepository:
 
     @staticmethod
     def resting_only_on(db: Session, minutes_id: uuid.UUID, task_uuids: Collection[uuid.UUID]) -> List[int]:
-        """只根據這些檔案的項目；使用者自己加的沒有出處，不在裡面。"""
         on_others = func.count(case((MinutesCitation.task_uuid.not_in(task_uuids), 1)))
         return list(db.scalars(
             select(MinutesCitation.item_id).join(MinutesItem, MinutesItem.id == MinutesCitation.item_id)
@@ -126,7 +124,7 @@ class MeetingRepository:
             select(minutes.id, minutes.requested_at, minutes.created_at, func.max(log.completed_at))
             .join(MeetingFile, MeetingFile.meeting_id == minutes.meeting_id)
             .outerjoin(log, log.task_uuid == MeetingFile.task_uuid)
-            .where(minutes.status == MinutesStatus.WAITING)
+            .where(minutes.status.in_(UNFINISHED))
             .group_by(minutes.id).having(transcribed == func.count(MeetingFile.id)))
         return [ReadyMinutes(minutes_id, requested_at, max(added_at, transcribed_at or added_at))
                 for minutes_id, requested_at, added_at, transcribed_at in rows]
