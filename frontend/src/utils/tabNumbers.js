@@ -1,4 +1,4 @@
-import { TASK_STATUS } from '../constants/taskStatus';
+import { ENDED } from '../constants/taskStatus';
 
 /**
  * @typedef {import('../services/api').CurrentTasks} CurrentTasks
@@ -6,7 +6,6 @@ import { TASK_STATUS } from '../constants/taskStatus';
  * @typedef {{ uid: string, status: string, sessionId?: string | null, task_uuid?: string | null }} BrowserFile
  */
 
-const ENDED = new Set([TASK_STATUS.COMPLETED, TASK_STATUS.FAILED, TASK_STATUS.CANCELLED]);
 const unfinished = (files) => files.filter((file) => !ENDED.has(file.status_code));
 
 const SENT = new Set(['processing', 'batch_pending']);

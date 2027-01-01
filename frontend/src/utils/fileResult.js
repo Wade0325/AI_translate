@@ -1,8 +1,7 @@
-import { TASK_STATUS } from '../constants/taskStatus';
+import { ENDED, TASK_STATUS } from '../constants/taskStatus';
 import { failureOf } from './failure';
 import { connectionRestored } from './connectionLoss';
 
-const ENDED = [TASK_STATUS.COMPLETED, TASK_STATUS.FAILED, TASK_STATUS.CANCELLED];
 const TRANSCRIBING = /^轉錄中( \d+\/\d+ 分鐘)?$/;
 
 function statusTextOf({ status_text: text, progress_seconds: seconds, progress_total_seconds: total }) {
@@ -18,7 +17,7 @@ export function applyFileResult(file, data) {
     task_uuid: data.task_uuid,
   };
   const notice = data.progress_notice === undefined ? progressNotice : data.progress_notice;
-  if (notice && !ENDED.includes(data.status_code)) next.progressNotice = notice;
+  if (notice && !ENDED.has(data.status_code)) next.progressNotice = notice;
   if (data.status_code === TASK_STATUS.COMPLETED) {
     next.status = 'completed';
     next.percent = 100;

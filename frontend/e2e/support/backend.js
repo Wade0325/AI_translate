@@ -99,6 +99,20 @@ export const currentTasks = (fields = {}) => ({
     processing: [], queued: [], failed: [], batches: [], unseen_completed: 0, ...fields,
 })
 
+export function unseenOnServer(unseen, processing = []) {
+    const server = { unseen, processing }
+    return Object.assign(server, {
+        routes: {
+            'GET /tasks': () => currentTasks({ processing: server.processing, unseen_completed: server.unseen }),
+            'POST /tasks/seen': () => {
+                const seen = server.unseen
+                server.unseen = 0
+                return { seen }
+            },
+        },
+    })
+}
+
 const DEFAULT_ROUTES = {
     'GET /providers': PROVIDERS,
     'GET /version': { version: 'v0.1.0-test' },
@@ -126,6 +140,12 @@ const DEFAULT_ROUTES = {
 const REPLY = Symbol('reply')
 
 export const reply = (status, body) => ({ [REPLY]: true, status, body })
+
+export function gate() {
+    let open
+    const opened = new Promise((resolve) => { open = resolve })
+    return { opened, open }
+}
 
 function toFulfill(response) {
     const { status, body } = response?.[REPLY] ? response : { status: 200, body: response }

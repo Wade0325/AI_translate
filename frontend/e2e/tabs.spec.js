@@ -126,24 +126,26 @@ test('重新整理、按上一頁都停在原本的分頁', async ({ page, mockB
     await expect(litTab(page)).toHaveText('加入檔案')
 })
 
-test('分頁列不跟著內容捲走；用鍵盤往回走時，停著的地方不會被它蓋住', async ({ page, mockBackend }) => {
-    await mockBackend({ routes: { 'GET /history': historyOf(Array.from({ length: 10 }, (_, i) => record(i))) } })
-    await page.setViewportSize({ width: 1280, height: 420 })
-    await page.goto('/history')
-    await page.getByRole('row', { name: '訪談_9.wav' }).getByRole('button').last().focus()
+for (const width of [1280, 360]) {
+    test(`視窗寬 ${width} 時，分頁列不跟著內容捲走；用鍵盤往回走時，停著的地方不會被它蓋住`, async ({ page, mockBackend }) => {
+        await mockBackend({ routes: { 'GET /history': historyOf(Array.from({ length: 10 }, (_, i) => record(i))) } })
+        await page.setViewportSize({ width, height: 420 })
+        await page.goto('/history')
+        await page.getByRole('row', { name: '訪談_9.wav' }).getByRole('button').last().focus()
 
-    const strip = await tabStrip(page).boundingBox()
-    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(400)
-    expect(strip.y).toBe(0)
-    const focusedTop = () => page.evaluate(() => {
-        const { activeElement } = document
-        return activeElement.closest('nav') ? null : activeElement.getBoundingClientRect().top
+        const strip = await tabStrip(page).boundingBox()
+        expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(400)
+        expect(strip.y).toBe(0)
+        const focusedTop = () => page.evaluate(() => {
+            const { activeElement } = document
+            return activeElement.closest('nav') ? null : activeElement.getBoundingClientRect().top
+        })
+        const tops = []
+        for (let top = await focusedTop(); top !== null; top = await focusedTop()) {
+            tops.push(top)
+            await page.keyboard.press('Shift+Tab')
+        }
+        expect(tops.length).toBeGreaterThan(10)
+        expect(Math.min(...tops)).toBeGreaterThan(strip.height - 1)
     })
-    const tops = []
-    for (let top = await focusedTop(); top !== null; top = await focusedTop()) {
-        tops.push(top)
-        await page.keyboard.press('Shift+Tab')
-    }
-    expect(tops.length).toBeGreaterThan(10)
-    expect(Math.min(...tops)).toBeGreaterThan(strip.height - 1)
-})
+}

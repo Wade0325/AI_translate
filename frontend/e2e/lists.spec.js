@@ -14,7 +14,6 @@ const record = (original_filename) => ({
     tail_loss_from_seconds: null, correctable: true, has_corrections: false,
 })
 
-/** 兩頁的清單裡都只有這一個檔案 */
 function oneFile(filename) {
     const server = { filename }
     return Object.assign(server, {

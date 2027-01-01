@@ -2,7 +2,7 @@ import { utimes, writeFile } from 'node:fs/promises'
 import { test, expect, download } from './support/test.js'
 import {
     CPU_DEVICE, GEMINI_UPLOAD_NOTICE, GPU_DEVICE, QUEUED_TEXT, SUBMISSION_FAILED_TEXT, TRANSCRIPTS, UPLOAD_LIMITS,
-    readiness, reply, transcriptionMessages,
+    gate, readiness, reply, transcriptionMessages,
 } from './support/backend.js'
 import {
     AUDIO, addAudio, addFiles, audioFile, fileInput, openPage, openResults, showTab, startButton, startTranscription,
@@ -678,12 +678,6 @@ test('伺服器還沒回應就關掉連線時，檔案卡顯示提交失敗，�
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
     await expect(startButton(page)).toBeEnabled()
 })
-
-function gate() {
-    let open
-    const opened = new Promise((resolve) => { open = resolve })
-    return { opened, open }
-}
 
 test('排隊中之後連線斷了：檔案卡寫出連線中斷，不再停在排隊中；接回之後接著顯示進度與結果（#280）', async ({ page, mockBackend }) => {
     let messages

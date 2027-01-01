@@ -1,5 +1,5 @@
 import { test, expect } from './support/test.js'
-import { currentTasks, reply, transcriptionMessages } from './support/backend.js'
+import { currentTasks, gate, reply, transcriptionMessages, unseenOnServer } from './support/backend.js'
 import { MEETING, transcript } from './support/correction.js'
 import { addAudio, addFiles, audioFile, litTab, showTab, startTranscription, tab, tabStrip, waitUntilDone } from './support/steps.js'
 
@@ -45,12 +45,6 @@ test('數字是 0 的那一段不寫：只有排隊的時候是「轉錄中・�
 
     await expect(tabStrip(page).getByRole('link')).toHaveText(['加入檔案', '轉錄中', '已完成', '設定'])
 })
-
-function gate() {
-    let open
-    const opened = new Promise((resolve) => { open = resolve })
-    return { opened, open }
-}
 
 const recordLabels = (page) => tabStrip(page).evaluate((strip) => {
     window.labels = []
@@ -121,21 +115,6 @@ test('一個檔案從加入到轉好，標籤上從頭到尾都是一個，不�
         '加入檔案｜轉錄中｜已完成 1 個新的',
     ])
 })
-
-/** 假後端記得有幾個還沒看過，送來 POST /tasks/seen 才歸零 */
-function unseenOnServer(unseen, processing = []) {
-    const server = { unseen, processing }
-    return Object.assign(server, {
-        routes: {
-            'GET /tasks': () => currentTasks({ processing: server.processing, unseen_completed: server.unseen }),
-            'POST /tasks/seen': () => {
-                const seen = server.unseen
-                server.unseen = 0
-                return { seen }
-            },
-        },
-    })
-}
 
 test('轉好一個，「已完成」加一；打開清單就歸零，離開之後也不會再出現', async ({ page, mockBackend }) => {
     const server = unseenOnServer(1)

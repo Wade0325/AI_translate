@@ -1,5 +1,5 @@
 import { test, expect, download } from './support/test.js'
-import { TRANSCRIPTS, currentTasks, reply } from './support/backend.js'
+import { TRANSCRIPTS, reply, unseenOnServer } from './support/backend.js'
 import { openPage } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
@@ -78,17 +78,12 @@ test('打開清單時先記成看過，記完才讀清單：反過來的話，�
 })
 
 test('停在清單上又有轉好的：用上一次查詢的條件重讀，不跳回第一頁；打了還沒按搜尋的字不算', async ({ page, mockBackend }) => {
-    let unseen = 0
+    const server = unseenOnServer(0)
     let items = RECORDS
     const backend = await mockBackend({
         routes: {
             ...HISTORY_ROUTES,
-            'GET /tasks': () => currentTasks({ unseen_completed: unseen }),
-            'POST /tasks/seen': () => {
-                const seen = unseen
-                unseen = 0
-                return { seen }
-            },
+            ...server.routes,
             'GET /history': ({ query }) => pageOf(items, { total: 25, page: Number(query.page), total_pages: 3 }),
             'GET /history/stats': () => ({ ...HISTORY_ROUTES['GET /history/stats'], completed_tasks: items.length - 1 }),
         },
@@ -103,7 +98,7 @@ test('停在清單上又有轉好的：用上一次查詢的條件重讀，不�
     await keyword.fill('會議 還沒按搜尋')
 
     items = [{ ...RECORDS[0], task_uuid: 'task-9', original_filename: 'just_finished.wav' }, ...RECORDS]
-    unseen = 1
+    server.unseen = 1
     await page.clock.fastForward(5000)
 
     await expect(recordRow(page, 'just_finished.wav')).toBeVisible()
