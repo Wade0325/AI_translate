@@ -13,7 +13,7 @@ logger = setup_logger(__name__)
 MASK_FILL = "********"
 _MIN_LENGTH_TO_SHOW_EDGES = 16
 
-PLAINTEXT_API_KEY_MESSAGE = ("請求不能帶明文的 API 金鑰：請先到 Settings 存好金鑰，"
+PLAINTEXT_API_KEY_MESSAGE = ("請求不能帶明文的 API 金鑰：請先到設定頁存好金鑰，"
                              "請求不帶金鑰（或只帶設定頁顯示的遮罩值）即可")
 
 

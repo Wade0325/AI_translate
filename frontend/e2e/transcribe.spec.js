@@ -221,7 +221,7 @@ test('選本機送出一個檔案，顯示處理中，完成後到結果頁下�
     await addAudio(page)
     await startTranscription(page)
 
-    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^轉錄中$/ })).toBeVisible()
     finish()
     await waitUntilDone(page)
     await expect(page.getByTestId('tail-loss-notice')).toHaveCount(0)
@@ -310,7 +310,7 @@ test('檔案卡的下載：每一種輸出格式都拿得到檔案，內容是�
     }
 })
 
-test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫明到 History 頁面下載（#423）', async ({ page, mockBackend }) => {
+test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫明到「已完成」下載（#423）', async ({ page, mockBackend }) => {
     await mockBackend({
         routes: { 'POST /upload': { filename: 'upload.wav' } },
         batch: async (request, send, close) => close(),
@@ -321,15 +321,15 @@ test('檔案卡的下載：批次模式完成、沒有任務 id 的檔案，寫�
     const downloads = []
     page.on('download', (d) => downloads.push(d.suggestedFilename()))
     await startBatchOfTwo(page)
-    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toHaveCount(2)
+    await expect(page.getByText(`完成，到「${PAGES.history.name}」下載`, { exact: true })).toHaveCount(2)
 
     await pickCardFormat(page, 'SRT')
 
-    await expect(page.getByText(`meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    await expect(page.getByText(`meeting.wav 的轉錄結果請到「${PAGES.history.name}」下載`)).toBeVisible()
     expect(downloads).toEqual([])
 })
 
-test('檔案卡的下載：批次裡轉錄失敗的檔案，取回之後請使用者到 History 頁面看原因，不叫人稍後再試（#423）', async ({ page, mockBackend }) => {
+test('檔案卡的下載：批次裡轉錄失敗的檔案，取回之後請使用者到「已完成」看原因，不叫人稍後再試（#423）', async ({ page, mockBackend }) => {
     let submitted
     let status = 'POLLING'
     const failed = () => submitted.files[0]
@@ -367,17 +367,17 @@ test('檔案卡的下載：批次裡轉錄失敗的檔案，取回之後請使�
 
     status = 'COMPLETED'
     await page.clock.runFor(30_000)
-    await expect(page.getByText(`完成，到 ${PAGES.tasks.name} 取回`, { exact: true })).toHaveCount(2)
+    await expect(page.getByText(`完成，到「${PAGES.tasks.name}」取回`, { exact: true })).toHaveCount(2)
     await switchPage(page, PAGES.tasks)
     await page.getByRole('button', { name: '取回結果' }).click()
     await expect(page.getByText(/^已取回 1 /)).toBeVisible()
     await switchPage(page, PAGES.transcribe)
     await page.clock.runFor(30_000)
-    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toHaveCount(2)
+    await expect(page.getByText(`完成，到「${PAGES.history.name}」下載`, { exact: true })).toHaveCount(2)
 
     await pickCardFormat(page, 'SRT')
 
-    await expect(page.getByText(`meeting.wav 沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看`)).toBeVisible()
+    await expect(page.getByText(`meeting.wav 沒有轉錄完成，原因請到「${PAGES.history.name}」看`)).toBeVisible()
     expect(downloads).toEqual([])
 })
 
@@ -404,19 +404,19 @@ async function resendAsBatchAfterFailure(page, mockBackend, batch) {
 
     await page.getByLabel('處理模式').selectOption('batch')
     await startTranscription(page)
-    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`完成，到「${PAGES.history.name}」下載`, { exact: true })).toBeVisible()
 }
 
 const batchSubmitted = (batchId) => ({
     client_id: batchId, status_code: 'BATCH_SUBMITTED', status_text: '等待批次結果',
 })
 
-test('檔案卡的下載：失敗過的檔案改用批次再送，還沒收到新的任務 id 連線就斷了，請使用者到 History 頁面下載（#423）', async ({ page, mockBackend }) => {
+test('檔案卡的下載：失敗過的檔案改用批次再送，還沒收到新的任務 id 連線就斷了，請使用者到「已完成」下載（#423）', async ({ page, mockBackend }) => {
     await resendAsBatchAfterFailure(page, mockBackend, async (request, send, close) => close())
 
     await pickCardFormat(page, 'SRT')
 
-    await expect(page.getByText(`meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    await expect(page.getByText(`meeting.wav 的轉錄結果請到「${PAGES.history.name}」下載`)).toBeVisible()
     await openResults(page)
     await expect(page.getByText('meeting.wav', { exact: true })).toBeVisible()
     await expect(page.getByRole('link', { name: '校正' })).toHaveCount(0)
@@ -451,12 +451,12 @@ test('任務失敗時，檔案卡寫出原因、下一步與錯誤碼，可以�
 
     const notice = page.getByTestId('failure-notice')
     await expect(notice.getByText('Gemini 不接受這把 API 金鑰')).toBeVisible()
-    await expect(notice.getByText(`到${PAGES.settings.zhName}頁的 Gemini 換一把可用的 API Key`)).toBeVisible()
+    await expect(notice.getByText(`到${PAGES.settings.name}頁的 Gemini 換一把可用的 API Key`)).toBeVisible()
     await expect(notice.getByText(`錯誤碼 GEMINI_KEY_REJECTED · ${detail}`)).toBeVisible()
     await expect(page.getByText('1 個任務失敗')).toBeVisible()
     await expect(startButton(page)).toBeEnabled()
 
-    await notice.getByRole('link', { name: `前往${PAGES.settings.zhName}頁` }).click()
+    await notice.getByRole('link', { name: `前往${PAGES.settings.name}頁` }).click()
     await expect(page).toHaveURL(PAGES.settings.path)
 })
 
@@ -742,10 +742,10 @@ test('連不上伺服器時說明要重新開啟 Mimiji；重新開啟之後自�
     const notice = page.getByTestId('connection-notice')
     await expect(notice.getByText('連不上伺服器，Mimiji 可能已經關閉')).toBeVisible()
     await expect(notice.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toBeVisible()
-    await expect(notice.getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
-    await expect(notice.getByRole('link', { name: PAGES.history.zhName })).toHaveAttribute('href', PAGES.history.path)
+    await expect(notice.getByRole('link', { name: PAGES.tasks.name })).toHaveAttribute('href', PAGES.tasks.path)
+    await expect(notice.getByRole('link', { name: PAGES.history.name })).toHaveAttribute('href', PAGES.history.path)
     await expect(page.getByText('連不上伺服器', { exact: true })).toBeVisible()
-    await expect(page.getByText('轉錄中')).toHaveCount(0)
+    await expect(page.locator('.ant-tag', { hasText: '轉錄中' })).toHaveCount(0)
 
     restarted.open()
     const failure = page.getByTestId('failure-notice')
@@ -899,7 +899,7 @@ test('批次上傳時連不上伺服器：說明要重新開啟 Mimiji；重新�
     const notices = page.getByTestId('connection-notice')
     await expect(notices.getByText('連不上伺服器，Mimiji 可能已經關閉')).toHaveCount(2)
     await expect(notices.getByText(/請重新開啟 Mimiji（免安裝版是 Mimiji.exe/)).toHaveCount(2)
-    await expect(notices.first().getByRole('link', { name: `${PAGES.tasks.zhName}頁` })).toHaveAttribute('href', PAGES.tasks.path)
+    await expect(notices.first().getByRole('link', { name: PAGES.tasks.name })).toHaveAttribute('href', PAGES.tasks.path)
     await expect(page.getByText('連不上伺服器', { exact: true })).toHaveCount(2)
 
     restarted.open()
@@ -947,7 +947,7 @@ test('顯卡和 CPU 都用不了時仍預設本機：說明原因、停用 Start
 })
 
 test('選的本機模型缺模型權重時，停用 Start 並指向設定頁', async ({ page, mockBackend }) => {
-    const message = '本機模型權重尚未下載完成，請至 Settings 頁面下載（缺少: OpenMOSS-Team/MOSS-Transcribe-Diarize）'
+    const message = '本機模型權重尚未下載完成，請至設定頁下載（缺少: OpenMOSS-Team/MOSS-Transcribe-Diarize）'
     await mockBackend({
         routes: { 'GET /setting/local-models/readiness': readiness({ ready: false, reason: 'missing_weights', message }) },
     })
@@ -958,7 +958,7 @@ test('選的本機模型缺模型權重時，停用 Start 並指向設定頁', a
     await expect(startButton(page)).toBeDisabled()
     await expect(page.getByRole('button', { name: '改用 Gemini' })).toHaveCount(0)
 
-    await page.getByRole('link', { name: `到${PAGES.settings.zhName}頁下載` }).click()
+    await page.getByRole('link', { name: `到${PAGES.settings.name}頁下載` }).click()
     await expect(page).toHaveURL(PAGES.settings.path)
 })
 
@@ -979,7 +979,7 @@ const weightsStatus = (downloaded) => ({
 const readinessRequests = (backend) => backend.requests.filter((r) => r.path === '/setting/local-models/readiness')
 
 test('缺模型權重：到設定頁下載完，從側欄回到轉錄頁（不重新整理），訊息消失、可以按 Start', async ({ page, mockBackend }) => {
-    const message = '本機模型權重尚未下載完成，請至 Settings 頁面下載（缺少: OpenMOSS-Team/MOSS-Transcribe-Diarize）'
+    const message = '本機模型權重尚未下載完成，請至設定頁下載（缺少: OpenMOSS-Team/MOSS-Transcribe-Diarize）'
     const machine = { downloaded: false }
     const backend = await mockBackend({
         routes: {
@@ -997,7 +997,7 @@ test('缺模型權重：到設定頁下載完，從側欄回到轉錄頁（不�
     await expect(page.getByText(message)).toBeVisible()
     await expect(startButton(page)).toBeDisabled()
 
-    await page.getByRole('link', { name: `到${PAGES.settings.zhName}頁下載` }).click()
+    await page.getByRole('link', { name: `到${PAGES.settings.name}頁下載` }).click()
     await page.getByRole('button', { name: /下載模型權重/ }).click()
     await expect(page.getByRole('button', { name: /下載模型權重/ })).toHaveCount(0)
     await switchPage(page, PAGES.transcribe)
@@ -1564,7 +1564,7 @@ test('取消時檔案卡的狀態：等回應時是取消中，請求失敗就�
     await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await startTranscription(page)
-    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^轉錄中$/ })).toBeVisible()
 
     await cancelOnCard(page)
     await expect(page.getByText('取消中', { exact: true })).toBeVisible()
@@ -1637,7 +1637,7 @@ async function cancelBeforeTheTaskStops(page, mockBackend, { transcribe, ...opti
     if (options.batch) await page.getByLabel('供應商').selectOption('google')
     await addAudio(page)
     await startTranscription(page)
-    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^轉錄中$/ })).toBeVisible()
     await cancelOnCard(page)
     await expect(page.getByText('已取消', { exact: true })).toBeVisible()
     return {
@@ -1713,7 +1713,7 @@ async function cancelAsItFinishes(page, mockBackend, routes = {}) {
     await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await startTranscription(page)
-    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^轉錄中$/ })).toBeVisible()
     await cancelOnCard(page)
     return announced
 }
@@ -1733,7 +1733,7 @@ test('按取消時任務剛好轉完、轉錄結果取不回來：收到完成�
     const announced = await cancelAsItFinishes(page, mockBackend, {
         'GET /history/:task_uuid/download/:fmt': reply(500, { detail: '伺服器出錯了' }),
     })
-    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`完成，到「${PAGES.history.name}」下載`, { exact: true })).toBeVisible()
 
     announced.open()
 
@@ -1756,7 +1756,7 @@ test('伺服器說取消了、已取消的廣播卻沒有送到（Docker 模式�
     await openPage(page, PAGES.transcribe)
     await addAudio(page)
     await startTranscription(page)
-    await expect(page.getByText('轉錄中', { exact: true })).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^轉錄中$/ })).toBeVisible()
 
     await cancelOnCard(page)
     await expect(page.getByText('已取消', { exact: true })).toBeVisible()
@@ -1779,7 +1779,7 @@ test('取消之後改用批次再送，送出之後舊任務才停下來：檔�
     await page.getByLabel('處理模式').selectOption('batch')
     await startTranscription(page)
 
-    await expect(page.getByText(`完成，到 ${PAGES.history.name} 下載`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`完成，到「${PAGES.history.name}」下載`, { exact: true })).toBeVisible()
 })
 
 test('選本機時，檔案卡不提供附加使用者文稿的按鈕；選 Gemini 時有（#66）', async ({ page, mockBackend }) => {

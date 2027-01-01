@@ -410,7 +410,7 @@ class GeminiProvider:
                 raise ApiKeyMissingError("沒有設定 Gemini 的 API 金鑰")
             client = GeminiClient(api_key).client
             if not client:
-                raise ValueError("無法用這把 API 金鑰建立 Gemini 的用戶端，請到 Settings 確認金鑰")
+                raise ValueError("無法用這把 API 金鑰建立 Gemini 的用戶端，請到設定頁確認金鑰")
         self._client: Any = client
         self._model = model
         self._sleep = sleep

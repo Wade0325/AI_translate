@@ -1190,7 +1190,7 @@ def test_recovery_without_a_google_key_points_to_settings_and_leaves_the_batch_w
 
     assert response.status_code == 400
     assert "API 金鑰" in response.json()["detail"]
-    assert "Settings" in response.json()["detail"]
+    assert "請先到設定頁" in response.json()["detail"]
     assert shown(api, "batch-no-key") == ("POLLING", False, True)
 
 

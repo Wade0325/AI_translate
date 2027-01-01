@@ -28,7 +28,7 @@ Mimiji {VERSION} — Windows 免安裝版
      大部分用不到
    - 這些檔案都在本資料夾裡，不另外佔用 C 槽。本資料夾所在的磁碟不支援硬連結時
      （例如 exFAT 格式的隨身碟），安裝期間會另外多佔約 8 GB，裝好後一樣刪掉
-2. 模型權重（只有本機轉錄需要）：瀏覽器開啟之後，到 Settings 頁的
+2. 模型權重（只有本機轉錄需要）：瀏覽器開啟之後，到設定頁的
    Local Models (本機模型) 卡片按「下載模型權重」。
    - 沒有 NVIDIA 顯卡也能下載，用 CPU 轉錄
    - 預設模型約 3.7 GB；選用模型另需約 21 GB。視網速需要數分鐘到數十分鐘
@@ -42,7 +42,7 @@ Mimiji {VERSION} — Windows 免安裝版
 硬體需求
 --------
 - 作業系統：Windows（64 位元）
-- 本機轉錄：用 NVIDIA 顯卡或 CPU，在轉錄頁的「裝置」選；沒改過時，有可用的
+- 本機轉錄：用 NVIDIA 顯卡或 CPU，在「加入檔案」的「裝置」選；沒改過時，有可用的
   NVIDIA 顯卡就預選顯卡，沒有就預選 CPU
   - NVIDIA 顯卡：顯卡記憶體至少 12 GB，建議 16 GB。8–12 GB 沒有測過；低於 8 GB
     可能很慢，長音檔的說話者編號也比較容易對不上，畫面會提示，但照樣能用。
@@ -52,7 +52,7 @@ Mimiji {VERSION} — Windows 免安裝版
   - 用顯卡和用 CPU 都要另外安裝 Microsoft Visual C++ 可轉散發套件
     （x64，14.38 以上，安裝需要系統管理員權限）：https://aka.ms/vc14/vc_redist.x64.exe
     沒裝或太舊時，黑色視窗會在下載執行環境之前提醒；只用 Gemini 的話可以不裝
-- Gemini 轉錄：不需要顯卡，但要自備 Google Gemini API 金鑰，在 Settings 頁填入；
+- Gemini 轉錄：不需要顯卡，但要自備 Google Gemini API 金鑰，在設定頁填入；
   音檔會上傳到 Google
 - 只用 Gemini 的電腦，第一次啟動一樣會下載約 3.5 GB 的執行環境
 
@@ -63,7 +63,7 @@ Mimiji {VERSION} — Windows 免安裝版
 
 更新
 ----
-程式不會自己檢查或下載更新。目前的版本號在 Settings 頁的 About；
+程式不會自己檢查或下載更新。目前的版本號在設定頁的 About；
 新版本請到 https://github.com/Wade0325/AI_translate/releases 下載。
 從舊版升級：先關掉瀏覽器裡還開著的 Mimiji 分頁，再啟動新版。
 

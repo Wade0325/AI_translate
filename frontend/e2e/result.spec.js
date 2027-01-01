@@ -70,7 +70,7 @@ test('打包下載：主檔名相同的音檔各自一個檔，沒內容的不�
         'a.wav.srt': TRANSCRIPTS_OF['a.wav'].srt,
     })
     await expect(page.getByText(
-        `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`,
+        `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到「${PAGES.history.name}」下載`,
     )).toBeVisible()
 })
 
@@ -86,7 +86,7 @@ test('單檔下載：沒有內容時提示原因，不存出內容是 undefined 
     await expect(page.getByText('b.wav 沒有 SRT 內容')).toBeVisible()
 
     await pickFileFormat(page, 3, 'TXT (Plain Text)')
-    await expect(page.getByText(`c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    await expect(page.getByText(`c.wav 的轉錄結果請到「${PAGES.history.name}」下載`)).toBeVisible()
 
     expect(downloads).toEqual(['a.srt'])
 })
@@ -107,7 +107,7 @@ test('檔案卡下載的是校正後版本：向下載端點拿，不是完成�
     expect(Object.values(zip.entries)).toEqual([corrected, corrected, corrected])
 })
 
-test('任務紀錄已經在 History 刪掉時，檔案卡的下載說明原因，不出錯（#346）', async ({ page, mockBackend }) => {
+test('任務紀錄已經在「已完成」刪掉時，檔案卡的下載說明原因，不出錯（#346）', async ({ page, mockBackend }) => {
     const deleted = { detail: '找不到此任務紀錄' }
     await transcribeAll(page, mockBackend, {
         'GET /history/:task_uuid': reply(404, deleted),
@@ -117,13 +117,13 @@ test('任務紀錄已經在 History 刪掉時，檔案卡的下載說明原因�
     page.on('download', (d) => downloads.push(d.suggestedFilename()))
 
     await pickFileFormat(page, 0, 'SRT (Subtitles)')
-    await expect(page.getByText(`a.mp3 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`)).toBeVisible()
+    await expect(page.getByText(`a.mp3 的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果`)).toBeVisible()
 
     await page.getByRole('button', { name: /Download All/ }).hover()
     await page.getByText('SRT (All files)').click()
     await expect(page.getByText(
-        `沒有可以下載的 SRT 內容：c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載；`
-        + `a.mp3、a.wav、b.wav 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`,
+        `沒有可以下載的 SRT 內容：c.wav 的轉錄結果請到「${PAGES.history.name}」下載；`
+        + `a.mp3、a.wav、b.wav 的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果`,
     )).toBeVisible()
     expect(downloads).toEqual([])
 })

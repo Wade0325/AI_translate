@@ -234,7 +234,7 @@ export default function TaskPage() {
                 {tasks.length > 0 && (
                     <Popconfirm
                         title="確定要歸檔所有任務？"
-                        description={`歸檔後可在 ${PAGES.history.name} 頁面查看紀錄`}
+                        description={`歸檔後可在「${PAGES.history.name}」查看紀錄`}
                         onConfirm={dismissAllTasks}
                         okText="確定"
                         cancelText="取消"

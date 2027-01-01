@@ -12,7 +12,7 @@ describe('transcriptFileName：下載的檔名', () => {
   });
 });
 
-describe('downloadMenuItems：History 一列的下載選單', () => {
+describe('downloadMenuItems：「已完成」一列的下載選單', () => {
   const labels = (items) => items.map((item) => item.label);
 
   it('沒有校正的任務和以前一樣，只有四種輸出格式', () => {

@@ -79,5 +79,5 @@ class TranscriptionResponse(BaseModel):
                     "和 speaker_count 不同時，結果頁多一行提醒（#351 第 4 點）")
     tail_loss_from_seconds: Optional[float] = Field(
         default=None,
-        description="可能掉尾的起點（原音檔的秒數）：檔案卡、結果頁與 History 照它寫「從 mm:ss 起"
+        description="可能掉尾的起點（原音檔的秒數）：檔案卡、結果頁與「已完成」照它寫「從 mm:ss 起"
                     "可能沒有轉錄到」；沒有掉尾時是 None（app.transcription.tail_loss）")

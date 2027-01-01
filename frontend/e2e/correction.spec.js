@@ -8,7 +8,7 @@ import {
 } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
-test('History 只有能校正的任務有「校正」，點了開校正頁，網址帶任務 id', async ({ page, mockBackend }) => {
+test('「已完成」只有能校正的任務有「校正」，點了開校正頁，網址帶任務 id', async ({ page, mockBackend }) => {
     const record = (task_uuid, original_filename, correctable) => ({
         task_uuid, request_timestamp: '2026-11-14T10:00:00', completed_at: '2026-11-14T10:03:00',
         status: 'COMPLETED', original_filename, audio_duration_seconds: 20.0, model_used: 'moss-align',
@@ -136,7 +136,7 @@ test('打開之後保留音檔才讀不到時，播放列也換成一句說明',
 
 test.describe('直接開不能校正的任務的網址：寫一句說明，不出錯', () => {
     for (const [name, response, message] of [
-        ['任務不存在', reply(404, { detail: '找不到此任務紀錄' }), `找不到這個任務，可能已經在 ${PAGES.history.name} 刪掉了。`],
+        ['任務不存在', reply(404, { detail: '找不到此任務紀錄' }), `找不到這個任務，可能已經在「${PAGES.history.name}」刪掉了。`],
         ['還沒完成', transcript('task-1', [], { status: 'PROCESSING', correctable: false, uncorrectable_reason: 'not_completed' }),
             '這個任務還沒完成，完成之後才能校正。'],
         ['沒有片段', transcript('task-1', [], { correctable: false, uncorrectable_reason: 'no_segments' }),
@@ -151,7 +151,7 @@ test.describe('直接開不能校正的任務的網址：寫一句說明，不�
             await expect(page.getByText(message)).toBeVisible()
             await expect(page.locator('[data-index]')).toHaveCount(0)
             await expect(page.locator('audio')).toHaveCount(0)
-            await expect(page.getByRole('link', { name: `回到 ${PAGES.history.name}` })).toBeVisible()
+            await expect(page.getByRole('link', { name: `回到「${PAGES.history.name}」` })).toBeVisible()
         })
     }
 })

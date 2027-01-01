@@ -67,7 +67,7 @@ test('只剩排隊中的任務時，任務頁也會自動更新（#426）', asyn
 
     task = { ...task, status: 'COMPLETED', completed_at: '2026-10-31T10:05:00' }
     await page.clock.runFor(5_000)
-    await expect(page.getByText('已完成', { exact: true })).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^已完成$/ })).toBeVisible()
     await expect(page.getByText('有任務處理中，將自動更新')).toHaveCount(0)
 })
 

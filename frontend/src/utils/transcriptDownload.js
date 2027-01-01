@@ -13,9 +13,9 @@ import { CORRECTED } from './transcriptVersions';
 
 const MISSING_TEXT = {
   empty: (format) => `沒有 ${format.toUpperCase()} 內容`,
-  'no-task': () => `的轉錄結果請到 ${PAGES.history.name} 頁面下載`,
-  'not-completed': () => `沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看`,
-  deleted: () => `的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`,
+  'no-task': () => `的轉錄結果請到「${PAGES.history.name}」下載`,
+  'not-completed': () => `沒有轉錄完成，原因請到「${PAGES.history.name}」看`,
+  deleted: () => `的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果`,
   failed: () => '下載失敗，請稍後再試',
 };
 

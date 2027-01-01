@@ -132,7 +132,7 @@ class TestConnectionUsesStoredKey:
         stored_keys(self.PROVIDER, [REAL_KEY])
         response = self._post_test(client, api_keys)
         assert response.status_code == 400
-        assert "Settings" in response.json()["detail"]
+        assert "請先到設定頁" in response.json()["detail"]
         assert SECOND_KEY not in response.text
         assert keyed.checked_keys == []
         assert not any(SECOND_KEY in entry for entry in app_log)
@@ -209,7 +209,7 @@ class TestPlainKeyRefused:
         response = _send_single(client, "uid-plain", api_keys=SECOND_KEY)
 
         assert response.status_code == 400
-        assert "Settings" in response.json()["detail"]
+        assert "請先到設定頁" in response.json()["detail"]
         assert SECOND_KEY not in response.text
         assert task_env == []
         assert not (tmp_path / "uploads" / "ok.mp3").exists()
@@ -224,7 +224,7 @@ class TestPlainKeyRefused:
 
         assert message["status_code"] == "FAILED"
         assert message["file_uid"] == "uid-1"
-        assert "Settings" in message["status_text"]
+        assert "請先到設定頁" in message["status_text"]
         assert SECOND_KEY not in json.dumps(message)
         assert task_env == []
         assert not (tmp_path / "uploads" / "ok.mp3").exists()
@@ -269,7 +269,7 @@ class TestRecoverUsesStoredKey:
         response = client.post(f"/api/v1/batch/{self.BATCH_ID}/recover",
                                json={"api_keys": SECOND_KEY})
         assert response.status_code == 400
-        assert "Settings" in response.json()["detail"]
+        assert "請先到設定頁" in response.json()["detail"]
         assert SECOND_KEY not in response.text
         assert recovered == []
         assert not any(SECOND_KEY in entry for entry in app_log)
@@ -277,5 +277,5 @@ class TestRecoverUsesStoredKey:
     def test_recover_without_any_key_explains_what_to_do(self, client, polling_job, recovered):
         response = client.post(f"/api/v1/batch/{self.BATCH_ID}/recover", json={})
         assert response.status_code == 400
-        assert "Settings" in response.json()["detail"]
+        assert "請先到設定頁" in response.json()["detail"]
         assert recovered == []

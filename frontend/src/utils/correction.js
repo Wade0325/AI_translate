@@ -19,7 +19,7 @@ const REASON_MESSAGES = {
   with_translation: '這個任務是轉錄並翻譯，翻譯過的結果不能校正。',
 };
 
-const NOT_FOUND = `找不到這個任務，可能已經在 ${PAGES.history.name} 刪掉了。`;
+const NOT_FOUND = `找不到這個任務，可能已經在「${PAGES.history.name}」刪掉了。`;
 const UNREADABLE = '讀不到這個任務，請確認 Mimiji 還在執行，再重新整理一次。';
 
 /** @param {{ reason?: string | null, error?: unknown }} cause */

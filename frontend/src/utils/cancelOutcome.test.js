@@ -123,14 +123,14 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
     expect(card.result).toEqual({ lrc: '[00:00.00]你好', srt: '1', vtt: '', txt: '你好' });
   });
 
-  it('任務已經完成、轉錄結果卻取不回來：檔案卡照樣改成完成，請使用者到 History 頁面下載', async () => {
+  it('任務已經完成、轉錄結果卻取不回來：檔案卡照樣改成完成，請使用者到「已完成」下載', async () => {
     const api = fakeApi({ cancelled: notCancelled('not-started'), records: [recordOf('COMPLETED')] });
 
     const { card } = await afterCancel(stuck, api);
 
     expect(card).toMatchObject({
       status: 'completed',
-      statusText: `完成，到 ${PAGES.history.name} 下載`,
+      statusText: `完成，到「${PAGES.history.name}」下載`,
       result: null,
     });
   });
@@ -169,7 +169,7 @@ describe('檔案卡停在處理中、任務其實已經結束時按取消：照�
     expect((await afterCancel(stuck, api)).card).toMatchObject({ status: 'error' });
   });
 
-  it('任務紀錄還在處理中，或查不到（例如已經在 History 頁面刪掉）：照取消端點的原因說，檔案卡不動', async () => {
+  it('任務紀錄還在處理中，或查不到（例如已經在「已完成」刪掉）：照取消端點的原因說，檔案卡不動', async () => {
     for (const records of [[recordOf('PROCESSING')], []]) {
       const api = fakeApi({ cancelled: notCancelled('not-started'), records });
 
