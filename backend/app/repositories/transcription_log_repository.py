@@ -108,6 +108,20 @@ class TranscriptionLogRepository:
         )
         return [SingleTask(row.task_uuid, row.upload_filename) for row in rows]
 
+    def lock(self, db: Session, task_uuids: Collection[uuid.UUID]) -> List[str]:
+        """改一次、但不改任何值：兩種資料庫都鎖到交易結束（correction_repository 的 ``_lock_task`` 也是）。
+        回這些任務現在的保留音檔：剛轉好的任務，錄音可能在鎖住之前才搬進去。
+        """
+        log = TranscriptionLog
+        filenames = db.scalars(
+            update(log).where(log.task_uuid.in_(task_uuids)).values(status=log.status)
+            .returning(log.audio_filename).execution_options(synchronize_session=False))
+        return [filename for filename in filenames if filename]
+
+    def forget_audio(self, db: Session, task_uuids: Collection[uuid.UUID]) -> None:
+        db.execute(update(TranscriptionLog).where(TranscriptionLog.task_uuid.in_(task_uuids))
+                   .values(audio_filename=None).execution_options(synchronize_session=False))
+
     def audio_names_in_use(self, db: Session) -> Set[str]:
         return self._audio_names(db, TranscriptionLog.status.in_(UNFINISHED),
                                  BatchJob.status.is_distinct_from(BatchState.RETRIEVED))

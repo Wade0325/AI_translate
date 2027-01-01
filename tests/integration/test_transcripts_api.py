@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 import app.api.transcripts  # noqa: F401
 from app.core.config import get_settings
 from app.database.models import CorrectionRecord, TranscriptionLog, TranscriptSegment
-from app.services import audio_store
+from app.services import audio_store, retained_audio
 
 
 def _create_log(db: Session, **kwargs) -> TranscriptionLog:
@@ -1193,7 +1193,7 @@ class TestAudioRetention:
         untouched, untouched_audio = self._with_old_audio(db_session, store)
 
         assert client.patch(_url(corrected.task_uuid), json={"text": "改過的文字"}).status_code == 200
-        audio_store.purge_expired()
+        retained_audio.purge_expired(db_session)
 
         assert corrected_audio.exists()
         assert not untouched_audio.exists()
@@ -1204,7 +1204,7 @@ class TestAudioRetention:
         log, audio = self._with_old_audio(db_session, store)
 
         assert client.patch(_url(log.task_uuid), json={"review_state": "flagged"}).status_code == 200
-        audio_store.purge_expired()
+        retained_audio.purge_expired(db_session)
 
         assert audio.exists()
 
@@ -1212,7 +1212,7 @@ class TestAudioRetention:
         log, audio = self._with_old_audio(db_session, store)
 
         assert client.patch(_review_states_url(log.task_uuid), json=VERIFY_REST).json()["changed"] == 1
-        audio_store.purge_expired()
+        retained_audio.purge_expired(db_session)
 
         assert audio.exists()
 
@@ -1220,7 +1220,7 @@ class TestAudioRetention:
         log, audio = self._with_old_audio(db_session, store)
 
         assert client.patch(_review_states_url(log.task_uuid), json=_undo_verify_rest(None)).json()["changed"] == 0
-        audio_store.purge_expired()
+        retained_audio.purge_expired(db_session)
 
         assert not audio.exists()
 
@@ -1230,7 +1230,7 @@ class TestAudioRetention:
         self._age(audio)
 
         assert client.post(_undo_url(log.task_uuid, operation)).status_code == 200
-        audio_store.purge_expired()
+        retained_audio.purge_expired(db_session)
 
         assert audio.exists()
 
@@ -1239,7 +1239,7 @@ class TestAudioRetention:
 
         response = client.patch(_url(log.task_uuid), json={"text": "這個就是實作層"})
         assert (response.status_code, response.json()["operation_id"]) == (200, None)
-        audio_store.purge_expired()
+        retained_audio.purge_expired(db_session)
 
         assert not audio.exists()
 
@@ -1247,7 +1247,7 @@ class TestAudioRetention:
         log, audio = self._with_old_audio(db_session, store)
 
         assert client.patch(_url(log.task_uuid), json={"speaker": "主持人"}).status_code == 400
-        audio_store.purge_expired()
+        retained_audio.purge_expired(db_session)
 
         assert not audio.exists()
 

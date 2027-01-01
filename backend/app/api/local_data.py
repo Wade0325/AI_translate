@@ -1,20 +1,25 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 
+from app import language_model
 from app.core.config import get_settings
+from app.database.session import get_db
 from app.schemas.schemas import (
     DeleteRetainedAudioResponse,
     LocalDataResponse,
+    MeetingAudioResponse,
     RetainedAudioResponse,
 )
-from app.services import audio_store
+from app.services import audio_store, retained_audio
 
 router = APIRouter()
 
 
 @router.get("", response_model=LocalDataResponse)
-def local_data():
+def local_data(db: Session = Depends(get_db)):
     settings = get_settings()
-    usage = audio_store.usage()
+    usage, of_meetings = retained_audio.usage(db)
+    has_meetings = language_model.current() is not None or of_meetings.file_count > 0
     return LocalDataResponse(
         data_folder=str(settings.data_path.resolve()) if settings.is_standalone else None,
         retained_audio=RetainedAudioResponse(
@@ -24,10 +29,12 @@ def local_data():
             file_count=usage.file_count,
             total_bytes=usage.total_bytes,
         ),
+        meeting_audio=MeetingAudioResponse(
+            file_count=of_meetings.file_count, total_bytes=of_meetings.total_bytes) if has_meetings else None,
     )
 
 
 @router.delete("/retained-audio", response_model=DeleteRetainedAudioResponse)
-def delete_retained_audio():
-    result = audio_store.delete_all()
+def delete_retained_audio(db: Session = Depends(get_db)):
+    result = retained_audio.delete_all(db)
     return DeleteRetainedAudioResponse(deleted=result.deleted, failed=result.failed)

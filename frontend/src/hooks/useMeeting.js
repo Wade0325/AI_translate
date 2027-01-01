@@ -50,6 +50,7 @@ export function useMeeting(meetingId) {
   }, [meetingId]);
   const organize = useCallback(() => send(api.meetings.organize), [send]);
   const cancel = useCallback(() => send(api.meetings.cancel), [send]);
+  const deleteAudio = useCallback(() => send(api.meetings.deleteAudio), [send]);
 
-  return { ...state, organize, cancel };
+  return { ...state, organize, cancel, deleteAudio };
 }

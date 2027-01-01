@@ -8,18 +8,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.core.task_status import UNFINISHED, TaskStatus
+from app.core.task_status import TaskStatus
 from app.database.models import TranscriptionLog
 from app.database.session import get_db
-from app.meetings import organizer
 from app.repositories.correction_repository import CorrectionRepository
 from app.repositories.history_repository import HistoryRepository
-from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
-from app.repositories.transcription_log_repository import TranscriptionLogRepository
-from app.runtime import run_mode
-from app.services import audio_store, correctability, retained_audio
+from app.services import correctability, deletion
 from app.schemas.schemas import (
+    DeletionResponse,
     HistoryLogResponse,
     HistoryListResponse,
     HistoryStatsResponse,
@@ -217,35 +214,29 @@ def download_transcript(
     )
 
 
+@router.get("/{task_uuid}/deletion", response_model=DeletionResponse)
+def what_is_deleted(task_uuid: str, db: Session = Depends(get_db)):
+    """刪這筆紀錄會一起刪掉什麼，刪之前先給使用者看。現在不能刪的，和刪除一樣回 409。"""
+    return deletion.preview(db, _deletable(db, task_uuid))
+
+
 @router.delete("/{task_uuid}")
 def delete_history(task_uuid: str, db: Session = Depends(get_db)):
     """刪除單筆歷史紀錄，連帶清掉結構化片段、校正紀錄、保留音檔與暫存音檔，以及採用它的會議。
 
-    SQLite 預設不強制外鍵，所以片段與校正紀錄不能只靠 ON DELETE CASCADE，這裡明確刪除，會議的每一張表也是。都在
-    同一個交易裡刪（刪任務紀錄時一起 commit）：任務紀錄刪不掉時，校正不會先不見（ADR 0007）。
-
-    還沒結束的單檔任務不能刪除，回 409，先取消才能刪：先刪了紀錄，之後轉錄的結果沒有地方記。執行模式確定它不在了的
-    可以刪，那筆紀錄才不會一直留著；批次的檔案不能單獨取消，也可以刪，復原時會略過它。
+    還沒結束的單檔任務不能刪除，回 409，先取消才能刪（:func:`app.services.deletion.refusal`）。
     """
+    if not deletion.delete(db, _deletable(db, task_uuid)):
+        raise HTTPException(status_code=404, detail="找不到此任務紀錄")
+    return {"success": True, "message": "已刪除此紀錄"}
+
+
+def _deletable(db: Session, task_uuid: str) -> list[UUID]:
     log = history_repo.get_log_by_uuid(db, task_uuid)
     if not log:
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
-    if (log.status in UNFINISHED and not cast(Optional[bool], log.is_batch)
-            and run_mode.get().is_alive(str(log.task_uuid)) is not False):
-        raise HTTPException(status_code=409, detail="任務還沒結束，結束或取消之後才能刪除")
-
-    audio_filename = cast(Optional[str], log.audio_filename)
-    audio_names = TranscriptionLogRepository().audio_names_of(db, cast(UUID, log.task_uuid))
-    CorrectionRepository.delete_for_task(db, task_uuid, commit=False)
-    segment_repo.delete_for_task(db, task_uuid, commit=False)
-    meeting_id = MeetingRepository.of_task(db, cast(UUID, log.task_uuid))
-    organizing = MeetingRepository.delete(db, meeting_id) if meeting_id is not None else []
-    if audio_filename:
-        retained_audio.mark_for_deletion(db, [audio_filename])
-    if not history_repo.delete_log(db, task_uuid):
-        raise HTTPException(status_code=404, detail="找不到此任務紀錄")
-    organizer.stop(organizing)
-    retained_audio.delete_marked(db)
-    for name in audio_names:
-        audio_store.delete_temporary_files(name)
-    return {"success": True, "message": "已刪除此紀錄"}
+    task_uuids = [cast(UUID, log.task_uuid)]
+    reason = deletion.refusal(db, task_uuids)
+    if reason is not None:
+        raise HTTPException(status_code=409, detail=reason)
+    return task_uuids

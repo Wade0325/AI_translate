@@ -509,16 +509,32 @@ class RetainedAudioResponse(BaseModel):
     total_bytes: int
 
 
+class MeetingAudioResponse(BaseModel):
+    """會議的錄音目前的用量：不會自動刪除，「立即刪除全部」也不刪，另外算。"""
+    file_count: int
+    total_bytes: int
+
+
 class LocalDataResponse(BaseModel):
     """GET /local-data：設定頁「資料與隱私」顯示的內容（#231 Q1、Q7）"""
     data_folder: Optional[str] = None
     retained_audio: RetainedAudioResponse
+    meeting_audio: Optional[MeetingAudioResponse] = None
 
 
 class DeleteRetainedAudioResponse(BaseModel):
     """DELETE /local-data/retained-audio：刪掉與刪不掉（例如正被開著）的保留音檔數量。"""
     deleted: int
     failed: int
+
+
+class DeletionResponse(BaseModel):
+    """刪掉一筆任務或一場會議時，會一起刪掉什麼。"""
+    recordings: int
+    transcripts: int
+    corrected_segments: int
+    minutes: bool
+    minutes_items: int
 
 
 class MeetingRequest(BaseModel):

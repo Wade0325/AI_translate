@@ -4,6 +4,7 @@ import os
 import shutil
 import time
 from collections.abc import Collection
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -90,16 +91,24 @@ def restart_retention(filename: Optional[str]) -> bool:
         return False
 
 
+RELEASED_WITHIN = 2.0
+"""網頁放開錄音之後，伺服器把沒送完的讀完才關檔（實測 72 MB 約 0.2 秒），Windows 上這段時間刪不掉。"""
+
+
 def delete(filename: Optional[str]) -> bool:
     path = resolve(filename)
     if path is None:
         return False
-    try:
-        path.unlink()
-        return True
-    except OSError as e:
-        logger.warning(f"刪除保留音檔失敗 ({path}): {e}")
-        return False
+    give_up_at = time.monotonic() + RELEASED_WITHIN
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except OSError as e:
+            if time.monotonic() >= give_up_at:
+                logger.warning(f"刪除保留音檔失敗 ({path}): {e}")
+                return False
+            time.sleep(0.02)
 
 
 def discard_upload(filename: str, base_dir: Optional[Path] = None) -> None:
@@ -159,24 +168,24 @@ def _files_in(directory: Path) -> list[Path]:
     return [path for path in directory.iterdir() if path.is_file()]
 
 
-def _stored_files() -> list[Path]:
-    return _files_in(store_path())
+def _stored_files(keep: Collection[str]) -> list[Path]:
+    """``keep`` 是任務 id：保留音檔的主檔名就是它。"""
+    return [path for path in _files_in(store_path()) if path.stem not in keep]
 
 
-def usage() -> Usage:
-    count = total = 0
-    for path in _stored_files():
-        try:
-            total += path.stat().st_size
-        except OSError:
-            continue
-        count += 1
-    return Usage(file_count=count, total_bytes=total)
+def usage(keep: Collection[str]) -> tuple[Usage, Usage]:
+    """其他的，和 ``keep`` 的。"""
+    sizes: tuple[list[int], list[int]] = [], []
+    for path in _files_in(store_path()):
+        with suppress(OSError):
+            sizes[path.stem in keep].append(path.stat().st_size)
+    others, kept = (Usage(file_count=len(found), total_bytes=sum(found)) for found in sizes)
+    return others, kept
 
 
-def delete_all() -> Deleted:
+def delete_all(keep: Collection[str]) -> Deleted:
     deleted = failed = 0
-    for path in _stored_files():
+    for path in _stored_files(keep):
         try:
             path.unlink()
             deleted += 1
@@ -187,16 +196,15 @@ def delete_all() -> Deleted:
     return Deleted(deleted=deleted, failed=failed)
 
 
-def purge_expired() -> int:
+def purge_expired(keep: Collection[str]) -> int:
     settings = get_settings()
-    directory = store_path()
-    if not directory.is_dir() or settings.audio_retention_days <= 0:
+    if settings.audio_retention_days <= 0:
         return 0
     cutoff = time.time() - settings.audio_retention_days * 86400
     removed = 0
-    for path in directory.iterdir():
+    for path in _stored_files(keep):
         try:
-            if path.is_file() and path.stat().st_mtime < cutoff:
+            if path.stat().st_mtime < cutoff:
                 path.unlink()
                 removed += 1
         except OSError as e:

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from pathlib import PurePath
-from typing import Optional, cast
+from typing import List, Optional, cast
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -15,7 +15,8 @@ from app.meetings import organizer, schedule, view
 from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
-from app.schemas.schemas import MeetingRequest, MeetingResponse
+from app.schemas.schemas import DeletionResponse, MeetingRequest, MeetingResponse
+from app.services import audio_store, deletion
 from app.services.correctability import with_translation
 
 
@@ -75,6 +76,47 @@ def cancel(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
     _meeting(db, meeting_id)
     organizer.stop(MeetingRepository.cancel(db, meeting_id))
     return view.for_meeting(db, _meeting(db, meeting_id))
+
+
+@router.get("/{meeting_id}/deletion", response_model=DeletionResponse)
+def what_is_deleted(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
+    """刪這場會議會刪掉什麼，刪之前先給使用者看。有檔案還沒轉完時不能刪，和刪除一樣回 409。"""
+    return deletion.preview(db, _deletable(db, meeting_id))
+
+
+@router.delete("/{meeting_id}")
+def delete_meeting(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
+    """刪掉這場會議，和它的檔案、逐字稿、校正與錄音。"""
+    deletion.delete(db, _deletable(db, meeting_id))
+    return {"success": True}
+
+
+@router.delete("/{meeting_id}/audio", response_model=MeetingResponse)
+def delete_audio(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
+    """只刪掉錄音，文字都留著。"""
+    deletion.delete_recordings(db, _deletable(db, meeting_id, deletion.refusal_for_recordings))
+    return view.for_meeting(db, _meeting(db, meeting_id))
+
+
+@router.post("/{meeting_id}/unmark")
+def unmark(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
+    """不再當成會議：會議紀錄刪掉，檔案和逐字稿都留著，錄音的保留天數從現在重新起算。還在轉錄時也可以。"""
+    _meeting(db, meeting_id)
+    for log in MeetingRepository.logs(db, meeting_id):
+        audio_store.restart_retention(cast(Optional[str], log.audio_filename))
+    organizing = MeetingRepository.delete(db, meeting_id)
+    db.commit()
+    organizer.stop(organizing)
+    return {"success": True}
+
+
+def _deletable(db: Session, meeting_id: uuid.UUID, refusal=deletion.refusal) -> List[uuid.UUID]:
+    _meeting(db, meeting_id)
+    task_uuids = MeetingRepository.task_uuids(db, meeting_id)
+    reason = refusal(db, task_uuids)
+    if reason is not None:
+        raise HTTPException(status_code=409, detail=reason)
+    return task_uuids
 
 
 def _meeting(db: Session, meeting_id: uuid.UUID) -> Meeting:

@@ -1,8 +1,10 @@
 import { useState } from "react"
 import { useParams } from "react-router-dom"
 import { Button, Result, Spin, message } from "antd"
+import { MeetingMenu } from "@/components/meeting/meeting-menu"
 import { Minutes } from "@/components/meeting/minutes"
 import { isMissing, isUnfinished, useMeeting } from "@/hooks/useMeeting"
+import { useQuotePlayer } from "@/hooks/useQuotePlayer"
 import { describeFailure } from "@/utils/failure"
 
 export default function MeetingPage() {
@@ -11,7 +13,8 @@ export default function MeetingPage() {
 }
 
 function MeetingView({ meetingId }) {
-    const { meeting, error, organize, cancel } = useMeeting(meetingId)
+    const { meeting, error, organize, cancel, deleteAudio } = useMeeting(meetingId)
+    const quotePlayer = useQuotePlayer()
     if (error) {
         const text = isMissing(error) ? "找不到這場會議。" : "讀不到這場會議，請確認 Mimiji 還在執行，再重新整理一次。"
         return <Result status="info" title={<span style={{ fontSize: 16 }}>{text}</span>} />
@@ -19,10 +22,13 @@ function MeetingView({ meetingId }) {
     if (!meeting) return <Spin style={{ marginTop: 64 }} />
     return (
         <article style={{ width: "100%", maxWidth: 860, margin: "0 auto", padding: "20px 24px 40px" }}>
-            <h1 style={{ color: "#e8e8e8", fontSize: 22, lineHeight: 1.4, overflowWrap: "anywhere" }}>{meeting.title}</h1>
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                <h1 style={{ flex: 1, minWidth: 0, color: "#e8e8e8", fontSize: 22, lineHeight: 1.4, overflowWrap: "anywhere" }}>{meeting.title}</h1>
+                <MeetingMenu meeting={meeting} deleteAudio={deleteAudio} releaseAudio={quotePlayer.release} />
+            </div>
             <div style={{ color: "#a8a8c8" }}>{aboutMeeting(meeting)}</div>
             <MeetingStatus meeting={meeting} organize={organize} cancel={cancel} />
-            {meeting.minutes && <Minutes minutes={meeting.minutes} files={meeting.files} />}
+            {meeting.minutes && <Minutes minutes={meeting.minutes} files={meeting.files} quotePlayer={quotePlayer} />}
         </article>
     )
 }

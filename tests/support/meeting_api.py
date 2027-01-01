@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from typing import Any, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.core.task_status import TaskStatus
+from app.database.models import Base
 from tests.support.fake_provider import Line
-from tests.support.task_api import send_task, until_ended, upload
+from tests.support.task_api import send_task, stored_segments, until_ended, upload
 from tests.support.waiting import wait_until
 
 ENDED = ("completed", "failed")
+
+MEETING_TABLES = tuple(name for name in Base.metadata.tables if name.startswith(("meeting", "minutes")))
 
 
 def transcribe(api: TestClient, fake, lines: Sequence[Line], uid: str = "uid-meeting", *,
@@ -44,6 +49,22 @@ def meeting(api: TestClient, meeting_id: str) -> dict:
 def organized(api: TestClient, meeting_id: str) -> dict:
     wait_until(lambda: meeting(api, meeting_id)["status"] in ENDED)
     return meeting(api, meeting_id)
+
+
+def correct(api: TestClient, task_uuid: str, index: int, **change: Any) -> None:
+    seg_key = stored_segments(api, task_uuid)[index]["seg_key"]
+    assert api.patch(f"/api/v1/transcripts/{task_uuid}/segments/{seg_key}", json=change).status_code == 200
+
+
+def name(api: TestClient, task_uuid: str, speaker: str, new_name: str) -> None:
+    response = api.put(f"/api/v1/transcripts/{task_uuid}/speakers/{speaker}/name", json={"name": new_name})
+    assert response.status_code == 200, response.text
+
+
+def rows_of(db_session: Session, tables: Iterable[str] = MEETING_TABLES) -> dict[str, int]:
+    db_session.expire_all()
+    return {table: db_session.scalar(select(func.count()).select_from(Base.metadata.tables[table])) or 0
+            for table in tables}
 
 
 def item(text: str, *segments: int, **fields: Any) -> dict:

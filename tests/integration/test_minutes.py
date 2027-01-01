@@ -3,20 +3,19 @@ import uuid
 from datetime import datetime
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
-from app.database.models import Base, MeetingMinutes, MinutesOutput, TranscriptionLog
-from app.repositories.correction_repository import CorrectionRepository
+from app.database.models import MeetingMinutes, MinutesOutput, TranscriptionLog
 from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
+from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from tests.support.db_faults import rejected_row, writes_fail
 from tests.support.fake_language_model import BREAKS, FAKE_LANGUAGE_MODEL
 from tests.support.meeting_api import (
-    add_meeting, extraction, item, meeting, organized, quotes, summary, transcribe)
-from tests.support.task_api import stored_segments
+    add_meeting, correct, extraction, item, meeting, name, organized, quotes, rows_of, summary, transcribe)
 from tests.support.waiting import TIMEOUT, wait_until
 
 LINES = [
@@ -57,24 +56,8 @@ def test_a_transcribed_file_becomes_minutes_with_the_words_they_rest_on(api, fak
 NOTHING = extraction()
 
 
-def correct(api, task: str, index: int, **change) -> None:
-    seg_key = stored_segments(api, task)[index]["seg_key"]
-    assert api.patch(f"/api/v1/transcripts/{task}/segments/{seg_key}", json=change).status_code == 200
-
-
-def name(api, task: str, speaker: str, new_name: str) -> None:
-    response = api.put(f"/api/v1/transcripts/{task}/speakers/{speaker}/name", json={"name": new_name})
-    assert response.status_code == 200, response.text
-
-
 def prompted(fake_language_model) -> str:
     return "\n".join(message.content for messages in fake_language_model.asked for message in messages)
-
-
-def rows_of(db_session) -> dict[str, int]:
-    db_session.expire_all()
-    return {table: db_session.execute(text(f"SELECT count(*) FROM {table}")).scalar()
-            for table in Base.metadata.tables if table.startswith(("meeting", "minutes"))}
 
 
 def test_segments_the_language_model_made_up_are_never_cited(api, fake, fake_language_model):
@@ -561,13 +544,13 @@ def test_a_meeting_added_while_its_file_is_being_deleted_is_deleted_too(
     before = rows_of(db_session)
     task = transcribe(api, fake, LINES)
     fake_language_model.hang()
-    delete_corrections = CorrectionRepository.delete_for_task
+    lock = TranscriptionLogRepository.lock
 
-    def added_then_deleted(*args, **kwargs):
+    def added_then_locked(*args, **kwargs):
         add_meeting(api, task)
-        return delete_corrections(*args, **kwargs)
+        return lock(*args, **kwargs)
 
-    monkeypatch.setattr(CorrectionRepository, "delete_for_task", added_then_deleted)
+    monkeypatch.setattr(TranscriptionLogRepository, "lock", added_then_locked)
 
     assert api.delete(f"/api/v1/history/{task}").status_code == 200
     assert rows_of(db_session) == before

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, cast
+from typing import Any, Collection, Dict, List, Mapping, NamedTuple, Optional, Sequence, cast
 
 from sqlalchemy import case, delete, exists, func, select, update
 from sqlalchemy.engine import CursorResult
@@ -15,6 +15,7 @@ from app.database.models import (
     Meeting, MeetingFile, MeetingMinutes, MinutesCitation, MinutesFile, MinutesItem, MinutesOutput,
     MinutesParticipant, TranscriptionLog)
 from app.meetings.items import UNFINISHED, Assignee, Author, Item, MinutesStatus
+from app.meetings.merging import with_names
 from app.meetings.transcript import Participant
 
 
@@ -32,6 +33,17 @@ class MeetingRepository:
     @staticmethod
     def of_task(db: Session, task_uuid: uuid.UUID) -> Optional[uuid.UUID]:
         return db.scalar(select(MeetingFile.meeting_id).where(MeetingFile.task_uuid == task_uuid))
+
+    @staticmethod
+    def of_tasks(db: Session, task_uuids: Collection[uuid.UUID]) -> Dict[uuid.UUID, bool]:
+        """採用這些任務的會議，和它的檔案是不是全部都在裡面。"""
+        meetings = db.scalars(select(MeetingFile.meeting_id).where(MeetingFile.task_uuid.in_(task_uuids)).distinct())
+        return {meeting_id: set(MeetingRepository.task_uuids(db, meeting_id)) <= set(task_uuids)
+                for meeting_id in meetings.all()}
+
+    @staticmethod
+    def task_uuids(db: Session, meeting_id: uuid.UUID) -> List[uuid.UUID]:
+        return list(db.scalars(select(MeetingFile.task_uuid).where(MeetingFile.meeting_id == meeting_id)))
 
     @staticmethod
     def logs(db: Session, meeting_id: uuid.UUID) -> List[TranscriptionLog]:
@@ -72,6 +84,31 @@ class MeetingRepository:
         db.execute(delete(MeetingFile).where(MeetingFile.meeting_id == meeting_id))
         db.execute(delete(Meeting).where(Meeting.id == meeting_id))
         return organizing
+
+    @staticmethod
+    def remove_files(db: Session, meeting_id: uuid.UUID, task_uuids: Collection[uuid.UUID],
+                     speaker_names: Mapping[uuid.UUID, Mapping[str, str]]) -> List[uuid.UUID]:
+        """會議還有別的檔案時。正在整理的那一版改回等著，用剩下的檔案重做；回那一版，commit 之後由呼叫的人停下。"""
+        used = select(MinutesFile.minutes_id).join(MeetingMinutes, MeetingMinutes.id == MinutesFile.minutes_id).where(
+            MeetingMinutes.meeting_id == meeting_id, MinutesFile.task_uuid.in_(task_uuids)).distinct()
+        for minutes_id in db.scalars(used).all():
+            _forget_files(db, minutes_id, task_uuids, speaker_names)
+        db.execute(delete(MeetingFile).where(
+            MeetingFile.meeting_id == meeting_id, MeetingFile.task_uuid.in_(task_uuids)))
+        return list(db.scalars(
+            update(MeetingMinutes)
+            .where(MeetingMinutes.meeting_id == meeting_id, MeetingMinutes.status == MinutesStatus.ORGANIZING)
+            .values(status=MinutesStatus.WAITING)
+            .returning(MeetingMinutes.id).execution_options(synchronize_session=False)))
+
+    @staticmethod
+    def resting_only_on(db: Session, minutes_id: uuid.UUID, task_uuids: Collection[uuid.UUID]) -> List[int]:
+        """只根據這些檔案的項目；使用者自己加的沒有出處，不在裡面。"""
+        on_others = func.count(case((MinutesCitation.task_uuid.not_in(task_uuids), 1)))
+        return list(db.scalars(
+            select(MinutesCitation.item_id).join(MinutesItem, MinutesItem.id == MinutesCitation.item_id)
+            .where(MinutesItem.minutes_id == minutes_id)
+            .group_by(MinutesCitation.item_id).having(on_others == 0)))
 
     @staticmethod
     def latest(db: Session, meeting_id: uuid.UUID, *,
@@ -221,6 +258,34 @@ class MeetingRepository:
     def participants(db: Session, minutes_id: uuid.UUID) -> List[MinutesParticipant]:
         return list(db.scalars(select(MinutesParticipant).where(MinutesParticipant.minutes_id == minutes_id)
                                .order_by(MinutesParticipant.id)))
+
+
+def _forget_files(db: Session, minutes_id: uuid.UUID, task_uuids: Collection[uuid.UUID],
+                  speaker_names: Mapping[uuid.UUID, Mapping[str, str]]) -> None:
+    """原始輸出全部刪：摘要那一步看過每個檔案，分不出哪一份沒有用到它們。"""
+    resting_only_on_them = MeetingRepository.resting_only_on(db, minutes_id, task_uuids)
+    items = select(MinutesItem.id).where(MinutesItem.minutes_id == minutes_id)
+    db.execute(delete(MinutesCitation).where(
+        MinutesCitation.item_id.in_(items), MinutesCitation.task_uuid.in_(task_uuids)))
+    db.execute(delete(MinutesItem).where(MinutesItem.id.in_(resting_only_on_them)))
+
+    shown, gone = {}, {}
+    for person in MeetingRepository.participants(db, minutes_id):
+        code, speaker, task_uuid = cast(str, person.code), cast(str, person.speaker), cast(uuid.UUID, person.task_uuid)
+        if task_uuid in task_uuids:
+            gone[code] = speaker_names[task_uuid].get(speaker, speaker)
+        shown[code] = gone.get(code, f"[{code}]")
+    for code, name in gone.items():
+        db.execute(update(MinutesItem).where(MinutesItem.minutes_id == minutes_id, MinutesItem.assignee_code == code)
+                   .values(assignee_code=None, assignee_name=name).execution_options(synchronize_session=False))
+    for item in MeetingRepository.items(db, minutes_id):
+        for column in ("text", "matter", "due_text", "assignee_name"):
+            written = getattr(item, column)
+            setattr(item, column, None if written is None else with_names(written, shown))
+
+    db.execute(delete(MinutesOutput).where(MinutesOutput.minutes_id == minutes_id))
+    for table in (MinutesParticipant, MinutesFile):
+        db.execute(delete(table).where(table.minutes_id == minutes_id, table.task_uuid.in_(task_uuids)))
 
 
 def _exists(db: Session, key: Any, value: uuid.UUID) -> bool:

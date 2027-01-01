@@ -24,7 +24,6 @@ from app.database.models import TranscriptionLog
 from app.provider import registry
 from app.provider.base import LOCAL_QUEUE
 from app.runtime import run_mode
-from app.services import audio_store
 from app.tasks import heartbeat
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL, FakeProvider, Listen
@@ -238,7 +237,7 @@ def ended_as(api, task_uuid: str) -> tuple:
 def start_the_api() -> None:
     main.end_unfinished_tasks()
     main.delete_marked_audio()
-    audio_store.purge_expired()
+    main.purge_expired_audio()
     main.purge_stale_uploads()
 
 

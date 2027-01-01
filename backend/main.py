@@ -67,6 +67,14 @@ def delete_marked_audio() -> None:
         retained_audio.delete_marked(db)
 
 
+def purge_expired_audio() -> None:
+    try:
+        with SessionLocal() as db:
+            retained_audio.purge_expired(db)
+    except Exception as e:
+        logger.warning(f"清理過期音檔失敗: {without_db_details(e)}")
+
+
 def purge_stale_uploads() -> None:
     try:
         with SessionLocal() as db:
@@ -104,10 +112,7 @@ async def lifespan(app: FastAPI):
         logger.warning(f"替舊版送出的批次補列失敗: {without_db_details(e)}")
 
     delete_marked_audio()
-    try:
-        audio_store.purge_expired()
-    except Exception as e:
-        logger.warning(f"清理過期音檔失敗: {e}")
+    purge_expired_audio()
     purge_stale_uploads()
 
     run_mode.get()

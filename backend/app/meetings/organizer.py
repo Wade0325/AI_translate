@@ -43,14 +43,17 @@ def stop(minutes_ids: Sequence[uuid.UUID]) -> None:
 
 
 def organize(minutes_id: uuid.UUID) -> None:
-    """語言模型沒有開時改回等著，把例外往外拋：後面的也整理不了。"""
+    """語言模型沒有開時改回等著，把例外往外拋：後面的也整理不了。刪掉其中一個檔案時，同一版會停下再重做，
+    叫停的可能晚一步、停到重做的那一次，所以停下時還是「整理中」的也改回等著。
+    """
     began = time.monotonic()
     result = MinutesStatus.COMPLETED
     release = keep_awake.hold()
     try:
         _try_twice(minutes_id)
     except (_Gone, LanguageModelCancelled):
-        logger.info(f"會議紀錄 {minutes_id}：取消了，或會議已經刪掉，不整理了")
+        _record(minutes_id, lambda db: MeetingRepository.wait_again(db, minutes_id))
+        logger.info(f"會議紀錄 {minutes_id}：取消了，或檔案、會議刪掉了，停下")
         return
     except LanguageModelNotOpen:
         _record(minutes_id, lambda db: MeetingRepository.wait_again(db, minutes_id))
