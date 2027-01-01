@@ -565,7 +565,8 @@ class TestTimeLimits:
 
         assert google.limits(":generateContent") == [limit]
 
-    def test_half_a_minute_is_enough_to_try_every_address_of_a_network_that_died(self, monkeypatch):
+    @pytest.mark.parametrize("addresses, most", [(8, 30), (16, 60)], ids=["ipv4", "with-ipv6"])
+    def test_a_network_that_died_is_given_up_within_a_minute(self, monkeypatch, addresses, most):
         waited = []
 
         def connect(self, address):
@@ -574,13 +575,13 @@ class TestTimeLimits:
 
         monkeypatch.setattr(socket.socket, "connect", connect)
         monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kwargs: [
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (f"192.0.2.{i}", port)) for i in range(1, 9)])
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (f"192.0.2.{i}", port)) for i in range(addresses)])
 
         with pytest.raises(GeminiTransientError):
             GeminiProvider(MODEL, "not-a-key").poll_batch("batches/1")
 
-        assert len(waited) == 8
-        assert sum(waited) <= 30
+        assert len(waited) == addresses
+        assert sum(waited) <= most
 
     def test_an_unanswered_question_about_the_file_can_be_asked_again(self, google, audio):
         google.silent = "GET /v1beta/files/"

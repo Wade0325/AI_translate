@@ -11,7 +11,7 @@ logger = setup_logger(__name__)
 
 QUERY_SECONDS = 30
 ADDRESSES = 8
-"""Google 的主機有 8 個位址，連不上時一個一個試，每個都等滿時限。"""
+"""Google 的主機有 8 個 IPv4 位址（電腦有 IPv6 時再多 8 個），連不上時一個一個試，每個都等滿時限。"""
 
 
 def time_limit(seconds: float) -> types.HttpOptions:
