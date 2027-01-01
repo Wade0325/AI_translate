@@ -77,11 +77,15 @@ export const LOCAL_DATA = {
     retained_audio: { enabled: true, retention_days: 30, folder: '/app/audio_store', file_count: 0, total_bytes: 0 },
 }
 
+const MORE_EXTENSIONS = { AMR: ['.awb'], OGG: ['.oga'], '3GP': ['.3gpp'] }
+
+const uploadFormats = (kind, labels) => labels.flatMap((label) =>
+    [`.${label.toLowerCase()}`, ...(MORE_EXTENSIONS[label] ?? [])].map((extension) => ({ extension, label, kind })))
+
 export const UPLOAD_LIMITS = {
     formats: [
-        ...['MP3', 'WAV', 'M4A', 'FLAC'].map((label) => ({ extension: `.${label.toLowerCase()}`, label, kind: 'audio' })),
-        ...['MP4', 'MOV', 'MKV', 'WebM', 'AVI', 'WMV', 'M4V', '3GP', 'MPG', 'MPEG']
-            .map((label) => ({ extension: `.${label.toLowerCase()}`, label, kind: 'video' })),
+        ...uploadFormats('audio', ['MP3', 'WAV', 'M4A', 'FLAC', 'AAC', 'AMR', '3GA', 'OGG', 'OPUS', 'QTA']),
+        ...uploadFormats('video', ['MP4', 'MOV', 'MKV', 'WebM', 'AVI', 'WMV', 'M4V', '3GP', 'MPG', 'MPEG']),
     ],
     max_bytes: 2 * 1024 ** 3,
 }

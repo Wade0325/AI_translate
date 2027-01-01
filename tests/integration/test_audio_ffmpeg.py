@@ -8,6 +8,7 @@ import soundfile as sf
 from app.core.upload_formats import UPLOAD_FORMATS
 from app.transcription.local import asr
 from app.transcription.audio import convert_to_wav, slice_audio
+from app.utils import audio as audio_utils
 from app.utils.audio import (
     AudioExtraction,
     extract_audio,
@@ -16,7 +17,14 @@ from app.utils.audio import (
 )
 from app.utils.binaries import ffmpeg_bin, ffprobe_bin
 from tests.support.synthetic_audio import VOICED
-from tests.support.synthetic_video import CODECS, audio_with_cover, stream_types, synthetic_video
+from tests.support.synthetic_video import (
+    CODECS,
+    audio_with_cover,
+    first_sound_and_length,
+    stream_types,
+    synthetic_video,
+    tagged_audio,
+)
 
 SAMPLE_RATE = 44100
 DURATION = 3.0
@@ -92,11 +100,6 @@ def test_local_mono_failure_message_has_no_audio_tags(tagged_flac):
 VIDEO_FORMATS = [f for f in UPLOAD_FORMATS if f.kind == "video"]
 
 
-def first_sound_and_length(path) -> tuple[float, float]:
-    samples, rate = sf.read(path)
-    return float(np.flatnonzero(np.abs(samples) > 0.05)[0] / rate), len(samples) / rate
-
-
 def tags(path) -> str:
     result = subprocess.run(
         [ffprobe_bin(), "-v", "error", "-show_entries", "format_tags:stream_tags", "-of", "json",
@@ -105,9 +108,9 @@ def tags(path) -> str:
     return result.stdout
 
 
-@pytest.mark.parametrize("video_format", VIDEO_FORMATS, ids=lambda f: f.label)
+@pytest.mark.parametrize("video_format", VIDEO_FORMATS, ids=lambda f: f.extension)
 def test_every_accepted_video_format_gives_audio_only_flac(video_format, tmp_path):
-    assert video_format.extension in CODECS, f"tests/support/synthetic_video.py 做不出 {video_format.label}"
+    assert video_format.extension in CODECS, f"tests/support/synthetic_video.py 做不出 {video_format.extension}"
     video = synthetic_video(tmp_path / f"clip{video_format.extension}")
     audio = tmp_path / "clip.flac"
 
@@ -148,15 +151,29 @@ def test_video_without_sound(tmp_path):
     assert not audio.exists()
 
 
-@pytest.mark.parametrize("content", [b"\x00" * 1024, b"not a video at all"])
-def test_unreadable_video_fails_and_leaves_nothing(tmp_path, content, app_log):
-    video = tmp_path / "broken.mp4"
-    video.write_bytes(content)
-    audio = tmp_path / "broken.flac"
+@pytest.mark.parametrize("name, content", [
+    ("broken.mp4", b"\x00" * 1024),
+    ("broken.mp4", b"not a video at all"),
+    ("nothing_recorded.amr", b"#!AMR\n"),
+], ids=["zeros", "text", "header-only"])
+def test_unreadable_file_fails_and_leaves_nothing(tmp_path, name, content, app_log):
+    source = tmp_path / name
+    source.write_bytes(content)
+    audio = tmp_path / "audio.flac"
 
-    assert extract_audio(video, audio) is AudioExtraction.FAILED
+    assert extract_audio(source, audio) is AudioExtraction.FAILED
     assert not audio.exists()
-    assert any("broken.mp4" in entry for entry in app_log)
+    assert any(name in entry for entry in app_log)
+
+
+def test_amr_falls_back_to_the_decoder_every_ffmpeg_has(tmp_path, monkeypatch):
+    """Docker 映像的 ffmpeg 沒有 libopencore_amrnb。"""
+    monkeypatch.setitem(audio_utils._PREFERRED_DECODERS, "amr_nb", "not_in_this_ffmpeg")
+    recording = tagged_audio(tmp_path / "call.amr")
+    audio = tmp_path / "call.flac"
+
+    assert extract_audio(recording, audio) is AudioExtraction.EXTRACTED
+    assert first_sound_and_length(audio) == pytest.approx((0.0, 12.0), abs=0.1)
 
 
 def test_video_renamed_as_audio_has_video(tmp_path):

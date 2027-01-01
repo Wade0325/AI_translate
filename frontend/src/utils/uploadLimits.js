@@ -12,7 +12,7 @@ function extensionOf(name) {
 }
 
 export function formatLabels(limits, kind) {
-  return limits.formats.filter((f) => f.kind === kind).map((f) => f.label).join('、');
+  return [...new Set(limits.formats.filter((f) => f.kind === kind).map((f) => f.label))].join('、');
 }
 
 export function sizeLabel(bytes) {

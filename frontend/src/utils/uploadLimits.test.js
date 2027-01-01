@@ -5,6 +5,8 @@ import { acceptAttribute, checkFiles, formatLabels, maxSizeLabel, rejectionOf, s
 const LIMITS = {
   formats: [
     { extension: '.mp3', label: 'MP3', kind: 'audio' },
+    { extension: '.amr', label: 'AMR', kind: 'audio' },
+    { extension: '.awb', label: 'AMR', kind: 'audio' },
     { extension: '.wav', label: 'WAV', kind: 'audio' },
     { extension: '.mp4', label: 'MP4', kind: 'video' },
     { extension: '.webm', label: 'WebM', kind: 'video' },
@@ -16,11 +18,11 @@ const file = (name, size = 1024, type = '') => ({ name, size, type });
 
 describe('上傳格式與大小（#258）', () => {
   it('檔案選擇器列出清單上的副檔名', () => {
-    expect(acceptAttribute(LIMITS)).toBe('.mp3,.wav,.mp4,.webm');
+    expect(acceptAttribute(LIMITS)).toBe('.mp3,.amr,.awb,.wav,.mp4,.webm');
   });
 
-  it('說明文字分音檔與影片列出格式，上限寫成 GB', () => {
-    expect(formatLabels(LIMITS, 'audio')).toBe('MP3、WAV');
+  it('說明文字分音檔與影片列出格式，有兩個副檔名的只列一次；上限寫成 GB', () => {
+    expect(formatLabels(LIMITS, 'audio')).toBe('MP3、AMR、WAV');
     expect(formatLabels(LIMITS, 'video')).toBe('MP4、WebM');
     expect(maxSizeLabel(LIMITS)).toBe('2 GB');
     expect(maxSizeLabel({ ...LIMITS, max_bytes: 1.5 * 1024 ** 3 })).toBe('1.5 GB');
@@ -41,8 +43,8 @@ describe('上傳格式與大小（#258）', () => {
   });
 
   it('不在清單上的格式說明不支援，並分音檔與影片列出可以用的格式', () => {
-    const reason = '（音檔可以用 MP3、WAV；影片可以用 MP4、WebM）';
-    expect(rejectionOf(file('voice.ogg', 1024, 'audio/ogg'), LIMITS)).toBe(`不支援這種格式：voice.ogg${reason}`);
+    const reason = '（音檔可以用 MP3、AMR、WAV；影片可以用 MP4、WebM）';
+    expect(rejectionOf(file('voice.wma', 1024, 'audio/x-ms-wma'), LIMITS)).toBe(`不支援這種格式：voice.wma${reason}`);
     expect(rejectionOf(file('notes.txt', 1024, 'audio/mpeg'), LIMITS)).toBe(`不支援這種格式：notes.txt${reason}`);
     expect(rejectionOf(file('recording'), LIMITS)).toBe(`不支援這種格式：recording${reason}`);
     expect(rejectionOf(file('.mp3'), LIMITS)).toBe(`不支援這種格式：.mp3${reason}`);
@@ -60,14 +62,14 @@ describe('上傳格式與大小（#258）', () => {
     const [meeting, notes, talk] = [file('meeting.mp3'), file('notes.txt'), file('talk.mp4')];
     expect(checkFiles([meeting, notes, talk], LIMITS)).toEqual({
       accepted: [meeting, talk],
-      rejection: '不支援這種格式：notes.txt（音檔可以用 MP3、WAV；影片可以用 MP4、WebM）',
+      rejection: '不支援這種格式：notes.txt（音檔可以用 MP3、AMR、WAV；影片可以用 MP4、WebM）',
     });
     expect(checkFiles([meeting, talk], LIMITS)).toEqual({ accepted: [meeting, talk], rejection: null });
     expect(checkFiles([notes, file('empty.wav', 0)], LIMITS)).toEqual({ accepted: [], rejection: '檔案是空的：empty.wav' });
   });
 
   it('還沒讀到、讀不到清單時先不擋，檔案選擇器列出所有音訊與影片', () => {
-    const files = [file('voice.ogg'), file('empty.wav', 0)];
+    const files = [file('voice.wma'), file('empty.wav', 0)];
     expect(checkFiles(files, null)).toEqual({ accepted: files, rejection: null });
     expect(acceptAttribute(null)).toBe('audio/*,video/*');
   });
