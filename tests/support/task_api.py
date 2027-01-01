@@ -78,7 +78,7 @@ def until_ended(task_uuid: str) -> list[dict]:
     """等到任務離開執行模式：那時錄音與暫存檔都收好了，也不會再廣播。"""
     mode = run_mode.get()
     wait_until(lambda: mode.is_alive(task_uuid) is False,
-               so_far=lambda: f"，任務還沒有結束；已經廣播：{broadcasts_of(task_uuid)}")
+               progress=lambda: f"，任務還沒有結束；已經廣播：{broadcasts_of(task_uuid)}")
     return broadcasts_of(task_uuid)
 
 
@@ -90,10 +90,6 @@ def cancel(api: TestClient, task_uuid: str) -> dict:
     response = api.post(f"/api/v1/tasks/{task_uuid}/cancel")
     assert response.status_code == 200, response.text
     return response.json()
-
-
-def follow(api: TestClient, file_uid: str, task_uuid: str):
-    return api.websocket_connect(f"/api/v1/ws/{file_uid}/tasks/{task_uuid}")
 
 
 def receive_until_text(ws, text: str) -> dict:

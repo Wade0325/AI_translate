@@ -25,7 +25,6 @@ from tests.support.run_modes import run_mode_with, unreachable
 from tests.support.task_api import (
     cancel,
     current_tasks,
-    follow,
     leftovers,
     ping,
     post_task,
@@ -61,6 +60,10 @@ def request(filename: str, **fields) -> dict:
 
 def submit(ws, filename: str, **fields) -> None:
     ws.send_json(request(filename, **fields))
+
+
+def follow(api, file_uid: str, task_uuid: str):
+    return api.websocket_connect(f"/api/v1/ws/{file_uid}/tasks/{task_uuid}")
 
 
 def test_the_page_that_sent_a_file_hears_every_status_from_queued_to_completed(api, fake):
