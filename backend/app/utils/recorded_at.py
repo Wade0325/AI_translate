@@ -52,7 +52,7 @@ def read_recorded_at(path: Path) -> Optional[datetime]:
     if bext:
         # 兩個不同的日期：一個是 bext 的，另一個是 INFO 的 ICRD（多半是發行日期），分不出來
         return local_time(bext.pop()) if len(bext) == 1 else None
-    in_id3 = format_name in ("mp3", "aac")
+    in_id3 = path.suffix.lower() == ".mp3" or format_name == "aac"
     for name in _TAGS:
         for value in tags[name]:
             recorded_at = local_time(f"{value}Z" if in_id3 and _ID3V24.fullmatch(value) else value)
