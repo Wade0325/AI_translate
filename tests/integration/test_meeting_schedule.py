@@ -385,13 +385,14 @@ def test_a_meeting_that_cannot_be_recorded_is_tried_again_later_and_does_not_blo
         api, fake, fake_language_model, test_engine, app_log):
     task = transcribe(api, fake, LINES)
     fake_language_model.script = [NOTHING]
-    with writes_fail(test_engine, "meeting_minutes", "UPDATE"):
-        meeting_id = add_meeting(api, task)
-        wait_until(lambda: any("記不下結果" in line for line in app_log))
-        transcribe(api, fake, LINES, "uid-while-full")
-        assert status(api, meeting_id) == "waiting"
+    with writes_fail(test_engine, "meeting_minutes", "UPDATE", when="NEW.status = 'failed'"):
+        with writes_fail(test_engine, "minutes_files", "INSERT"):
+            meeting_id = add_meeting(api, task)
+            wait_until(lambda: any("記不下結果" in line for line in app_log))
+            transcribe(api, fake, LINES, "uid-while-full")
+            assert status(api, meeting_id) == "waiting"
 
-    assert organized(api, meeting_id)["status"] == "completed"
+        assert organized(api, meeting_id)["status"] == "completed"
 
 
 def test_a_meeting_whose_failure_cannot_be_recorded_either_is_organized_later_by_itself(
