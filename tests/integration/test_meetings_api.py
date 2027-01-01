@@ -62,7 +62,8 @@ def test_the_meeting_endpoints_are_404_while_off(client, configure, address, app
     configure(address, app_mode)
     responses = [client.post("/api/v1/meetings", json={}),
                  *(client.request(method, f"/api/v1/meetings/{meeting}{path}")
-                   for method, path in (("GET", ""), ("POST", "/organize"))
+                   for method, path in (("GET", ""), ("POST", "/organize"), ("POST", "/cancel"), ("GET", "/deletion"),
+                                        ("DELETE", ""), ("DELETE", "/audio"), ("POST", "/unmark"))
                    for meeting in (uuid.uuid4(), "x"))]
     assert {(response.status_code, response.json()["detail"]) for response in responses} == {
         (404, "會議的功能沒有開")}

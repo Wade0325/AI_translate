@@ -49,6 +49,7 @@ export function LocalDataCard() {
     }
 
     const retained = data?.retained_audio
+    const ofMeetings = data?.meeting_audio
 
     return (
         <Col xs={24} lg={12}>
@@ -70,6 +71,11 @@ export function LocalDataCard() {
                         <Text style={{ color: "#e8e8e8", fontSize: 13 }}>
                             目前保留 {retained.file_count} 個音檔，共 {formatFileSize(retained.total_bytes)}
                         </Text>
+                        {ofMeetings && (
+                            <Text style={{ color: "#e8e8e8", fontSize: 13 }}>
+                                會議的錄音 {ofMeetings.file_count} 個，共 {formatFileSize(ofMeetings.total_bytes)}，不會自動刪除
+                            </Text>
+                        )}
                         <div>
                             <Popconfirm
                                 title="刪除全部保留音檔？"
@@ -84,6 +90,7 @@ export function LocalDataCard() {
                                     立即刪除全部保留音檔
                                 </Button>
                             </Popconfirm>
+                            {ofMeetings && <Text style={{ ...noteStyle, marginLeft: 8 }}>不含會議的錄音</Text>}
                         </div>
                         {/* JSX 的換行會變成空格，中文句子不換行 */}
                         <Text style={noteStyle}>

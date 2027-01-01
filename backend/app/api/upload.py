@@ -1,13 +1,17 @@
 import re
 import shutil
 import uuid
+from collections.abc import Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, Request, Response, UploadFile, File, HTTPException
 from fastapi.concurrency import run_in_threadpool
+from fastapi.routing import APIRoute
 
 from app.core.config import get_settings
 from app.core.upload_formats import Rejected, check_upload, limits
+from app.services import incoming_uploads
 from app.utils.audio import EXTRACTED_AUDIO_SUFFIX, AudioExtraction, extract_audio, has_video
 from app.utils.logger import setup_logger
 from app.utils.paths import resolve_upload_path
@@ -16,6 +20,22 @@ from app.utils.recorded_at import read_recorded_at
 logger = setup_logger(__name__)
 
 router = APIRouter()
+
+
+class _Receiving(APIRoute):
+    """FastAPI 收完整個檔案才呼叫下面的函式；正在收的，只有路由知道。"""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def receive(request: Request) -> Response:
+            with incoming_uploads.receiving():
+                return await handle(request)
+
+        return receive
+
+
+receiving_router = APIRouter(route_class=_Receiving)
 
 settings = get_settings()
 TEMP_UPLOADS_DIR = settings.temp_uploads_path
@@ -41,7 +61,7 @@ def upload_limits():
     return limits()
 
 
-@router.post("/upload", tags=["Upload"])
+@receiving_router.post("/upload", tags=["Upload"])
 async def upload_file(
     file: UploadFile = File(..., description="要上傳的檔案")
 ):
@@ -85,7 +105,11 @@ async def upload_file(
     recorded_at = await run_in_threadpool(read_recorded_at, temp_file_path)
     if not checked.kept_as_is or await run_in_threadpool(has_video, temp_file_path):
         temp_file_path = await _audio_of(temp_file_path)
+    incoming_uploads.received(temp_file_path.name)
     return {"filename": temp_file_path.name, "recorded_at": recorded_at}
+
+
+router.include_router(receiving_router)
 
 
 def _received_size(file: UploadFile) -> int:

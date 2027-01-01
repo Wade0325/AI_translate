@@ -1,4 +1,5 @@
 from datetime import datetime
+from enum import StrEnum
 from pydantic import BaseModel, BeforeValidator, Field
 from typing import Annotated, Dict, List, Optional
 from uuid import UUID
@@ -6,7 +7,6 @@ from pydantic import ConfigDict, StrictBool, StrictStr
 
 from app.core import speaker_count as speakers
 from app.core.speaker_count import SpeakerCount
-from app.meetings.items import MinutesStatus
 from app.utils.recorded_at import local_time
 
 FileTime = Annotated[Optional[datetime], BeforeValidator(local_time)]
@@ -509,16 +509,32 @@ class RetainedAudioResponse(BaseModel):
     total_bytes: int
 
 
+class MeetingAudioResponse(BaseModel):
+    """會議的錄音目前的用量：不會自動刪除，「立即刪除全部」也不刪，另外算。"""
+    file_count: int
+    total_bytes: int
+
+
 class LocalDataResponse(BaseModel):
     """GET /local-data：設定頁「資料與隱私」顯示的內容（#231 Q1、Q7）"""
     data_folder: Optional[str] = None
     retained_audio: RetainedAudioResponse
+    meeting_audio: Optional[MeetingAudioResponse] = None
 
 
 class DeleteRetainedAudioResponse(BaseModel):
     """DELETE /local-data/retained-audio：刪掉與刪不掉（例如正被開著）的保留音檔數量。"""
     deleted: int
     failed: int
+
+
+class DeletionResponse(BaseModel):
+    """刪掉一筆任務或一場會議時，會一起刪掉什麼。"""
+    retained_audio: int
+    transcripts: int
+    corrected_segments: int
+    minutes: bool
+    minutes_items: int
 
 
 class MeetingRequest(BaseModel):
@@ -555,6 +571,19 @@ class MinutesResponse(BaseModel):
     discussion_points: List[MinutesItemResponse]
 
 
+class MeetingStatus(StrEnum):
+    """一場會議現在的狀態，由伺服器算；畫面照它寫字（``frontend/src/pages/MeetingPage.jsx``）。"""
+    TRANSCRIBING = "transcribing"
+    TRANSCRIPTION_FAILED = "transcription_failed"
+    WAITING_FOR_FILES = "waiting_for_files"
+    WAITING = "waiting"
+    LANGUAGE_MODEL_NOT_OPEN = "language_model_not_open"
+    ORGANIZING = "organizing"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+
+
 class MeetingFileResponse(BaseModel):
     """會議的一個檔案。"""
     task_uuid: UUID
@@ -567,7 +596,7 @@ class MeetingResponse(BaseModel):
     title: str
     held_at: datetime
     duration_seconds: Optional[float] = None
-    status: MinutesStatus
+    status: MeetingStatus
     error_code: Optional[str] = None
     files: List[MeetingFileResponse]
     participants: List[str]

@@ -242,6 +242,7 @@ test('資料與隱私：說明保留音檔留多久、放在哪，確認後立�
     await expect(card.getByText(/留 30 天：從上傳算起，校正或標過確認狀態的從最後一次算起，關閉 app 時沒做完的從記成失敗時算起。超過的在下次開啟 app 時刪除/)).toBeVisible()
     await expect(card.getByText('/app/audio_store')).toBeVisible()
     await expect(card.getByText('目前保留 2 個音檔，共 3.0 MB')).toBeVisible()
+    await expect(card).not.toContainText('會議')
     await expect(card.getByText('資料放在哪')).toHaveCount(0)
 
     await card.getByRole('button', { name: '立即刪除全部保留音檔' }).click()
@@ -253,6 +254,21 @@ test('資料與隱私：說明保留音檔留多久、放在哪，確認後立�
     await expect(card.getByText('目前保留 0 個音檔，共 0 MB')).toBeVisible()
     await expect(card.getByRole('button', { name: '立即刪除全部保留音檔' })).toBeDisabled()
     expect(deleteRequests(backend).map((r) => r.path)).toEqual(['/local-data/retained-audio'])
+})
+
+test('資料與隱私：會議的錄音另外算，寫明「立即刪除全部」不含它（#446）', async ({ page, mockBackend }) => {
+    await mockBackend({
+        routes: {
+            'GET /local-data': localData({ file_count: 2, total_bytes: 3 * 1024 * 1024 },
+                { meeting_audio: { file_count: 1, total_bytes: 40 * 1024 * 1024 } }),
+        },
+    })
+    await openPage(page, PAGES.settings)
+
+    const card = providerCard(page, '資料與隱私')
+    await expect(card.getByText('目前保留 2 個音檔，共 3.0 MB')).toBeVisible()
+    await expect(card.getByText('會議的錄音 1 個，共 40.0 MB，不會自動刪除')).toBeVisible()
+    await expect(card.getByText('不含會議的錄音')).toBeVisible()
 })
 
 test('資料與隱私：取消確認就不刪；有刪不掉的照實說', async ({ page, mockBackend }) => {

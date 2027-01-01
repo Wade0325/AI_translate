@@ -2,7 +2,6 @@ import { useId, useState } from "react"
 import { Link } from "react-router-dom"
 import { Button } from "antd"
 import { Pause, Play } from "lucide-react"
-import { useQuotePlayer } from "@/hooks/useQuotePlayer"
 import { correctionPath } from "@/utils/correction"
 import { formatClock } from "@/utils/formatters"
 import "./minutes.css"
@@ -10,12 +9,13 @@ import "./minutes.css"
 /**
  * @typedef {import("@/services/api").MinutesItem} Item
  * @typedef {import("@/services/api").MinutesCitation} Quote
- * @typedef {Omit<ReturnType<typeof useQuotePlayer>, "audioProps"> & { audible: Set<string> }} Player
+ * @typedef {ReturnType<typeof import("@/hooks/useQuotePlayer").useQuotePlayer>} QuotePlayer
+ * @typedef {Omit<QuotePlayer, "audioProps"> & { audible: Set<string> }} Player
  */
 
-/** @param {{ minutes: import("@/services/api").Minutes, files: import("@/services/api").MeetingFile[] }} props */
-export function Minutes({ minutes, files }) {
-    const { audioProps, ...playback } = useQuotePlayer()
+/** @param {{ minutes: import("@/services/api").Minutes, files: import("@/services/api").MeetingFile[], quotePlayer: QuotePlayer }} props */
+export function Minutes({ minutes, files, quotePlayer }) {
+    const { audioProps, ...playback } = quotePlayer
     const player = { ...playback, audible: new Set(files.filter((f) => f.audio_available).map((f) => f.task_uuid)) }
     return (
         <>

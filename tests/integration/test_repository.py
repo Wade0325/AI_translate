@@ -132,6 +132,7 @@ class TestHistoryRepository:
         log = _create_transcription_log(db_session, original_filename="repo_del_test.mp3")
         result = self.repo.delete_log(db_session, log.task_uuid)
         assert result is True
+        db_session.commit()
 
         after = self.repo.get_log_by_uuid(db_session, log.task_uuid)
         assert after is None

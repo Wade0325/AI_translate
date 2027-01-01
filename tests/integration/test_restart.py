@@ -7,7 +7,7 @@ import sys
 import textwrap
 import threading
 import uuid
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,14 +21,18 @@ import main
 from app.core.config import get_settings
 from app.core.task_status import TaskStatus
 from app.database.models import BatchJob, TranscriptionLog
+from app.database.session import SessionLocal
+from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.services import audio_store
 from app.tasks import batch_core, transcribe_core
-from tests.support.db_faults import reads_fail, writes_fail
+from tests.support.db_faults import assert_logged_without, reads_fail, rejected_row, writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Restart
+from tests.support.meeting_api import add_meeting, extraction, organized, transcribe
 from tests.support.open_files import open_elsewhere
 from tests.support.synthetic_audio import synthetic_audio
 from tests.support.synthetic_video import synthetic_video
-from tests.support.task_api import batch_request, current_tasks, leftovers, listed, send_task, task_record, upload
+from tests.support.task_api import (
+    batch_request, current_tasks, leftovers, listed, send_task, task_record, until_ended, upload)
 from tests.support.waiting import TIMEOUT, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,13 +47,16 @@ SERVER = textwrap.dedent("""
     sys.modules.update({"torch": MagicMock(), "silero_vad": None})  # 和 tests/conftest.py 一樣不載入
 
     import uvicorn
+    from app import language_model
     from app.provider import registry
     from app.provider.base import BatchStatus
     from app.runtime import keep_awake
     from app.transcription.local import asr, device_menu
     from app.transcription.local.device import gpu
+    from tests.support.fake_language_model import FakeLanguageModel
     from tests.support.fake_provider import Fail, FakeProvider
     from tests.support.fake_system_power import FakeSystemPower
+    from tests.support.meeting_api import extraction, item, summary
 
     power = FakeSystemPower()  # 不真的向 Windows 提出電源要求
     keep_awake.use(keep_awake.KeepAwake(power, later=power.later, every=power.every))
@@ -79,6 +86,20 @@ SERVER = textwrap.dedent("""
     else:
         waiting.poll_batch = lambda name: halfway() or BatchStatus(state="JOB_STATE_RUNNING", done=False)
     registry.register("waiting", waiting)
+
+    registry.register("quick", FakeProvider([[(0.2, 1.5, 0, "予算は八十万で。")]]))
+
+    minutes = FakeLanguageModel([extraction(decisions=[item("予算は八十万。", 1)]), summary()])
+    answer = minutes.ask
+
+    def ask(*question, **how):
+        if minutes.asked and not (signals.parent / "language-model-answers").exists():
+            minutes.hang()
+            halfway()
+        return answer(*question, **how)
+
+    minutes.ask = ask
+    language_model.use(minutes)
 
     def moss(wav, progress, device):
         halfway()
@@ -225,6 +246,11 @@ def contents(folder: Path) -> dict[Path, bytes]:
     return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
 
+def make_old(path: Path) -> None:
+    long_ago = (datetime.now() - timedelta(days=40)).timestamp()
+    os.utime(path, (long_ago, long_ago))
+
+
 def audio_files(data: Path) -> set[str]:
     return {path.name for path in data.rglob("*") if path.suffix in {".flac", ".wav", ".mp4"}}
 
@@ -270,6 +296,72 @@ def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_del
 
         assert server.http.delete("/local-data/retained-audio").status_code == 200
         assert audio_files(tmp_path) == set()
+
+
+def test_a_meeting_cut_off_when_the_app_is_killed_is_organized_from_the_start_after_opening_it_again(tmp_path):
+    settings = {"LANGUAGE_MODEL_URL": "http://127.0.0.1:9"}
+
+    def meeting(server: Server, meeting_id: str) -> dict:
+        return server.http.get(f"/meetings/{meeting_id}").json()
+
+    with serve(tmp_path, **settings) as server:
+        server.transcribe("weekly.wav", synthetic_audio(), provider="quick")
+        [task] = server.tasks()
+        meeting_id = server.http.post("/meetings", json={"task_uuid": task["task_uuid"]}).json()["id"]
+        server.wait_until_halfway(1)
+        assert meeting(server, meeting_id)["status"] == "organizing"
+        server.kill()
+    (tmp_path / "language-model-answers").touch()
+
+    with serve(tmp_path, **settings) as server:
+        wait_until(lambda: meeting(server, meeting_id)["status"] == "completed")
+        assert [entry["text"] for entry in meeting(server, meeting_id)["minutes"]["decisions"]] == ["予算は八十万。"]
+
+
+def test_a_recording_playing_while_its_record_is_deleted_is_gone_once_the_app_is_opened_again(tmp_path):
+    # 短的錄音一次就送完，伺服器馬上關掉檔案，就不算正在播放
+    recordings = {"played.wav": synthetic_audio(length=600), "other.wav": synthetic_audio()}
+    with serve(tmp_path) as server:
+        for name, content in recordings.items():
+            server.transcribe(name, content)
+        tasks = {task["original_filename"]: task["task_uuid"] for task in server.tasks()}
+        for task in tasks.values():
+            assert server.http.post(f"/tasks/{task}/cancel").status_code == 200
+        wait_until(lambda: server.audio() == recordings)
+        with server.http.stream("GET", f"/transcripts/{tasks['played.wav']}/audio"):
+            assert server.http.delete(f"/history/{tasks['played.wav']}").status_code == 200
+        server.close()
+
+    with serve(tmp_path) as server:
+        assert server.audio() == {"other.wav": recordings["other.wav"]}
+        assert audio_files(tmp_path) == {f"{tasks['other.wav']}.wav"}
+
+
+def test_the_old_recording_of_a_meeting_is_still_there_after_the_language_model_is_removed_from_the_settings(tmp_path):
+    with serve(tmp_path, LANGUAGE_MODEL_URL="http://127.0.0.1:9") as server:
+        for name in ("weekly.wav", "other.wav"):
+            server.transcribe(name, synthetic_audio(), provider="quick")
+        wait_until(lambda: None not in server.audio().values())
+        weekly, _other = server.tasks()
+        assert server.http.post("/meetings", json={"task_uuid": weekly["task_uuid"]}).status_code == 200
+        server.close()
+    for recording in (tmp_path / "audio_store").iterdir():
+        make_old(recording)
+
+    with serve(tmp_path) as server:
+        assert server.http.get("/meetings/enabled").json() == {"enabled": False}
+        assert audio_files(tmp_path) == {f"{weekly['task_uuid']}.wav"}
+
+
+def test_opening_the_app_with_an_empty_database_deletes_no_retained_audio(tmp_path):
+    retained = {f"{uuid.uuid4()}.wav" for _ in range(3)}
+    (tmp_path / "audio_store").mkdir()
+    for name in retained:
+        (tmp_path / "audio_store" / name).write_bytes(synthetic_audio())
+
+    with serve(tmp_path) as server:
+        assert server.tasks() == []
+        assert audio_files(tmp_path) == retained
 
 
 def test_a_recording_that_cannot_be_moved_is_not_deleted_when_its_stopped_batch_is_ended(tmp_path):
@@ -367,8 +459,7 @@ def left_behind(db_session, data_dir):
         task_uuid = uuid.uuid4()
         upload = data_dir / "temp_uploads" / f"{uuid.uuid4().hex}.wav"
         upload.write_bytes(str(task_uuid).encode())
-        long_ago = (datetime.now() - timedelta(days=40)).timestamp()
-        os.utime(upload, (long_ago, long_ago))
+        make_old(upload)
         db_session.add(TranscriptionLog(**{
             "task_uuid": task_uuid, "status": status, "original_filename": "left-behind.wav", "is_batch": False,
             "file_uid": f"uid-{task_uuid}", "upload_filename": upload.name, **fields}))
@@ -383,8 +474,7 @@ def left_behind(db_session, data_dir):
 
 def start_again() -> None:
     main.end_unfinished_tasks()
-    audio_store.purge_expired()
-    main.purge_stale_uploads()
+    main.clean_up_audio()
     batch_core.end_stopped_uploads()
 
 
@@ -480,6 +570,265 @@ def test_a_task_is_ended_although_its_recording_is_open_in_another_program(
     start_again()
 
     assert audio_files(data_dir) == set()
+
+
+def delete_while_playing(api, data_dir, task: str) -> None:
+    with open_elsewhere(data_dir / "audio_store" / f"{task}.wav"):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+
+def test_a_recording_playing_when_its_record_is_deleted_is_gone_after_the_next_start_and_the_others_stay(
+        api, settings, data_dir, left_behind):
+    deleted, other, _without_audio = left_behind(), left_behind(), left_behind(TaskStatus.COMPLETED)
+    start_again()
+    delete_while_playing(api, data_dir, deleted)
+
+    start_again()
+
+    assert audio_files(data_dir) == {f"{other}.wav"}
+    assert api.get(f"/api/v1/transcripts/{other}/audio").content == other.encode()
+
+
+def test_a_recording_that_was_playing_is_gone_once_another_record_is_deleted(api, settings, data_dir, left_behind):
+    played, another = left_behind(), left_behind()
+    start_again()
+    delete_while_playing(api, data_dir, played)
+    assert audio_files(data_dir) == {f"{played}.wav", f"{another}.wav"}
+
+    assert api.delete(f"/api/v1/history/{another}").status_code == 200
+
+    assert audio_files(data_dir) == set()
+
+
+class Clock:
+    now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_recordings_playing_in_several_tabs_are_waited_for_once_not_one_after_another(
+        api, settings, data_dir, left_behind, monkeypatch):
+    playing = [left_behind(), left_behind()]
+    another = left_behind()
+    start_again()
+    clock = Clock()
+    monkeypatch.setattr(audio_store, "time", clock)
+    waited = []
+    with ExitStack() as tabs:
+        for task in playing:
+            tabs.enter_context(open_elsewhere(data_dir / "audio_store" / f"{task}.wav", given_up_after=2))
+        for task in (*playing, another):
+            before = clock.now
+            assert api.delete(f"/api/v1/history/{task}").status_code == 200
+            waited.append(round(clock.now - before, 1))
+
+    assert waited == [2, 2, 2]
+    assert audio_files(data_dir) == {f"{task}.wav" for task in playing}
+
+
+def test_a_recording_retained_just_as_its_record_is_deleted_is_gone_too(
+        api, settings, fake, data_dir, monkeypatch):
+    fake.script = [[(0.2, 1.5, 0, "おはよう。")]]
+    being_deleted = threading.Event()
+    retain, lock = audio_store.retain, TranscriptionLogRepository.lock
+
+    def retained_once_it_is_being_deleted(source, task_uuid):
+        assert being_deleted.wait(TIMEOUT)
+        return retain(source, task_uuid)
+
+    def retained_then_locked(*args, **kwargs):
+        being_deleted.set()
+        until_ended(task)
+        return lock(*args, **kwargs)
+
+    monkeypatch.setattr(audio_store, "retain", retained_once_it_is_being_deleted)
+    monkeypatch.setattr(TranscriptionLogRepository, "lock", retained_then_locked)
+    task = send_task(api, "uid-retained-late")
+    wait_until(lambda: ended_as(api, task) == ("COMPLETED", None))
+
+    assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+    assert audio_files(data_dir) == set()
+
+
+def test_a_recording_a_record_points_at_again_stays_until_that_record_is_deleted_too(
+        api, settings, data_dir, left_behind):
+    deleted = left_behind()
+    start_again()
+    delete_while_playing(api, data_dir, deleted)
+    again = left_behind(TaskStatus.COMPLETED, audio_filename=f"{deleted}.wav")
+
+    start_again()
+    assert api.get(f"/api/v1/transcripts/{again}/audio").content == deleted.encode()
+
+    assert api.delete(f"/api/v1/history/{again}").status_code == 200
+    assert audio_files(data_dir) == set()
+
+
+@pytest.mark.parametrize("unreadable", ["transcription_logs", "audio_marked_for_deletion"])
+def test_a_start_that_cannot_read_the_records_or_the_list_deletes_no_retained_audio(
+        api, settings, test_engine, data_dir, left_behind, unreadable):
+    deleted, other = left_behind(), left_behind()
+    start_again()
+    delete_while_playing(api, data_dir, deleted)
+    with reads_fail(test_engine, unreadable):
+        start_again()
+    assert audio_files(data_dir) == {f"{deleted}.wav", f"{other}.wav"}
+
+    start_again()
+
+    assert audio_files(data_dir) == {f"{other}.wav"}
+
+
+@pytest.mark.parametrize("table, statement", [
+    ("transcription_logs", "DELETE"), ("audio_marked_for_deletion", "INSERT")], ids=["record", "list"])
+def test_a_record_and_its_recording_both_stay_when_the_deletion_cannot_be_written(
+        api, settings, test_engine, left_behind, table, statement):
+    task = left_behind()
+    start_again()
+    with writes_fail(test_engine, table, statement):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 500
+
+    start_again()
+
+    assert ended_as(api, task) == INTERRUPTED
+    assert api.get(f"/api/v1/transcripts/{task}/audio").content == task.encode()
+
+
+def test_a_record_is_deleted_with_its_recording_although_the_list_cannot_be_updated_afterwards(
+        api, settings, test_engine, data_dir, left_behind, app_log):
+    task = left_behind()
+    start_again()
+    with writes_fail(test_engine, "audio_marked_for_deletion", "DELETE",
+                     rejected_row("audio_marked_for_deletion", f"{task}.wav")):
+        assert api.delete(f"/api/v1/history/{task}").status_code == 200
+
+    assert api.get(f"/api/v1/history/{task}").status_code == 404
+    assert audio_files(data_dir) == set()
+    assert_logged_without(app_log)
+
+
+def old_recording(api, fake, data_dir, uid: str) -> str:
+    task = transcribe(api, fake, [(0.5, 2.0, 0, "那预算就八十万。")], uid)
+    make_old(data_dir / "audio_store" / f"{task}.wav")
+    return task
+
+
+def test_the_recording_of_a_meeting_stays_however_old_it_is_while_the_others_expire(
+        api, fake, fake_language_model, data_dir):
+    in_a_meeting, _other = (old_recording(api, fake, data_dir, uid) for uid in ("uid-in-a-meeting", "uid-other"))
+    fake_language_model.script = [extraction()]
+    organized(api, add_meeting(api, in_a_meeting))
+
+    start_again()
+
+    assert audio_files(data_dir) == {f"{in_a_meeting}.wav"}
+
+
+def test_the_old_recording_of_a_meeting_is_still_there_when_the_database_is_empty_at_the_next_start(
+        api, fake, fake_language_model, data_dir, own_database):
+    task = old_recording(api, fake, data_dir, "uid-database-lost")
+    fake_language_model.script = [extraction()]
+    organized(api, add_meeting(api, task))
+    start_again()
+
+    SessionLocal.configure(bind=own_database)
+    start_again()
+
+    assert audio_files(data_dir) == {f"{task}.wav"}
+
+
+@pytest.mark.parametrize("what", ["", "/audio"], ids=["the-meeting", "only-the-recording"])
+def test_the_recording_of_a_meeting_deleted_while_it_plays_is_gone_after_the_next_start(
+        api, fake, fake_language_model, data_dir, what):
+    fake_language_model.opened = False
+    task = transcribe(api, fake, [(0.5, 2.0, 0, "那预算就八十万。")])
+    meeting_id = add_meeting(api, task)
+    with open_elsewhere(data_dir / "audio_store" / f"{task}.wav"):
+        assert api.delete(f"/api/v1/meetings/{meeting_id}{what}").status_code == 200
+        assert api.get(f"/api/v1/transcripts/{task}/audio").status_code == 404
+    assert audio_files(data_dir) == {f"{task}.wav"}
+
+    start_again()
+
+    assert audio_files(data_dir) == set()
+
+
+def test_a_recording_the_page_lets_go_of_a_moment_later_is_deleted_at_once(
+        api, fake, fake_language_model, data_dir):
+    fake_language_model.opened = False
+    task = transcribe(api, fake, [(0.5, 2.0, 0, "那预算就八十万。")])
+    meeting_id = add_meeting(api, task)
+    with ExitStack() as playing:
+        playing.enter_context(open_elsewhere(data_dir / "audio_store" / f"{task}.wav", given_up_after=TIMEOUT))
+        threading.Timer(0.2, playing.close).start()
+        assert api.delete(f"/api/v1/meetings/{meeting_id}/audio").status_code == 200
+
+    assert audio_files(data_dir) == set()
+
+
+def test_a_recording_deleted_while_it_plays_is_not_kept_for_its_meeting_any_more(
+        api, fake, fake_language_model, data_dir):
+    fake_language_model.opened = False
+    task = transcribe(api, fake, [(0.5, 2.0, 0, "那预算就八十万。")])
+    meeting_id = add_meeting(api, task)
+    with open_elsewhere(data_dir / "audio_store" / f"{task}.wav"):
+        assert api.delete(f"/api/v1/meetings/{meeting_id}/audio").status_code == 200
+
+    stored = api.get("/api/v1/local-data").json()
+    assert (stored["retained_audio"]["file_count"], stored["meeting_audio"]["file_count"]) == (1, 0)
+    assert api.delete("/api/v1/local-data/retained-audio").json() == {"deleted": 1, "failed": 0}
+    assert audio_files(data_dir) == set()
+
+
+def test_the_recording_of_a_meeting_unmarked_later_is_kept_for_thirty_days_from_then(
+        api, fake, fake_language_model, data_dir):
+    task = old_recording(api, fake, data_dir, "uid-unmarked")
+    fake_language_model.script = [extraction()]
+    meeting_id = add_meeting(api, task)
+    organized(api, meeting_id)
+
+    assert api.post(f"/api/v1/meetings/{meeting_id}/unmark").status_code == 200
+
+    start_again()
+    assert audio_files(data_dir) == {f"{task}.wav"}
+    make_old(data_dir / "audio_store" / f"{task}.wav")
+    start_again()
+    assert audio_files(data_dir) == set()
+
+
+def test_the_recording_stays_when_the_app_is_ended_halfway_through_unmarking(
+        api, fake, fake_language_model, data_dir, monkeypatch):
+    task = old_recording(api, fake, data_dir, "uid-halfway")
+    fake_language_model.script = [extraction()]
+    meeting_id = add_meeting(api, task)
+    organized(api, meeting_id)
+
+    def ended(_filename):
+        raise RuntimeError("app 在這裡被結束")
+
+    with monkeypatch.context() as first_run, pytest.raises(RuntimeError):
+        first_run.setattr(audio_store, "restart_retention", ended)
+        api.post(f"/api/v1/meetings/{meeting_id}/unmark")
+
+    start_again()
+
+    assert audio_files(data_dir) == {f"{task}.wav"}
+
+
+def test_a_start_that_cannot_read_which_recordings_belong_to_meetings_deletes_none(
+        api, fake, fake_language_model, data_dir, test_engine, app_log):
+    tasks = [old_recording(api, fake, data_dir, uid) for uid in ("uid-unreadable", "uid-unreadable-too")]
+    with reads_fail(test_engine, "meeting_files"):
+        start_again()
+
+    assert audio_files(data_dir) == {f"{task}.wav" for task in tasks}
+    assert any("清理過期音檔失敗" in line and "no such table" in line for line in app_log)
+    assert not any("[SQL:" in line for line in app_log)
 
 
 def test_a_recording_that_cannot_be_deleted_is_logged_once(api, settings, data_dir, left_behind, app_log):

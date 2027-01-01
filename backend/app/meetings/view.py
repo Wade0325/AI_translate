@@ -6,14 +6,16 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
 from sqlalchemy.orm import Session
 
+from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import Meeting, MeetingMinutes, MinutesCitation, MinutesItem, TranscriptionLog
+from app.meetings import schedule
 from app.meetings.items import Kind, MinutesStatus
 from app.meetings.merging import with_names
 from app.meetings.transcript import spoken
 from app.repositories.correction_repository import CorrectionRepository
 from app.repositories.meeting_repository import MeetingRepository
 from app.schemas.schemas import (
-    MeetingFileResponse, MeetingResponse, MinutesCitationResponse, MinutesItemResponse, MinutesResponse)
+    MeetingFileResponse, MeetingResponse, MeetingStatus, MinutesCitationResponse, MinutesItemResponse, MinutesResponse)
 from app.services import audio_store
 from app.services.output_format import SpeakerLabels, task_speaker_labels
 
@@ -49,13 +51,24 @@ def for_meeting(db: Session, meeting: Meeting) -> MeetingResponse:
         title=cast(str, meeting.title),
         held_at=cast(Any, meeting.held_at),
         duration_seconds=sum(d for d in durations if d is not None) or None,
-        status=MinutesStatus(cast(str, latest.status)) if latest is not None else MinutesStatus.WAITING,
+        status=_status(db, latest, [file.log for file in files.values()]),
         error_code=cast(Optional[str], latest.error_code) if latest is not None else None,
         files=[MeetingFileResponse(task_uuid=task_uuid, audio_available=audio_store.resolve(
             cast(Optional[str], file.log.audio_filename)) is not None) for task_uuid, file in files.items()],
         participants=_participants(files.values()),
         minutes=_minutes(db, completed, files) if completed is not None else None,
     )
+
+
+def _status(db: Session, latest: Optional[MeetingMinutes], logs: Sequence[TranscriptionLog]) -> MeetingStatus:
+    if latest is not None and cast(str, latest.status) != MinutesStatus.WAITING:
+        return MeetingStatus(cast(str, latest.status))
+    files = {cast(str, log.status) for log in logs}
+    if files.intersection(UNFINISHED):
+        return MeetingStatus.TRANSCRIBING
+    if files != {TaskStatus.COMPLETED}:
+        return MeetingStatus.TRANSCRIPTION_FAILED
+    return schedule.waiting_status(db)
 
 
 def _file(db: Session, log: TranscriptionLog) -> _File:

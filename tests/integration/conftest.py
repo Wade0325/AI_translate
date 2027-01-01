@@ -1,14 +1,22 @@
 import pytest
 
+from app.database.models import Base
 from tests.support.api_client import api_client
 
 
 @pytest.fixture
 def api(test_engine, data_dir, task_db, in_process_run_mode):
-    """結束時先等任務跑完，再換回執行模式與資料庫：任務的取消檢查與收尾還會用到它們。"""
+    """結束時先等任務跑完、停下會議的檢查，再換回執行模式與資料庫：任務的取消檢查與收尾還會用到它們。"""
+    from app.meetings import schedule
+
     with api_client(test_engine) as client:
         yield client
     in_process_run_mode.close(wait=True)
+    schedule.stop()
+    with test_engine.begin() as db:
+        for table in reversed(Base.metadata.sorted_tables):
+            if table.name.startswith(("meeting", "minutes")):
+                db.execute(table.delete())
 
 
 @pytest.fixture

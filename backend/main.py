@@ -30,11 +30,11 @@ from app.core.api_access import api_docs_urls, restrict_access
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.runtime import run_mode
-from app.meetings import organizer
+from app.meetings import schedule
 from app.database.session import (
     init_db, SessionLocal, traceback_without_db_details, without_db_details)
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
-from app.services import audio_store
+from app.services import audio_store, retained_audio
 from app.tasks import batch_core, older_batches, transcribe_core
 from app.transcription.local import model_process
 from app.utils.logger import setup_logger, show_version_in_address, start_log_file, stop_log_file
@@ -54,13 +54,25 @@ def end_unfinished_tasks() -> None:
         logger.warning(f"啟動清掃沒有結束的單檔任務失敗: {without_db_details(e)}")
 
 
-def end_interrupted_minutes() -> None:
+def resume_meetings() -> None:
     try:
-        ended = organizer.end_interrupted()
-        if ended:
-            logger.info(f"啟動清掃：{ended} 份沒有整理完的會議紀錄記成失敗")
+        schedule.resume()
     except Exception as e:
-        logger.warning(f"啟動清掃沒有整理完的會議紀錄失敗: {without_db_details(e)}")
+        logger.warning(f"上一次沒有整理完的會議接不回來: {without_db_details(e)}")
+    schedule.wake()
+
+
+def delete_marked_audio() -> None:
+    with SessionLocal() as db:
+        retained_audio.delete_marked(db)
+
+
+def purge_expired_audio() -> None:
+    try:
+        with SessionLocal() as db:
+            retained_audio.purge_expired(db)
+    except Exception as e:
+        logger.warning(f"清理過期音檔失敗: {without_db_details(e)}")
 
 
 def purge_stale_uploads() -> None:
@@ -73,6 +85,12 @@ def purge_stale_uploads() -> None:
             audio_store.purge_stale_uploads(in_use)
     except Exception as e:
         logger.warning(f"清理暫存上傳檔失敗: {without_db_details(e)}")
+
+
+def clean_up_audio() -> None:
+    delete_marked_audio()
+    purge_expired_audio()
+    purge_stale_uploads()
 
 
 @asynccontextmanager
@@ -90,8 +108,6 @@ async def lifespan(app: FastAPI):
     init_db()
 
     end_unfinished_tasks()
-    if settings.is_standalone:
-        end_interrupted_minutes()
 
     try:
         with SessionLocal() as db:
@@ -101,11 +117,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"替舊版送出的批次補列失敗: {without_db_details(e)}")
 
-    try:
-        audio_store.purge_expired()
-    except Exception as e:
-        logger.warning(f"清理過期音檔失敗: {e}")
-    purge_stale_uploads()
+    clean_up_audio()
 
     run_mode.get()
     websocket_manager.start()
@@ -117,6 +129,7 @@ async def lifespan(app: FastAPI):
                 logger.info(f"啟動清掃：{ended} 個上傳時停住的批次記成失敗")
         except Exception as e:
             logger.warning(f"啟動清掃上傳中的批次失敗: {without_db_details(e)}")
+        resume_meetings()
 
     try:
         from app.transcription.vad.service import initialize_vad_service

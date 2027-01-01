@@ -26,7 +26,7 @@ class SystemPower(Protocol):
         ...
 
 
-REASON = "Mimiji：本機轉錄進行中"
+REASON = "Mimiji：正在處理錄音"
 
 GRACE_SECONDS = 60.0
 """Windows 的閒置時間早就到了時，撤銷的那一刻就可能睡著。"""

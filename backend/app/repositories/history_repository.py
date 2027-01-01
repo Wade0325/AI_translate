@@ -70,7 +70,6 @@ class HistoryRepository:
         ).first()
         if log:
             db.delete(log)
-            db.commit()
             return True
         return False
 

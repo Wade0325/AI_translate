@@ -21,8 +21,9 @@ from sqlalchemy import case, distinct, func, update
 from sqlalchemy.orm import Session
 
 from app.core import word_timings
-from app.database.models import CorrectionRecord, TranscriptionLog, TranscriptSegment
+from app.database.models import CorrectionRecord, TranscriptSegment
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
+from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.services import audio_store
 from app.utils.identifiers import coerce_uuid
 
@@ -169,22 +170,13 @@ def _latest(records: Sequence[CorrectionRecord]) -> Dict[_Key, CorrectionRecord]
     return {_key(r): r for r in records}
 
 
-def _lock_task(db: Session, task_uuid: uuid.UUID) -> None:
-    """對任務紀錄執行一次不改任何值的 UPDATE，兩種資料庫都會鎖到 commit 為止：
-    SQLite（免安裝模式）從這裡開始交易並拿到寫入鎖；Postgres（Docker 模式）鎖住任務那一列，
-    而且 READ COMMITTED 之後的查詢讀得到別人剛寫完的紀錄。所以這一步要在讀現在的內容之前。
-
-    SQLite 不強制外鍵，不擋的話說話者名稱的紀錄會變成孤兒。
-    """
-    locked = db.execute(
-        update(TranscriptionLog)
-        .where(TranscriptionLog.task_uuid == task_uuid)
-        .values(status=TranscriptionLog.status)
-        .execution_options(synchronize_session=False)
-    )
-    if not getattr(locked, "rowcount", 0):
+def _lock_task(db: Session, task_uuid: uuid.UUID) -> Optional[str]:
+    """SQLite 不強制外鍵，不擋的話說話者名稱的紀錄會變成孤兒。"""
+    audio_filenames = TranscriptionLogRepository().lock(db, [task_uuid])
+    if task_uuid not in audio_filenames:
         db.rollback()
         raise ValueError("找不到任務紀錄")
+    return audio_filenames[task_uuid]
 
 
 _MAX_IN_VALUES = 500
@@ -193,11 +185,9 @@ _MAX_IN_VALUES = 500
 
 class _CurrentContent:
     def __init__(self, db: Session, task_uuid: uuid.UUID):
-        _lock_task(db, task_uuid)
+        self._audio_filename = _lock_task(db, task_uuid)
         self._db = db
         self._task_uuid = task_uuid
-        self._audio_filename = cast(Optional[str], db.query(TranscriptionLog.audio_filename)
-                                    .filter(TranscriptionLog.task_uuid == task_uuid).scalar())
         self._segments = {str(row.seg_key): row
                           for row in TranscriptSegmentRepository.list_for_task(db, task_uuid)}
         self._latest = _latest(_records(db, task_uuid))
