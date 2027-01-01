@@ -23,7 +23,7 @@ def _window(package: Path) -> str:
 
 
 @pytest.fixture(scope="module")
-def package(tmp_path_factory):
+def running_package(tmp_path_factory):
     package = tmp_path_factory.mktemp("package")
     index = package / "frontend" / "dist" / "index.html"
     index.parent.mkdir(parents=True)
@@ -47,16 +47,16 @@ def package(tmp_path_factory):
         server.wait()
 
 
-def test_the_address_the_server_prints_opens_this_version(package):
-    [address] = ADDRESS.findall(_window(package))
+def test_the_address_the_server_prints_opens_this_version(running_package):
+    [address] = ADDRESS.findall(_window(running_package))
     assert address == start.page_url(BACKEND.parent, address.partition("/?")[0])
     assert httpx.get(address, trust_env=False).text == PAGE
-    [log] = (package / "data" / "logs").iterdir()
+    [log] = (running_package / "data" / "logs").iterdir()
     assert ADDRESS.findall(log.read_text(encoding="utf-8")) == [address]
 
 
-def test_the_window_shows_no_color_codes(package):
-    assert "\x1b" not in _window(package)
+def test_the_window_shows_no_color_codes(running_package):
+    assert "\x1b" not in _window(running_package)
 
 
 @pytest.mark.parametrize("use_colors", [False, True], ids=["plain", "colored"])
