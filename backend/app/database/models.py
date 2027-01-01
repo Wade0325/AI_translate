@@ -136,6 +136,12 @@ class TranscriptionLog(Base):
         return func.coalesce(cls.started_at, cls.request_timestamp)
 
 
+class AudioMarkedForDeletion(Base):
+    __tablename__ = 'audio_marked_for_deletion'
+
+    audio_filename = Column(String, primary_key=True)
+
+
 class TranscriptSegment(Base):
     __tablename__ = 'transcript_segments'
     __table_args__ = (
@@ -222,6 +228,7 @@ class MeetingMinutes(Base):
     status = Column(String, nullable=False, index=True)
     error_code = Column(String, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
+    requested_at = Column(DateTime, nullable=True)
     started_at = Column(DateTime, nullable=True)
     ended_at = Column(DateTime, nullable=True)
     language_model = Column(String, nullable=True)

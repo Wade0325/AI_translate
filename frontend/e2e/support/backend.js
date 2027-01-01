@@ -75,6 +75,7 @@ export const TRANSCRIPTS = {
 export const LOCAL_DATA = {
     data_folder: null,
     retained_audio: { enabled: true, retention_days: 30, folder: '/app/audio_store', file_count: 0, total_bytes: 0 },
+    meeting_audio: null,
 }
 
 const MORE_EXTENSIONS = { AMR: ['.awb'], OGG: ['.oga'], '3GP': ['.3gpp'] }

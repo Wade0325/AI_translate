@@ -50,7 +50,7 @@ class CeleryRedisRunMode:
 
         return batch_recover_task.delay(batch_id, api_key).id
 
-    def submit_minutes(self, minutes_id: str) -> None:
+    def submit_minutes(self) -> None:
         raise NotImplementedError("Docker 模式沒有會議的功能（ADR 0016）")
 
     def revoke(self, task_id: str, terminate: bool = False) -> None:

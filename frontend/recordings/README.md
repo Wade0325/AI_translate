@@ -58,6 +58,7 @@ node recordings/compare.js --flow transcribe --base d061ef8 --head e2806de --out
 | `queue` | 一次送出三個檔案，第一個在轉、後面兩個在排隊時，看轉錄頁、任務頁與歷史頁 | 排隊中的任務、任務頁與歷史頁的清單 |
 | `gemini-models` | 轉錄頁選 Gemini、展開模型選單，再打開 Billing 頁的計費表；不送出任務 | Gemini 的模型清單、價格表、轉錄頁的模型選單、Billing 頁 |
 | `local-device` | 轉錄頁停在預設的本機（就緒提示與裝置選單）、改選 CPU，再打開設定頁的本機卡片；偵測的是跑錄影的那台電腦 | 本機的就緒提示、裝置選單、選 CPU 時的說明、設定頁的本機卡片 |
+| `retained-audio` | 轉好兩個檔案，在歷史頁刪掉一筆，再到設定頁看還保留幾個、全部刪掉 | 歷史頁的刪除、設定頁的「資料與隱私」 |
 
 ## 輸出
 

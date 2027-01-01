@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -6,8 +7,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.database.models import TranscriptionLog, TranscriptSegment
+from app.database.models import Meeting, MeetingFile, TranscriptionLog, TranscriptSegment
 from app.services import audio_store
+from tests.support.db_faults import reads_fail
 
 URL = "/api/v1/local-data"
 DELETE_URL = f"{URL}/retained-audio"
@@ -23,6 +25,24 @@ def retain(store: Path, name: str, size: int) -> Path:
     path = store / name
     path.write_bytes(b"a" * size)
     return path
+
+
+@pytest.fixture
+def meeting_recording(store: Path, db_session: Session):
+    added = []
+
+    def add(size: int) -> Path:
+        meeting = Meeting(id=uuid.uuid4(), title="A 案週會", held_at=datetime(2026, 12, 18, 14, 0))
+        file = MeetingFile(meeting_id=meeting.id, task_uuid=uuid.uuid4(), seq=0)
+        added.extend([file, meeting])
+        db_session.add_all([meeting, file])
+        db_session.commit()
+        return retain(store, f"{file.task_uuid}.m4a", size)
+
+    yield add
+    for row in added:
+        db_session.delete(row)
+    db_session.commit()
 
 
 class TestSummary:
@@ -46,6 +66,26 @@ class TestSummary:
 
         assert (retained["file_count"], retained["total_bytes"]) == (2, 3345)
 
+    def test_says_nothing_about_meetings_without_the_feature_or_a_recording(self, client: TestClient, store: Path):
+        retain(store, f"{uuid.uuid4()}.m4a", 1000)
+
+        assert client.get(URL).json()["meeting_audio"] is None
+
+    def test_counts_the_recordings_of_meetings_apart_even_while_the_feature_is_off(
+            self, client: TestClient, store: Path, meeting_recording):
+        retain(store, f"{uuid.uuid4()}.m4a", 1000)
+        meeting_recording(300)
+        meeting_recording(40)
+
+        body = client.get(URL).json()
+
+        assert (body["retained_audio"]["file_count"], body["retained_audio"]["total_bytes"]) == (1, 1000)
+        assert body["meeting_audio"] == {"file_count": 2, "total_bytes": 340}
+
+    def test_counts_no_recordings_of_meetings_while_the_feature_is_on(
+            self, client: TestClient, store: Path, fake_language_model):
+        assert client.get(URL).json()["meeting_audio"] == {"file_count": 0, "total_bytes": 0}
+
     def test_reports_the_retention_settings(self, client: TestClient, store: Path, monkeypatch):
         monkeypatch.setattr(get_settings(), "retain_audio", False)
         monkeypatch.setattr(get_settings(), "audio_retention_days", 0)
@@ -65,9 +105,11 @@ class TestSummary:
 
 
 class TestDeleteRetainedAudio:
-    def test_deletes_every_retained_file(self, client: TestClient, store: Path, uploads: Path):
+    def test_deletes_every_retained_file_except_the_recordings_of_meetings(
+            self, client: TestClient, store: Path, uploads: Path, meeting_recording):
         retain(store, f"{uuid.uuid4()}.m4a", 10)
         retain(store, f"{uuid.uuid4()}.wav", 20)
+        of_a_meeting = meeting_recording(30)
         upload = uploads / "還沒轉錄.m4a"
         upload.write_bytes(b"upload")
 
@@ -75,9 +117,18 @@ class TestDeleteRetainedAudio:
 
         assert response.status_code == 200
         assert response.json() == {"deleted": 2, "failed": 0}
-        assert list(store.iterdir()) == []
+        assert list(store.iterdir()) == [of_a_meeting]
         assert upload.exists()
         assert client.get(URL).json()["retained_audio"]["file_count"] == 0
+
+    def test_deletes_nothing_when_it_cannot_read_which_files_belong_to_meetings(
+            self, client: TestClient, store: Path, test_engine):
+        kept = {retain(store, f"{uuid.uuid4()}{suffix}", 10) for suffix in (".m4a", ".wav")}
+
+        with reads_fail(test_engine, "meeting_files"):
+            assert client.delete(DELETE_URL).status_code == 500
+
+        assert set(store.iterdir()) == kept
 
     def test_nothing_to_delete(self, client: TestClient, store: Path):
         assert client.delete(DELETE_URL).json() == {"deleted": 0, "failed": 0}

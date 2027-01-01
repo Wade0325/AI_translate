@@ -137,7 +137,7 @@ class TestPurgeExpired:
         aged = time.time() - 31 * 86400
         os.utime(old, (aged, aged))
 
-        assert audio_store.purge_expired() == 1
+        assert audio_store.purge_expired(()) == 1
         assert not old.exists() and new.exists()
 
     def test_zero_days_disables_purge(self, store, tmp_path):
@@ -147,7 +147,7 @@ class TestPurgeExpired:
         aged = time.time() - 999 * 86400
         os.utime(old, (aged, aged))
 
-        assert audio_store.purge_expired() == 0
+        assert audio_store.purge_expired(()) == 0
         assert old.exists()
 
 

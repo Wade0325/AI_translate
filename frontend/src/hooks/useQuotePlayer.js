@@ -29,6 +29,13 @@ export function useQuotePlayer() {
     });
   }, []);
 
+  /** 只暫停的話瀏覽器還連著，伺服器就一直開著檔案，Windows 上刪不掉。 */
+  const release = useCallback(() => {
+    audioRef.current?.removeAttribute('src');
+    audioRef.current?.load();
+    setPlaying(null);
+  }, []);
+
   const audioProps = {
     ref: audioRef,
     preload: 'none',
@@ -43,5 +50,5 @@ export function useQuotePlayer() {
     onError: stop,
   };
 
-  return { audioProps, playing, play, stop };
+  return { audioProps, playing, play, stop, release };
 }

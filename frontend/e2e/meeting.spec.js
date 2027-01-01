@@ -1,6 +1,7 @@
 import { test, expect } from './support/test.js'
-import { reply } from './support/backend.js'
+import { LOCAL_DATA, reply } from './support/backend.js'
 import { row, segment, serveAudio, transcript } from './support/correction.js'
+import { openPage } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const quote = (seq, start, end, speaker, text) => ({
@@ -41,6 +42,7 @@ async function openMeeting(page, mockBackend, answer, routes = {}) {
 }
 
 const section = (page, name) => page.getByRole('region', { name, exact: true })
+const shownStatus = (page) => page.getByRole('article').getByRole('status')
 const audioState = (page) => page.locator('audio').evaluate((/** @type {HTMLAudioElement} */ a) => ({ paused: a.paused, time: a.currentTime }))
 
 test('五段都在，沒有的寫「沒有」；待辦事項寫出誰、做什麼、期限（#443）', async ({ page, mockBackend }) => {
@@ -198,12 +200,220 @@ test('關掉 app 而中斷的，不會叫人重新轉錄（#443）', async ({ pa
     await expect(page.getByText(/重新轉錄/)).toHaveCount(0)
 })
 
-test('語言模型沒有開時直接寫出來，不說是失敗（#443）', async ({ page, mockBackend }) => {
-    await openMeeting(page, mockBackend, meeting({ status: 'language_model_not_open', minutes: null }))
+for (const [status, text, button] of [
+    ['transcribing', '轉錄中', null],
+    ['transcription_failed', '轉錄失敗', null],
+    ['waiting_for_files', '等其他檔案轉完', '現在整理'],
+    ['waiting', '等候整理', null],
+    ['language_model_not_open', '語言模型沒有開', null],
+    ['organizing', '整理中', '取消'],
+    ['failed', '整理失敗', '再試一次'],
+    ['cancelled', '已取消', '整理'],
+]) {
+    test(`會議的狀態寫「${text}」，${button ? `可以按「${button}」` : '沒有可以按的'}（#445）`, async ({ page, mockBackend }) => {
+        await openMeeting(page, mockBackend, meeting({ status, minutes: null }))
 
-    await expect(page.getByText('語言模型沒有開')).toBeVisible()
-    await expect(page.getByText('整理失敗')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '再試一次' })).toBeVisible()
+        await expect(shownStatus(page)).toHaveText(text)
+        await expect(page.getByRole('article').getByRole('button').filter({ hasText: /\S/ })).toHaveText(button ? [button] : [])
+    })
+}
+
+test('還沒整理完的狀態都會自己更新，整理好就換成會議紀錄、不再寫狀態（#445）', async ({ page, mockBackend }) => {
+    let answer = meeting({ status: 'transcribing', minutes: null })
+    await page.clock.install()
+    await openMeeting(page, mockBackend, () => answer)
+    await expect(shownStatus(page)).toHaveText('轉錄中')
+
+    for (const [status, text] of [
+        ['waiting_for_files', '等其他檔案轉完'], ['waiting', '等候整理'], ['language_model_not_open', '語言模型沒有開'],
+        ['organizing', '整理中'],
+    ]) {
+        answer = meeting({ status, minutes: null })
+        await page.clock.runFor(3_000)
+        await expect(shownStatus(page)).toHaveText(text)
+    }
+    answer = meeting()
+    await page.clock.runFor(3_000)
+    await expect(section(page, '決議')).toContainText('A 案預算定為 80 萬。')
+    await expect(shownStatus(page)).toHaveCount(0)
+})
+
+test('「現在整理」「取消」「整理」各送出自己的請求，畫面馬上換成新的狀態（#445）', async ({ page, mockBackend }) => {
+    const pressed = []
+    const answers = (status) => ({ path }) => {
+        pressed.push(path)
+        return meeting({ status, minutes: null })
+    }
+    await openMeeting(page, mockBackend, meeting({ status: 'waiting_for_files', minutes: null }), {
+        'POST /meetings/meeting-1/organize': answers('organizing'),
+        'POST /meetings/meeting-1/cancel': answers('cancelled'),
+    })
+
+    await page.getByRole('button', { name: '現在整理' }).click()
+    await expect(shownStatus(page)).toHaveText('整理中')
+    await page.getByRole('button', { name: '取消' }).click()
+    await expect(shownStatus(page)).toHaveText('已取消')
+    // antd 轉圈的圖示縮到看不見之後，可能還留在按鈕裡，按鈕的名稱就是「loading 整理」
+    await page.getByRole('button').filter({ hasText: /^整理$/ }).click()
+    await expect(shownStatus(page)).toHaveText('整理中')
+    expect(pressed).toEqual([
+        '/meetings/meeting-1/organize', '/meetings/meeting-1/cancel', '/meetings/meeting-1/organize'])
+})
+
+test('「取消」沒有送出時寫出來，可以再按一次（#445）', async ({ page, mockBackend }) => {
+    await openMeeting(page, mockBackend, meeting({ status: 'organizing', minutes: null }), {
+        'POST /meetings/meeting-1/cancel': reply(500, { detail: '編的' }),
+    })
+
+    await page.getByRole('button', { name: '取消' }).click()
+
+    await expect(page.getByText('沒有送出，請再試一次')).toBeVisible()
+    await expect(shownStatus(page)).toHaveText('整理中')
+    await expect(page.getByRole('button', { name: '取消' })).toBeEnabled()
+})
+
+const WITHOUT_RECORDING = { files: [{ task_uuid: 'task-1', audio_available: false }] }
+const DELETION = { retained_audio: 1, transcripts: 1, corrected_segments: 12, minutes: true, minutes_items: 0 }
+const menuItems = (page) => page.locator('.ant-dropdown').getByRole('menuitem')
+const dialog = (page) => page.getByRole('dialog')
+/** 打開「已完成」就會送 /tasks/seen，和會議無關。 */
+const sent = (backend) => backend.requests.filter(({ method, path }) => method !== 'GET' && path !== '/tasks/seen')
+    .map(({ method, path }) => `${method} ${path}`)
+
+async function choose(page, item) {
+    await page.getByRole('button', { name: '更多' }).click()
+    await menuItems(page).filter({ hasText: item }).click()
+}
+
+/** antd 會在兩個字的按鈕中間加空白，轉過圈的按鈕名稱前面會多出 loading。 */
+const dialogButton = (page, text) => dialog(page).getByRole('button').filter({ hasText: new RegExp(`^${[...text].join('\\s*')}$`) })
+const press = (page, text) => dialogButton(page, text).click()
+
+test('「⋯」有三項，沒有錄音時不能按「只刪錄音」（#446）', async ({ page, mockBackend }) => {
+    let answer = meeting()
+    await openMeeting(page, mockBackend, () => answer)
+    await page.getByRole('button', { name: '更多' }).click()
+    await expect(menuItems(page)).toHaveText(['不再當成會議', '只刪錄音', '刪除會議'])
+    await expect(menuItems(page).nth(1)).toBeEnabled()
+
+    answer = meeting(WITHOUT_RECORDING)
+    await page.reload()
+    await page.getByRole('button', { name: '更多' }).click()
+    await expect(menuItems(page).nth(1)).toBeDisabled()
+})
+
+test('刪除會議之前列出會刪掉什麼，確定才刪；刪完到歷史頁，按上一頁不會回到它（#446）', async ({ page, mockBackend }) => {
+    const backend = await mockBackend({
+        routes: {
+            'GET /meetings/meeting-1': meeting(),
+            'GET /meetings/meeting-1/deletion': DELETION,
+            'DELETE /meetings/meeting-1': { success: true },
+        },
+    })
+    await openPage(page, PAGES.settings)
+    await page.goto('/meetings/meeting-1')
+
+    await choose(page, '刪除會議')
+    await expect(dialog(page)).toContainText('刪除這場會議？')
+    await expect(dialog(page)).toContainText('會刪掉 1 個錄音、1 份逐字稿、12 句校正、會議紀錄，無法復原。')
+    await expect(dialogButton(page, '取消'), '按住 Enter 不會就這樣刪掉').toBeFocused()
+    await press(page, '取消')
+    await expect(dialog(page)).toHaveCount(0)
+    expect(sent(backend)).toEqual([])
+
+    await choose(page, '刪除會議')
+    await press(page, '刪除')
+    await expect(page).toHaveURL(PAGES.history.path)
+    expect(sent(backend)).toEqual(['DELETE /meetings/meeting-1'])
+    await page.goBack()
+    await expect(page).toHaveURL(PAGES.settings.path)
+})
+
+for (const [status, reason] of [[409, '任務還沒結束，結束或取消之後才能刪除'], [404, '找不到這場會議']]) {
+    test(`現在不能刪時直接寫「${reason}」，不開對話框（#446）`, async ({ page, mockBackend }) => {
+        await openMeeting(page, mockBackend, meeting(), {
+            'GET /meetings/meeting-1/deletion': reply(status, { detail: reason }),
+        })
+
+        await choose(page, '刪除會議')
+
+        await expect(page.getByText(reason)).toBeVisible()
+        await expect(dialog(page)).toHaveCount(0)
+    })
+}
+
+test('只刪錄音之後留在原頁：文字都在，沒有播放鈕，正在播的也停下（#446）', async ({ page, mockBackend }) => {
+    const backend = await openMeeting(page, mockBackend, meeting(), {
+        'DELETE /meetings/meeting-1/audio': meeting(WITHOUT_RECORDING),
+    })
+    const action = section(page, '待辦事項').getByRole('listitem').first()
+    await action.getByRole('button', { name: '播放 00:06' }).click()
+    await expect(action.getByRole('button', { name: '停止 00:06' })).toBeVisible()
+    const audio = await page.locator('audio').elementHandle()
+
+    await choose(page, '只刪錄音')
+    await expect(dialog(page)).toContainText('只刪掉錄音？')
+    await expect(dialog(page)).toContainText('文字都留著，之後不能再播放。')
+    await press(page, '刪除')
+
+    await expect(page.getByRole('button', { name: /^(播放|停止)/ })).toHaveCount(0)
+    await expect(action).toContainText('好，我来问。')
+    expect(await audio.evaluate((/** @type {HTMLAudioElement} */ a) => a.paused)).toBe(true)
+    await expect(page).toHaveURL('/meetings/meeting-1')
+    expect(sent(backend)).toEqual(['DELETE /meetings/meeting-1/audio'])
+})
+
+for (const [item, request] of [['只刪錄音', 'DELETE /meetings/meeting-1/audio'], ['刪除會議', 'DELETE /meetings/meeting-1']]) {
+    test(`聽過一句之後按「${item}」，送出之前先放開錄音，不然 Windows 刪不掉（#446）`, async ({ page, mockBackend }) => {
+        const held = []
+        await openMeeting(page, mockBackend, meeting(), {
+            'GET /meetings/meeting-1/deletion': DELETION,
+            [request]: async () => {
+                held.push(await page.locator('audio').getAttribute('src'))
+                return meeting(WITHOUT_RECORDING)
+            },
+        })
+        await section(page, '決議').getByRole('button', { name: '播放 00:01' }).click()
+        await expect(page.locator('audio')).toHaveAttribute('src', /task-1/)
+
+        await choose(page, item)
+        await press(page, '刪除')
+
+        await expect.poll(() => held).toEqual([null])
+    })
+}
+
+for (const [when, days, fields, text] of [
+    ['', 14, {}, '會議紀錄會刪掉。檔案和逐字稿都留著，錄音再留 14 天。'],
+    ['；保留音檔不會自動刪除時不寫錄音', 0, {}, '會議紀錄會刪掉。檔案和逐字稿都留著。'],
+    ['；沒有錄音時不寫錄音', 14, WITHOUT_RECORDING, '會議紀錄會刪掉。檔案和逐字稿都留著。'],
+    ['；還沒有會議紀錄時不寫會議紀錄', 14, { status: 'organizing', minutes: null }, '檔案和逐字稿都留著，錄音再留 14 天。'],
+]) {
+    test(`不再當成會議之前說會刪掉什麼、留下什麼${when}（#446）`, async ({ page, mockBackend }) => {
+        const backend = await openMeeting(page, mockBackend, meeting(fields), {
+            'GET /local-data': { ...LOCAL_DATA, retained_audio: { ...LOCAL_DATA.retained_audio, retention_days: days } },
+            'POST /meetings/meeting-1/unmark': { success: true },
+        })
+
+        await choose(page, '不再當成會議')
+        await expect(dialog(page)).toContainText(`不再當成會議？${text}`)
+        await press(page, '確定')
+
+        await expect(page).toHaveURL(PAGES.history.path)
+        expect(sent(backend)).toEqual(['POST /meetings/meeting-1/unmark'])
+    })
+}
+
+test('沒有送出去時寫出來，會議還在（#446）', async ({ page, mockBackend }) => {
+    await openMeeting(page, mockBackend, meeting(), {
+        'DELETE /meetings/meeting-1/audio': reply(500, { detail: '編的' }),
+    })
+
+    await choose(page, '只刪錄音')
+    await press(page, '刪除')
+
+    await expect(page.getByText('沒有送出，請再試一次')).toBeVisible()
+    await expect(page.getByRole('button', { name: '播放 00:06' }).first()).toBeVisible()
 })
 
 test('找不到這場會議、會議的功能沒有開時寫一句說明；分頁列沒有會議（#443）', async ({ page, mockBackend }) => {

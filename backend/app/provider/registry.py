@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import List, Mapping, NamedTuple, Optional, Protocol, Tuple, cast
 
 from app.provider.base import (
+    LOCAL_QUEUE,
     BatchProvider,
     ModelCapabilities,
     Provider,
@@ -112,6 +113,13 @@ def model_capabilities(provider: str, model: str) -> ModelCapabilities:
     if capabilities is None:
         raise UnsupportedModelError(f"模型 {model} 不屬於供應商 {provider}")
     return capabilities
+
+
+def runs_locally(provider: str, model: str) -> bool:
+    try:
+        return model_capabilities(provider, model).queue == LOCAL_QUEUE
+    except UnsupportedModelError:
+        return False
 
 
 class CheckedRequest(NamedTuple):

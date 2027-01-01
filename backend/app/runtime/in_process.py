@@ -12,6 +12,9 @@ from app.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
+_MINUTES = "minutes"
+
+
 class InProcessRunMode:
     def __init__(self, concurrency: int = 4):
         self._executor = LocalExecutor(concurrency)
@@ -57,12 +60,12 @@ class InProcessRunMode:
             run_recover, args=(batch_id, api_key), task_id=task_id)
         return task_id
 
-    def submit_minutes(self, minutes_id: str) -> None:
-        from app.meetings import organizer
+    def submit_minutes(self) -> None:
+        from app.meetings import schedule
         from app.provider.base import LOCAL_QUEUE
 
-        self._executor.submit(organizer.organize, args=(minutes_id,), task_id=minutes_id, queue=LOCAL_QUEUE,
-                              on_abandoned=lambda _revoked: organizer.abandon(minutes_id))
+        if not self._executor.is_alive(_MINUTES):
+            self._executor.submit(schedule.organize_due, task_id=_MINUTES, queue=LOCAL_QUEUE)
 
     def revoke(self, task_id: str, terminate: bool = False) -> None:
         self._executor.revoke(task_id)

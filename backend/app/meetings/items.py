@@ -10,13 +10,15 @@ from app.meetings.transcript import Segment
 
 
 class MinutesStatus(StrEnum):
-    """整理一次的狀態；畫面照它寫字（``frontend/src/pages/MeetingPage.jsx``）。"""
+    """整理一次的狀態。會議現在在等什麼，另外由 ``app.meetings.view`` 算。"""
 
     WAITING = "waiting"
     ORGANIZING = "organizing"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     LANGUAGE_MODEL_NOT_OPEN = "language_model_not_open"
+    """不再寫入：以前語言模型沒有開就結束這一版。"""
 
 
 UNFINISHED = (MinutesStatus.WAITING, MinutesStatus.ORGANIZING)

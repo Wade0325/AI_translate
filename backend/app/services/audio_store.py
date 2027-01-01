@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 import shutil
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -90,16 +91,31 @@ def restart_retention(filename: Optional[str]) -> bool:
         return False
 
 
-def delete(filename: Optional[str]) -> bool:
+RELEASED_WITHIN = 2.0
+"""網頁放開錄音之後，伺服器把沒送完的讀完才關檔（實測 72 MB 約 0.2 秒），Windows 上這段時間刪不掉。"""
+
+
+def delete_together(filenames: Iterable[str]) -> None:
+    give_up_at = time.monotonic() + RELEASED_WITHIN
+    for filename in filenames:
+        delete(filename, give_up_at=give_up_at)
+
+
+def delete(filename: Optional[str], *, give_up_at: Optional[float] = None) -> bool:
     path = resolve(filename)
     if path is None:
         return False
-    try:
-        path.unlink()
-        return True
-    except OSError as e:
-        logger.warning(f"刪除保留音檔失敗 ({path}): {e}")
-        return False
+    if give_up_at is None:
+        give_up_at = time.monotonic() + RELEASED_WITHIN
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except OSError as e:
+            if time.monotonic() >= give_up_at:
+                logger.warning(f"刪除保留音檔失敗 ({path}): {e}")
+                return False
+            time.sleep(0.02)
 
 
 def discard_upload(filename: str, base_dir: Optional[Path] = None) -> None:
@@ -148,6 +164,12 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class Usages:
+    of_meetings: Usage
+    others: Usage
+
+
+@dataclass(frozen=True)
 class Deleted:
     deleted: int
     failed: int
@@ -159,24 +181,24 @@ def _files_in(directory: Path) -> list[Path]:
     return [path for path in directory.iterdir() if path.is_file()]
 
 
-def _stored_files() -> list[Path]:
-    return _files_in(store_path())
+def usage(meeting_tasks: Collection[str]) -> Usages:
+    of_meetings: list[int] = []
+    others: list[int] = []
+    for path in _files_in(store_path()):
+        with suppress(OSError):
+            (of_meetings if path.stem in meeting_tasks else others).append(path.stat().st_size)
+    return Usages(of_meetings=_usage_of(of_meetings), others=_usage_of(others))
 
 
-def usage() -> Usage:
-    count = total = 0
-    for path in _stored_files():
-        try:
-            total += path.stat().st_size
-        except OSError:
-            continue
-        count += 1
-    return Usage(file_count=count, total_bytes=total)
+def _usage_of(sizes: list[int]) -> Usage:
+    return Usage(file_count=len(sizes), total_bytes=sum(sizes))
 
 
-def delete_all() -> Deleted:
+def delete_all(keep: Collection[str]) -> Deleted:
     deleted = failed = 0
-    for path in _stored_files():
+    for path in _files_in(store_path()):
+        if path.stem in keep:
+            continue
         try:
             path.unlink()
             deleted += 1
@@ -187,16 +209,18 @@ def delete_all() -> Deleted:
     return Deleted(deleted=deleted, failed=failed)
 
 
-def purge_expired() -> int:
+def purge_expired(keep: Collection[str]) -> int:
     settings = get_settings()
-    directory = store_path()
-    if not directory.is_dir() or settings.audio_retention_days <= 0:
+    if settings.audio_retention_days <= 0:
         return 0
     cutoff = time.time() - settings.audio_retention_days * 86400
     removed = 0
-    for path in directory.iterdir():
+    for path in _files_in(store_path()):
+        if path.stem in keep:
+            restart_retention(path.name)
+            continue
         try:
-            if path.is_file() and path.stat().st_mtime < cutoff:
+            if path.stat().st_mtime < cutoff:
                 path.unlink()
                 removed += 1
         except OSError as e:

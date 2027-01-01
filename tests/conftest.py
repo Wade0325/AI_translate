@@ -307,6 +307,7 @@ def no_real_language_model(monkeypatch):
 def fake_language_model(no_real_language_model, monkeypatch):
     from app import language_model
     from app.core.config import get_settings
+    from app.meetings import schedule
     from tests.support.fake_language_model import FakeLanguageModel
 
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
@@ -314,6 +315,8 @@ def fake_language_model(no_real_language_model, monkeypatch):
     model = FakeLanguageModel()
     previous = language_model.use(model)
     yield model
+    monkeypatch.setattr(get_settings(), "language_model_url", "")
     if model.hold is not None:
         model.hold.set()
+    schedule.stop()
     language_model.use(previous)

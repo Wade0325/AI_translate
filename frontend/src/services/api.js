@@ -50,8 +50,11 @@
  *   discussion_points: MinutesItem[] }} Minutes
  * @typedef {{ task_uuid: string, audio_available: boolean }} MeetingFile
  * @typedef {{ id: string, title: string, held_at: string, duration_seconds: number | null,
- *   status: 'waiting' | 'organizing' | 'completed' | 'failed' | 'language_model_not_open', error_code: string | null,
- *   files: MeetingFile[], participants: string[], minutes: Minutes | null }} Meeting
+ *   status: 'transcribing' | 'transcription_failed' | 'waiting_for_files' | 'waiting' | 'language_model_not_open'
+ *     | 'organizing' | 'failed' | 'cancelled' | 'completed',
+ *   error_code: string | null, files: MeetingFile[], participants: string[], minutes: Minutes | null }} Meeting
+ * @typedef {{ retained_audio: number, transcripts: number, corrected_segments: number, minutes: boolean,
+ *   minutes_items: number }} Deletion
  */
 
 /**
@@ -89,7 +92,8 @@
  * @typedef {{ checked: boolean, ready: boolean | null, reason: string | null, message: string | null,
  *   devices: Device[], default_device: string | null }} LocalReadiness
  * @typedef {{ data_folder: string | null, retained_audio: { enabled: boolean, retention_days: number, folder: string,
- *   file_count: number, total_bytes: number } }} LocalData
+ *   file_count: number, total_bytes: number },
+ *   meeting_audio: { file_count: number, total_bytes: number } | null }} LocalData
  * @typedef {{ provider: string, apiKeys: string[], model: string | null, prompt: string | null }} ProviderConfig
  */
 
@@ -446,6 +450,41 @@ export const api = {
      */
     organize(meetingId) {
       return request(`/meetings/${encodeURIComponent(meetingId)}/organize`, { method: 'POST' });
+    },
+    /**
+     * @param {string} meetingId
+     * @returns {Promise<Meeting>}
+     */
+    cancel(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}/cancel`, { method: 'POST' });
+    },
+    /**
+     * @param {string} meetingId
+     * @returns {Promise<Deletion>}
+     */
+    deletion(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}/deletion`);
+    },
+    /**
+     * @param {string} meetingId
+     * @returns {Promise<{ success: boolean }>}
+     */
+    delete(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}`, { method: 'DELETE' });
+    },
+    /**
+     * @param {string} meetingId
+     * @returns {Promise<Meeting>}
+     */
+    deleteAudio(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}/audio`, { method: 'DELETE' });
+    },
+    /**
+     * @param {string} meetingId
+     * @returns {Promise<{ success: boolean }>}
+     */
+    unmark(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}/unmark`, { method: 'POST' });
     },
   },
   localData: {

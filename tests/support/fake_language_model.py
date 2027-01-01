@@ -25,6 +25,8 @@ class FakeLanguageModel:
         self.loaded = False
         self.loads = 0
         self.releases = 0
+        self.looked = 0
+        self.dropped = 0
         self.asked: List[List[Message]] = []
         self.hold: Optional[threading.Event] = None
         self.waiting = threading.Event()
@@ -56,6 +58,7 @@ class FakeLanguageModel:
             self.loads += 1
         for _ in range(2):
             if not self._wait(cancelled):
+                self.dropped += 1
                 raise LanguageModelCancelled()
             if not self.opened:
                 raise _broken()
@@ -70,6 +73,7 @@ class FakeLanguageModel:
         raise TaskFailedError(ErrorCode.LANGUAGE_MODEL_BAD_ANSWER, "重問一次，格式還是不對")
 
     def is_open(self) -> bool:
+        self.looked += 1
         return self.opened
 
     def release(self, *, cancelled: Callable[[], bool]) -> None:

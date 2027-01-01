@@ -10,8 +10,8 @@ from app.core.default_prompt import Prompt
 from app.core.task_status import TaskStatus
 from app.database.session import SessionLocal
 from app.language_model import LanguageModelNotReleased
-from app.provider.base import LOCAL_QUEUE
-from app.provider.registry import UnsupportedModelError, model_capabilities
+from app.meetings import schedule
+from app.provider.registry import UnsupportedModelError, model_capabilities, runs_locally
 from app.repositories.transcription_log_repository import SingleTask, TranscriptionLogRepository
 from app.runtime import keep_awake, run_mode
 from app.runtime.run_mode import RunModeClosedError, publish_status
@@ -33,7 +33,7 @@ def queue_transcription(params: TranscriptionTaskParams, task_uuid: str, queue: 
 def run_transcription(task_params_dict: dict, task_uuid: str) -> dict:
     params = TranscriptionTaskParams.model_validate(task_params_dict)
     prompt = task_prompt(params)
-    local = _runs_locally(params)
+    local = runs_locally(params.provider, params.model)
     release = keep_awake.hold() if local else _nothing_held
     try:
         if local:
@@ -46,13 +46,7 @@ def run_transcription(task_params_dict: dict, task_uuid: str) -> dict:
             lambda audio, progress: transcribe_audio(params, task_uuid, audio, progress, prompt))
     finally:
         release()
-
-
-def _runs_locally(params: TranscriptionTaskParams) -> bool:
-    try:
-        return model_capabilities(params.provider, params.model).queue == LOCAL_QUEUE
-    except UnsupportedModelError:
-        return False
+        schedule.wake()
 
 
 def _nothing_held() -> None:
@@ -60,6 +54,7 @@ def _nothing_held() -> None:
 
 
 def _before_local_task(task_uuid: str) -> None:
+    schedule.organize_due()
     try:
         model = language_model.current()
         if model is not None:

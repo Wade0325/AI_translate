@@ -43,9 +43,9 @@ export async function addTestAudio({ page, files, expect }, names = ['meeting.wa
 /** @param {Context} context */
 export const startTranscription = ({ page }) => page.getByRole('button', { name: named('start') }).click()
 
-/** @param {Context} context */
-export const waitUntilDone = ({ page, expect }) => (
-    expect(page.getByText(/^(任務)?完成$/).first()).toBeVisible({ timeout: 60_000 }))
+/** @param {Context} context @param {number} [count] */
+export const waitUntilDone = ({ page, expect }, count = 1) => (
+    expect(page.getByText(/^(任務)?完成$/).nth(count - 1)).toBeVisible({ timeout: 60_000 }))
 
 /** @param {Context} context */
 export const correctionLink = ({ page }) => page.getByRole('link', { name: named('correction') })

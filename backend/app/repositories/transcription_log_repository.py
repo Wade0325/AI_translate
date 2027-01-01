@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Any, Iterable, List, Literal, NamedTuple, Optional, Set
+from typing import Collection, Dict, Any, Iterable, List, Literal, NamedTuple, Optional, Set
 from sqlalchemy import ColumnElement, Row, and_, func, null, or_, select, true, union_all, update
 from sqlalchemy.orm import Session
 from app.core.batch_state import IN_PROGRESS, BatchState
@@ -89,6 +89,15 @@ class TranscriptionLogRepository:
         return self._single_tasks(db, TranscriptionLog.status == TaskStatus.CANCELLED,
                                   TranscriptionLog.upload_filename.in_(uploads))
 
+    def recorded_uploads(self, db: Session, filenames: Collection[str]) -> Set[str]:
+        name = TranscriptionLog.upload_filename
+        return set(db.scalars(select(name).where(name.in_(filenames))))
+
+    def unfinished_with_models(self, db: Session) -> List[Row]:
+        log = TranscriptionLog
+        return list(db.execute(select(log.task_uuid, log.upload_filename, log.provider, log.model_used)
+                               .where(log.is_batch.isnot(True), log.status.in_(UNFINISHED))))
+
     @staticmethod
     def _single_tasks(db: Session, *conditions: ColumnElement[bool]) -> List[SingleTask]:
         rows = (
@@ -98,6 +107,18 @@ class TranscriptionLogRepository:
             .all()
         )
         return [SingleTask(row.task_uuid, row.upload_filename) for row in rows]
+
+    def lock(self, db: Session, task_uuids: Collection[uuid.UUID]) -> Dict[uuid.UUID, Optional[str]]:
+        """先鎖再讀：不改任何值的 UPDATE，SQLite 從這裡拿到寫入鎖，Postgres 鎖住這幾列，都到交易結束為止。"""
+        log = TranscriptionLog
+        locked = db.execute(
+            update(log).where(log.task_uuid.in_(task_uuids)).values(status=log.status)
+            .returning(log.task_uuid, log.audio_filename).execution_options(synchronize_session=False))
+        return {row.task_uuid: row.audio_filename for row in locked}
+
+    def forget_audio(self, db: Session, task_uuids: Collection[uuid.UUID]) -> None:
+        db.execute(update(TranscriptionLog).where(TranscriptionLog.task_uuid.in_(task_uuids))
+                   .values(audio_filename=None).execution_options(synchronize_session=False))
 
     def audio_names_in_use(self, db: Session) -> Set[str]:
         return self._audio_names(db, TranscriptionLog.status.in_(UNFINISHED),
