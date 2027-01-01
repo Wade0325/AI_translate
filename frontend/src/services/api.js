@@ -30,7 +30,8 @@
  * @typedef {{ batch_id: string, files: { file_uid: string, original_filename: string, status: 'COMPLETED' | 'FAILED',
  *   result: Record<string, any> | null }[] }} RecoveredBatch
  * @typedef {{ task_uuid: string, file_uid: string | null, batch_id: string | null, status_code: string,
- *   status_text: string, progress_notice: string | null, error_code: string | null, error_message: string | null,
+ *   status_text: string, progress_notice: string | null, progress_seconds: number | null,
+ *   progress_total_seconds: number | null, error_code: string | null, error_message: string | null,
  *   original_filename: string | null, provider: string | null, model_used: string | null,
  *   request_timestamp: string | null, completed_at: string | null }} CurrentTask
  * @typedef {{ batch_id: string, status_code: string, status_text: string, is_alive: boolean | null,

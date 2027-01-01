@@ -145,6 +145,19 @@ def test_manifest_records_the_run_without_any_transcript_text(fake, uploads, aud
     assert sum(stage["seconds"] for stage in stages) == pytest.approx(run["seconds"], abs=0.01)
 
 
+def test_stages_are_the_status_texts_even_when_the_model_says_which_second_it_has_reached(
+        fake, uploads, audio, tmp_path, no_prompt):
+    fake.script = [LINES]
+    fake.reports = ["轉錄中", 0.5, "轉錄中 0/1 分鐘", 2.0, "強制對齊中 1/2"]
+    out = tmp_path / "out"
+
+    assert _run(audio, out, "--yes") == 0
+
+    run = json.loads((out / "meeting.manifest.json").read_text(encoding="utf-8"))["run"]
+    assert [stage["stage"] for stage in run["stages"]] == [
+        "建立供應商轉接器", "準備中", "分析靜音中", "轉錄中", "轉錄中 #/# 分鐘", "強制對齊中 #/#", "還原時間中"]
+
+
 def test_progress_counters_fold_into_one_stage():
     from tools.eval.transcribe import FIRST_STAGE, _stages
 

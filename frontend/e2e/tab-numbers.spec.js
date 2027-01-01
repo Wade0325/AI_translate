@@ -6,7 +6,8 @@ import { addAudio, addFiles, audioFile, litTab, showTab, startTranscription, tab
 const TEXT = { PROCESSING: '轉錄中', QUEUED: '排隊中', FAILED: '顯示卡記憶體不足' }
 const task = (status_code, n) => ({
     task_uuid: `${status_code}-${n}`, file_uid: `${status_code}-file-${n}`, batch_id: null, status_code, status_text: TEXT[status_code],
-    progress_notice: null, error_code: status_code === 'FAILED' ? 'GPU_OUT_OF_MEMORY' : null, error_message: null,
+    progress_notice: null, progress_seconds: null, progress_total_seconds: null,
+    error_code: status_code === 'FAILED' ? 'GPU_OUT_OF_MEMORY' : null, error_message: null,
     original_filename: `訪談_${n}.wav`, provider: 'local', model_used: 'moss-align',
     request_timestamp: '2026-12-20T10:00:00', completed_at: null,
 })

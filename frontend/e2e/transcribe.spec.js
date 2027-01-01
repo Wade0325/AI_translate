@@ -1457,6 +1457,35 @@ test('用 CPU 轉錄、可用的記憶體不夠時：檔案卡下方寫出提示
     await waitUntilDone(page)
 })
 
+test('長檔案分段轉錄時，檔案卡寫整個檔案的百分比，不寫這一段的分鐘數；別的階段照原本的字（#427）', async ({ page, mockBackend }) => {
+    const step = [gate(), gate(), gate()]
+    const at = (request, status_text, progress_seconds) => (
+        { ...transcriptionMessages(request).processing, status_text, progress_seconds, progress_total_seconds: 3600 })
+    await mockBackend({
+        routes: { 'POST /upload': { filename: 'meeting_1.wav' } },
+        transcribe: async (request, send) => {
+            send(at(request, '轉錄中 14/15 分鐘', 870))
+            await step[0].opened
+            send(at(request, '強制對齊中 3/40', 870))
+            await step[1].opened
+            send(at(request, '轉錄中 0/15 分鐘', 936))
+            await step[2].opened
+            send(transcriptionMessages(request).completed)
+        },
+    })
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+
+    await expect(page.getByText('轉錄中 24%', { exact: true })).toBeVisible()
+    step[0].open()
+    await expect(page.getByText('強制對齊中 3/40', { exact: true })).toBeVisible()
+    step[1].open()
+    await expect(page.getByText('轉錄中 26%', { exact: true })).toBeVisible()
+    step[2].open()
+    await waitUntilDone(page)
+})
+
 test('檔案卡比較窄時，記憶體的提示換行，不超出卡片（#409）', async ({ page, mockBackend }) => {
     await page.setViewportSize({ width: 640, height: 900 })
     await mockBackend({
