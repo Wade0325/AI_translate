@@ -12,9 +12,6 @@ export function VersionNotice() {
             <div
                 role="status"
                 style={{
-                    position: "sticky",
-                    top: 0,
-                    zIndex: 50, // 高過表格裡固定的欄，低過選單與對話框（antd：1000 起）
                     display: "flex",
                     alignItems: "center",
                     gap: 12,

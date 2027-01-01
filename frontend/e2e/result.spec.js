@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises'
 import JSZip from 'jszip'
 import { test, expect, download } from './support/test.js'
 import { TRANSCRIPTS, reply, transcriptionMessages } from './support/backend.js'
-import { addFiles, audioFile, openPage, openResults, startTranscription, waitUntilDone } from './support/steps.js'
+import {
+    addAudio, addFiles, audioFile, openPage, openResults, resultsLink, startTranscription, waitUntilDone,
+} from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const AUDIO = ['a.mp3', 'a.wav', 'b.wav', 'c.wav'].map(audioFile)
@@ -126,4 +128,18 @@ test('任務紀錄已經在「已完成」刪掉時，檔案卡的下載說明�
         + `a.mp3、a.wav、b.wav 的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果`,
     )).toBeVisible()
     expect(downloads).toEqual([])
+})
+
+test('轉錄頁有轉好的檔案時才有「看結果」，點了開結果頁（#429）', async ({ page, mockBackend }) => {
+    await mockBackend({ routes: { 'POST /upload': { filename: 'meeting_1.wav' } } })
+    await openPage(page, PAGES.transcribe)
+    await page.getByLabel('供應商').selectOption('local')
+    await addAudio(page)
+    await expect(resultsLink(page)).toHaveCount(0)
+
+    await startTranscription(page)
+    await waitUntilDone(page)
+
+    await openResults(page)
+    await expect(page.getByText('1 completed')).toBeVisible()
 })

@@ -978,7 +978,7 @@ const weightsStatus = (downloaded) => ({
 
 const readinessRequests = (backend) => backend.requests.filter((r) => r.path === '/setting/local-models/readiness')
 
-test('缺模型權重：到設定頁下載完，從側欄回到轉錄頁（不重新整理），訊息消失、可以按 Start', async ({ page, mockBackend }) => {
+test('缺模型權重：到設定頁下載完，從分頁回到轉錄頁（不重新整理），訊息消失、可以按 Start', async ({ page, mockBackend }) => {
     const message = '本機模型權重尚未下載完成，請至設定頁下載（缺少: OpenMOSS-Team/MOSS-Transcribe-Diarize）'
     const machine = { downloaded: false }
     const backend = await mockBackend({

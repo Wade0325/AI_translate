@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { useEffect, useState, useRef } from "react"
+import { Link } from "react-router-dom"
 import { Card, Typography, Button, Input, Modal, Pagination, Space, Dropdown, Popconfirm, message } from "antd"
 import { ReasonText, ReasonTooltip } from "@/components/disabled-reason"
 import { UploadNotice } from "@/components/UploadNotice"
@@ -20,6 +21,7 @@ import { filePrompt, followsGlobalPrompt, globalSettingsPatch, promptToSend } fr
 import { api } from "@/services/api"
 import { DownloadOutlined } from "@ant-design/icons"
 import { downloadFormatsLong } from "@/constants/downloadFormats"
+import { PAGES } from "@/constants/pages"
 import { randomId } from "@/utils/id"
 
 const { Text } = Typography
@@ -411,7 +413,8 @@ export default function TranscribePage() {
                         )}
                     </Text>
                     <Space size={6}>
-                        {completedFiles.length > 0 && (
+                        {completedFiles.length > 0 && (<>
+                            <Link to={PAGES.result.path} style={{ fontSize: 13 }}>看結果</Link>
                             <Dropdown
                                 menu={{
                                     items: downloadFormatsLong,
@@ -422,7 +425,7 @@ export default function TranscribePage() {
                                     下載全部
                                 </Button>
                             </Dropdown>
-                        )}
+                        </>)}
                         <Popconfirm
                             title="確定清除所有檔案？"
                             onConfirm={clearAllFiles}

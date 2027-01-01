@@ -4,7 +4,7 @@ import {
     MEETING, audioState, highlight, openCorrection, row, segment, serveAudio, transcript,
 } from './support/correction.js'
 import {
-    AUDIO, addFiles, correctionPage, openPage, openResults, startTranscription, waitUntilDone,
+    AUDIO, addFiles, correctionPage, litTab, openPage, openResults, startTranscription, waitUntilDone,
 } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
@@ -32,7 +32,7 @@ test('「已完成」只有能校正的任務有「校正」，點了開校正�
     await page.getByRole('row', { name: 'meeting.wav' }).getByRole('link', { name: '校正' }).click()
 
     await expect(page).toHaveURL(correctionPage('task-1').path)
-    await expect(page.getByRole('heading', { name: PAGES.correction.title })).toBeVisible()
+    await expect(litTab(page)).toHaveText(PAGES.history.name)
     await expect(page.getByText('meeting.wav')).toBeVisible()
     await expect(page.locator('[data-index]')).toHaveCount(MEETING.length)
     await expect(row(page, '大家早安')).toContainText('00:00')

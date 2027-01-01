@@ -205,10 +205,10 @@ test('語言模型沒有開時直接寫出來，不說是失敗（#443）', asyn
     await expect(page.getByRole('button', { name: '再試一次' })).toBeVisible()
 })
 
-test('找不到這場會議、會議的功能沒有開時寫一句說明；側欄沒有會議（#443）', async ({ page, mockBackend }) => {
+test('找不到這場會議、會議的功能沒有開時寫一句說明；分頁列沒有會議（#443）', async ({ page, mockBackend }) => {
     await mockBackend()
     await page.goto('/meetings/no-such-meeting')
 
     await expect(page.getByText('找不到這場會議')).toBeVisible()
-    await expect(page.getByRole('link', { name: PAGES.meeting.title })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: PAGES.meeting.name })).toHaveCount(0)
 })

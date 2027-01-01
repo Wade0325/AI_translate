@@ -1,19 +1,18 @@
 import { test, expect } from './support/test.js'
-import { openPage, sidebar } from './support/steps.js'
+import { litTab, openPage, tab } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
-test('首頁直接開轉錄頁；側欄沒有 Dashboard、Usage & Billing 與假的帳號資訊（#18）', async ({ page, mockBackend }) => {
+test('首頁直接開轉錄頁；分頁列沒有 Dashboard、Usage & Billing 與假的帳號資訊（#18）', async ({ page, mockBackend }) => {
     await mockBackend()
     await page.goto('/')
 
     await expect(page).toHaveURL(PAGES.transcribe.path)
-    await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
-    await expect(sidebar(page).getByRole('link', { name: PAGES.transcribe.name })).toBeVisible()
-    await expect(sidebar(page).getByRole('link', { name: PAGES.history.name })).toBeVisible()
-    await expect(sidebar(page).getByRole('link', { name: PAGES.settings.name })).toBeVisible()
-    await expect(sidebar(page).getByRole('link', { name: 'Dashboard' })).toHaveCount(0)
-    await expect(sidebar(page).getByRole('link', { name: PAGES.billing.title })).toHaveCount(0)
-    await expect(sidebar(page).getByText('Free Plan')).toHaveCount(0)
+    await expect(litTab(page)).toHaveText(PAGES.transcribe.name)
+    await expect(tab(page, PAGES.history.name)).toBeVisible()
+    await expect(tab(page, PAGES.settings.name)).toBeVisible()
+    await expect(tab(page, 'Dashboard')).toHaveCount(0)
+    await expect(tab(page, PAGES.billing.name)).toHaveCount(0)
+    await expect(page.getByText('Free Plan')).toHaveCount(0)
 })
 
 test('啟動器打開的網址帶著版本號，進到轉錄頁就拿掉：重新整理照樣開得到，按上一頁也不會停在它（#379）', async ({ page, mockBackend }) => {
@@ -23,7 +22,7 @@ test('啟動器打開的網址帶著版本號，進到轉錄頁就拿掉：重�
     await expect(page).toHaveURL(PAGES.transcribe.path)
 
     await page.reload()
-    await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
+    await expect(litTab(page)).toHaveText(PAGES.transcribe.name)
     await expect(page).toHaveURL(PAGES.transcribe.path)
 
     await page.goBack()
@@ -38,13 +37,13 @@ test('用啟動器打開的網址，把瀏覽器存著的 v0.1.0 的每一頁重
         if (request.resourceType() === 'fetch' && !pathname.startsWith('/api/')) fetched.push(pathname)
     })
     await openPage(page, PAGES.history)
-    await expect(page.getByRole('heading', { name: PAGES.history.title })).toBeVisible()
+    await expect(litTab(page)).toHaveText(PAGES.history.name)
     await expect.poll(() => fetched).toEqual(['/'])
 
     fetched.length = 0
     await page.goto('/?v=v0.2.1.400')
 
-    await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
+    await expect(litTab(page)).toHaveText(PAGES.transcribe.name)
     await expect.poll(() => fetched.length).toBeGreaterThan(1)
 })
 
@@ -52,7 +51,7 @@ test('Usage & Billing 頁拿掉入口後仍能直接開，頁首不提訂閱（#
     await mockBackend()
     await openPage(page, PAGES.billing)
 
-    await expect(page.getByRole('heading', { name: PAGES.billing.title })).toBeVisible()
+    await expect(page.getByRole('heading', { name: PAGES.billing.name })).toBeVisible()
     await expect(page.getByText(/subscription/i)).toHaveCount(0)
 })
 
@@ -63,7 +62,7 @@ test('Usage & Billing 頁與只有它用到的圖表套件 recharts，開那一�
     const billingModules = () => requested.filter((path) => /BillingPage|recharts/.test(path))
 
     await openPage(page, PAGES.transcribe)
-    await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
+    await expect(litTab(page)).toHaveText(PAGES.transcribe.name)
     expect(billingModules()).toEqual([])
 
     await openPage(page, PAGES.billing)
@@ -88,7 +87,7 @@ test('直接開 Usage & Billing 頁，等這一頁載入完才一次畫出整個
     })
     await openPage(page, PAGES.billing)
 
-    await expect(page.getByRole('heading', { name: PAGES.billing.title })).toBeVisible()
+    await expect(page.getByRole('heading', { name: PAGES.billing.name })).toBeVisible()
     // isVisible() 不等待：看的是頁首出現的這一刻
     expect(await page.getByText('Current Month Cost').isVisible()).toBe(true)
     // <Suspense> 包在版面外層時頁首和內容也同時出現，上面那一行分不出來
@@ -102,6 +101,6 @@ test('沒有的頁面改開轉錄頁，不留空白：免安裝版的 /docs 不�
         await page.goto(path)
 
         await expect(page).toHaveURL(PAGES.transcribe.path)
-        await expect(page.getByRole('heading', { name: PAGES.transcribe.title })).toBeVisible()
+        await expect(litTab(page)).toHaveText(PAGES.transcribe.name)
     }
 })
