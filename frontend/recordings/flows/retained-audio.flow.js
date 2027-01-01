@@ -40,6 +40,7 @@ export default async function retainedAudio(context) {
     await step('設定頁寫出還保留幾個、多大', async () => {
         await switchPage(context, 'settings')
         await expect(card.getByText(/目前保留 1 個音檔/)).toBeVisible()
+        await expect(weightsFolder(page)[0]).toBeVisible({ timeout: 60_000 })  // 這張卡片在上面，載入完會把下面的往下推
         await card.scrollIntoViewIfNeeded()
         // 兩邊的暫存資料夾名稱不同
         await card.getByText(/-data/).evaluateAll((paths) => paths.forEach((path) => { path.textContent = '（資料夾）' }))
