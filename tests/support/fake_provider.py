@@ -106,7 +106,7 @@ class FakeProvider:
         self.examined: List[Any] = []
         self.released = 0
         self.cancelled = 0
-        self.reports: List[str] = []
+        self.reports: List[Union[str, float]] = []
         self.notice: Optional[str] = None
         self.usage: Tuple[int, int] = (0, 0)
         self.service_tier: Optional[str] = None
@@ -167,8 +167,11 @@ class FakeProvider:
 
     def _transcribed(self, audio_path: Path, progress: ProgressAndCancel) -> TranscriptionTaskResult:
         self.started.set()
-        for text in self.reports:
-            progress.report(text)
+        for reported in self.reports:
+            if isinstance(reported, str):
+                progress.report(reported)
+            else:
+                progress.transcribed_to(reported)
         hold = self._hold_for_this_one()
         if hold is not None:
             while not hold.wait(0.02):

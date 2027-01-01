@@ -238,7 +238,7 @@ class _ChunkedTranscription:
             logger.warning(f"切不出接續的音檔（{chunk.audio.name} 從 {start:.2f} 秒），放棄接續")
             return None
         try:
-            result = self._send(chunk, audio=audio)
+            result = self._send(chunk, audio=audio, start=start)
         except _Failed as failed:
             logger.warning(f"接續失敗，保留已轉的部分: {failed.failure.detail}")
             return None
@@ -259,11 +259,13 @@ class _ChunkedTranscription:
     def _clock_at(self, chunk: _Chunk, seconds: float) -> str:
         return _clock(self._view.timeline.to_original(chunk.to_view(seconds)))
 
-    def _send(self, chunk: _Chunk, *, audio: Optional[Path] = None) -> TranscriptionTaskResult:
+    def _send(self, chunk: _Chunk, *, audio: Optional[Path] = None,
+              start: float = 0.0) -> TranscriptionTaskResult:
+        progress = self._progress_from(chunk, start)
         retries = 0
         while True:
             try:
-                return self._send_once(audio or chunk.audio)
+                return self._send_once(audio or chunk.audio, progress)
             except MaybeBilledError as error:
                 raise _Failed(self._failure(chunk, error.failure.code, error.failure.detail)) from error
             except TransientError as error:
@@ -275,6 +277,15 @@ class _ChunkedTranscription:
                 retries += 1
                 self._wait_before_retrying(chunk, error, retries)
 
+    def _progress_from(self, chunk: _Chunk, start: float) -> ProgressAndCancel:
+        whole = self._progress
+
+        def transcribed_to(seconds: float) -> None:
+            within = min(start + seconds, chunk.duration)
+            whole.transcribed_to(self._view.timeline.to_original(chunk.to_view(within)))
+
+        return ProgressAndCancel(whole.report, whole.cancel_requested, whole.set_notice, transcribed_to)
+
     def _wait_before_retrying(self, chunk: _Chunk, error: TransientError, retry: int) -> None:
         seconds = error.wait_seconds(retry)
         self._progress.raise_if_cancelled()
@@ -283,10 +294,10 @@ class _ChunkedTranscription:
         self._progress.report(error.retry_text(retry))
         self._progress.wait(seconds)
 
-    def _send_once(self, audio: Path) -> TranscriptionTaskResult:
+    def _send_once(self, audio: Path, progress: ProgressAndCancel) -> TranscriptionTaskResult:
         self._progress.raise_if_cancelled()
         try:
-            result = self._provider.transcribe(audio, self._request, self._progress)
+            result = self._provider.transcribe(audio, self._request, progress)
         except (TranscriptionCancelledError, TransientError, MaybeBilledError):
             raise
         except Exception as e:

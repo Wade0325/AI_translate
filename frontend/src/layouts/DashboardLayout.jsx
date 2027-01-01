@@ -1,7 +1,6 @@
-import { useState } from "react"
 import { Outlet, matchPath, useLocation } from "react-router-dom"
 import { Layout, Typography } from "antd"
-import { AppSidebar } from "@/components/app-sidebar"
+import { TabStrip } from "@/components/tab-strip"
 import { VersionNotice } from "@/components/VersionNotice"
 import { PAGES } from "@/constants/pages"
 
@@ -14,55 +13,44 @@ function pageAt(pathname) {
 
 export function DashboardLayout() {
     const { pathname } = useLocation()
-    const config = pageAt(pathname) ?? { title: "Mimiji", description: "" }
-    const [collapsed, setCollapsed] = useState(false)
-    const [sidebarWidth, setSidebarWidth] = useState(240)
+    const page = pageAt(pathname)
 
     return (
         <Layout style={{ minHeight: '100vh' }}>
-            <AppSidebar
-                collapsed={collapsed}
-                onCollapse={setCollapsed}
-                sidebarWidth={sidebarWidth}
-                onSidebarResize={setSidebarWidth}
-            />
-            {/* clip 不是 hidden：hidden 會讓這一欄自成一個捲動的範圍，VersionNotice 就停不在視窗的最上面 */}
-            <Layout style={{ background: '#1a1a2e', overflow: 'clip' }}>
+            {/* 50 高過表格裡固定的欄，低過選單與對話框（antd：1000 起） */}
+            <div style={{ position: 'sticky', top: 0, zIndex: 50 }}>
+                <TabStrip page={page} />
+                <VersionNotice />
+            </div>
+            {page && !page.tab && (
                 <Header style={{
                     background: '#1a1a2e',
                     borderBottom: '1px solid #3a3a5c',
                     padding: '16px 24px',
                     height: 'auto',
                     lineHeight: 1.4,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 16,
                     flexShrink: 0,
                 }}>
-                    <div>
-                        <Title level={4} style={{ color: '#e8e8e8', margin: 0, fontSize: 18, lineHeight: 1.3 }}>
-                            {config.title}
-                        </Title>
-                        {config.description && (
-                            <Text style={{ color: '#8888a8', fontSize: 13 }}>
-                                {config.description}
-                            </Text>
-                        )}
-                    </div>
+                    <Title level={4} style={{ color: '#e8e8e8', margin: 0, fontSize: 18, lineHeight: 1.3 }}>
+                        {page.name}
+                    </Title>
+                    {"description" in page && (
+                        <Text style={{ color: '#8888a8', fontSize: 13 }}>
+                            {page.description}
+                        </Text>
+                    )}
                 </Header>
-                <VersionNotice />
-                <Content style={{
-                    flex: 1,
-                    height: 0,
-                    overflow: 'auto',
-                    background: '#1a1a2e',
-                    display: 'flex',
-                    flexDirection: 'column',
-                }}>
-                    <Outlet />
-                </Content>
-            </Layout>
+            )}
+            <Content style={{
+                flex: 1,
+                height: 0,
+                overflow: 'auto',
+                background: '#1a1a2e',
+                display: 'flex',
+                flexDirection: 'column',
+            }}>
+                <Outlet />
+            </Content>
         </Layout>
     )
 }

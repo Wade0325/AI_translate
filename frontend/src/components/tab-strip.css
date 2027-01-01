@@ -1,0 +1,184 @@
+html {
+  --tab-strip-height: 53px;
+  scroll-padding-top: var(--tab-strip-height);
+}
+
+/* antd 把位置寫在元素上，是視窗最上面，會蓋住分頁 */
+.ant-message {
+  top: var(--tab-strip-height) !important;
+}
+
+.tab-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 9px 12px 0;
+  overflow-x: clip;
+  background: #0e0e1a;
+  line-height: 1.45;
+}
+.tab-strip-brand {
+  padding: 0 14px 10px 8px;
+  color: #f1f1f8;
+  font-size: 17px;
+  font-weight: 600;
+}
+.tab-strip-tabs {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 1 170px;
+  min-width: max-content;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 10px 10px 0 0;
+  background: #141428;
+  color: #acacc9;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tab-tasks {
+  flex-basis: 270px;
+}
+.tab-settings {
+  flex: none;
+  padding: 0 16px;
+  background: none;
+}
+.tab b {
+  color: #ecc65c;
+  font-weight: 600;
+}
+.tab-dot {
+  margin: 0 3px 0 -3px;
+  opacity: 0.6;
+}
+.tab-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 11px;
+  background: #2dd4a8;
+  color: #0c2019;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+}
+.tab-badge-failed {
+  background: #c4414f;
+  color: #fff;
+}
+.tab-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.tab:hover {
+  background: #25253f;
+  color: #f1f1f8;
+}
+.tab:focus-visible {
+  outline: 2px solid #2dd4a8;
+  outline-offset: -2px;
+}
+.tab[aria-current='page'] {
+  z-index: 1;
+  background: #1a1a2e;
+  box-shadow: inset 0 3px 0 #2dd4a8;
+  color: #fff;
+  font-weight: 600;
+}
+.tab[aria-current='page']::before,
+.tab[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+}
+.tab[aria-current='page']::before {
+  left: -9px;
+  background: radial-gradient(circle at 0 0, transparent 8.5px, #1a1a2e 9px);
+}
+.tab[aria-current='page']::after {
+  right: -9px;
+  background: radial-gradient(circle at 100% 0, transparent 8.5px, #1a1a2e 9px);
+}
+
+@media (max-width: 720px) {
+  html {
+    --tab-strip-height: 88px;
+  }
+  .tab-strip {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding: 6px 8px 0;
+  }
+  .tab-strip-brand {
+    padding-bottom: 4px;
+  }
+  .tab-strip-tabs {
+    order: 1;
+    flex-basis: 100%;
+    gap: 3px;
+  }
+  .tab-strip-tabs .tab {
+    flex: 1 1 auto;
+    gap: 3px;
+    padding: 0 5px;
+    font-size: 14px;
+  }
+  .tab-strip-tabs:has(> :nth-child(4)) {
+    gap: 2px;
+  }
+  .tab-strip-tabs:has(> :nth-child(4)) .tab {
+    gap: 2px;
+    padding: 0 4px;
+    font-size: 13px;
+  }
+  .tab-long {
+    display: none;
+  }
+  .tab-dot {
+    margin-right: 0;
+  }
+  .tab-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tab-badge {
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    font-size: 12px;
+    line-height: 19px;
+  }
+  .tab-settings {
+    height: 38px;
+    margin-left: auto;
+  }
+  .tab-settings[aria-current='page'] {
+    border-radius: 8px;
+    box-shadow: none;
+  }
+  .tab-settings[aria-current='page']::before,
+  .tab-settings[aria-current='page']::after {
+    display: none;
+  }
+}

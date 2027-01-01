@@ -8,8 +8,10 @@ export const correctionPage = (taskUuid) => ({
 
 export const openPage = (page, target) => page.goto(target.path)
 
-export const sidebar = (page) => page.locator('.ant-layout-sider')
-export const switchPage = (page, target) => sidebar(page).getByRole('link', { name: target.name }).click()
+export const tabStrip = (page) => page.getByRole('navigation', { name: '分頁' })
+export const tab = (page, name) => tabStrip(page).getByRole('link', { name })
+export const litTab = (page) => tabStrip(page).locator('[aria-current="page"]')
+export const switchPage = (page, target) => tab(page, target.name).click()
 
 export async function showTab(page, shown) {
     await page.evaluate((visible) => {
@@ -38,7 +40,8 @@ export async function waitUntilDone(page, count = 1) {
     await expect(done.first()).toBeVisible()
 }
 
+export const resultsLink = (page) => page.getByRole('link', { name: '看結果' })
 export async function openResults(page) {
-    await switchPage(page, PAGES.result)
+    await resultsLink(page).click()
     await expect(page).toHaveURL(PAGES.result.path)
 }

@@ -124,7 +124,7 @@ class TranscriptionLog(Base):
     user_supplied_text_attached = Column(Boolean, nullable=True)
     recorded_at = Column(DateTime, nullable=True)
     file_modified_at = Column(DateTime, nullable=True)
-    unseen = Column(Boolean, nullable=True, index=True)
+    needs_attention = Column(Boolean, nullable=True, index=True)
 
     @hybrid_property
     def began_at(self) -> Optional[datetime]:

@@ -32,7 +32,7 @@ def _missing_weights_message(model: str) -> str:
 def test_standalone_points_to_the_settings_page(monkeypatch, hub):
     monkeypatch.setattr(get_settings(), "app_mode", "standalone")
     message = _missing_weights_message(weights.MOSS_ALIGN)
-    assert "請至 Settings 頁面下載" in message
+    assert "請至設定頁下載" in message
     assert weights.MOSS_MODEL_ID in message and weights.ALIGNER_MODEL_ID in message
 
 
@@ -42,7 +42,7 @@ def test_docker_mode_points_to_a_command_that_downloads_the_missing_weights(monk
     ready.add(weights.MOSS_MODEL_ID)
 
     message = _missing_weights_message(weights.MOSS_QWEN)
-    assert "Settings" not in message
+    assert "設定頁" not in message
     assert weights.ASR_MODEL_ID in message and weights.ALIGNER_MODEL_ID in message
 
     command = re.search(r"python\.exe -m (\S+) (\S+)", message)

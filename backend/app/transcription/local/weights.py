@@ -486,6 +486,6 @@ def _package_not_ready(unavailable: PackageUnavailable) -> LocalNotReady:
 def _missing_weights_message(model: str | None, missing: list[str]) -> str:
     listed = ", ".join(missing)
     if get_settings().is_standalone:
-        return f"本機模型權重尚未下載完成，請至 Settings 頁面下載（缺少: {listed}）"
+        return f"本機模型權重尚未下載完成，請至設定頁下載（缺少: {listed}）"
     return (f"本機模型權重尚未下載完成（缺少: {listed}）。請在主機的 backend 資料夾執行 "
             f"{DOWNLOAD_COMMAND} {normalize_model(model)}")

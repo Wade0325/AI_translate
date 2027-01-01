@@ -59,7 +59,7 @@ export function TaskCorrection({ ref, taskUuid, back, startAt = null }) {
                 title={<span style={{ fontSize: 16 }}>{unavailableMessage({
                     error: state.error, reason: state.transcript?.uncorrectable_reason,
                 })}</span>}
-                extra={back && <Link to={back.path}>回到 {back.name}</Link>}
+                extra={back && <Link to={back.path}>回到「{back.name}」</Link>}
             />
         )
     }

@@ -129,10 +129,10 @@ export const TranscriptionProvider = ({ children }) => {
             if (f.status !== 'batch_pending' || !f.sessionId) return f;
             const task = bySession.get(f.sessionId);
             if (!task || task.status === 'RETRIEVED') {
-              return { ...f, status: 'completed', statusText: `完成，到 ${PAGES.history.name} 下載` };
+              return { ...f, status: 'completed', statusText: `完成，到「${PAGES.history.name}」下載` };
             }
             if (task.status === 'COMPLETED') {
-              return { ...f, statusText: `完成，到 ${PAGES.tasks.name} 取回` };
+              return { ...f, statusText: `完成，到「${PAGES.tasks.name}」取回` };
             }
             return f;
           });
@@ -237,7 +237,7 @@ export const TranscriptionProvider = ({ children }) => {
 
     const config = await getProviderConfig(provider);
     if (missingApiKey(providerList, provider, config)) {
-      message.error(`請先在${PAGES.settings.zhName}頁為 ${providerLabel(providerList, provider)} 設定 API 金鑰。`);
+      message.error(`請先在${PAGES.settings.name}頁為 ${providerLabel(providerList, provider)} 設定 API 金鑰。`);
       return;
     }
 

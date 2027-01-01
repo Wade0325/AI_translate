@@ -225,7 +225,7 @@ describe('saveFailureMessage：存不進去時寫的原因', () => {
   });
 
   it('找不到任務或片段時，說明可能已經刪掉', () => {
-    expect(saveFailureMessage(new ApiError(404, '找不到此片段'))).toBe(`找不到這個任務或片段，可能已經在 ${PAGES.history.name} 刪掉了`);
+    expect(saveFailureMessage(new ApiError(404, '找不到此片段'))).toBe(`找不到這個任務或片段，可能已經在「${PAGES.history.name}」刪掉了`);
   });
 
   it('連不上或伺服器出錯時，請使用者確認 Mimiji 還在執行再重試', () => {

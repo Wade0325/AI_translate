@@ -63,10 +63,12 @@ class TranscribeRequest:
 
 class ProgressAndCancel:
     def __init__(self, report: Callable[[str], None], cancel_requested: Callable[[], bool],
-                 set_notice: Optional[Callable[[Optional[str]], None]] = None):
+                 set_notice: Optional[Callable[[Optional[str]], None]] = None,
+                 transcribed_to: Optional[Callable[[float], None]] = None):
         self._report = report
         self._cancel_requested = cancel_requested
         self._set_notice = set_notice
+        self._transcribed_to = transcribed_to
 
     def report(self, text: str) -> None:
         self._report(text)
@@ -74,6 +76,10 @@ class ProgressAndCancel:
     def set_notice(self, text: Optional[str]) -> None:
         if self._set_notice is not None:
             self._set_notice(text)
+
+    def transcribed_to(self, seconds: float) -> None:
+        if self._transcribed_to is not None:
+            self._transcribed_to(seconds)
 
     def cancel_requested(self) -> bool:
         return bool(self._cancel_requested())

@@ -1,7 +1,7 @@
 import { test, expect } from './support/test.js'
 import { reply } from './support/backend.js'
 import { MEETING, correctionsBackend, openCorrection, rowAt } from './support/correction.js'
-import { AUDIO, addAudio, correctionPage, openPage, showTab } from './support/steps.js'
+import { AUDIO, addAudio, correctionPage, litTab, openPage, showTab, tabStrip } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const notice = (page) => page.getByText('版本已變更')
@@ -88,10 +88,10 @@ test('一打開就是舊的畫面：按上一頁、還原上次的分頁時，�
     await expect(notice(page)).toBeVisible()
 })
 
-test('提示在頁首底下自己佔一條，不蓋住內容；捲到下面時停在最上面，照樣看得到', async ({ page, mockBackend }) => {
+test('提示在分頁列底下自己佔一條，不蓋住內容；捲到下面時停在分頁列底下，照樣看得到', async ({ page, mockBackend }) => {
     await mockBackend()
     await openAndAsk(page, () => openPage(page, PAGES.settings))
-    await expect(page.getByRole('heading', { name: PAGES.settings.title })).toBeVisible()
+    await expect(litTab(page)).toHaveText(PAGES.settings.name)
     const content = page.locator('.ant-layout-content')
     const contentTop = (await content.boundingBox()).y
     await anotherVersion(page)
@@ -117,15 +117,16 @@ test('捲到下面時才出現：內容照樣往下讓出一條，原本看得�
     await page.setViewportSize({ width: 1280, height: 420 })
     await openAndAsk(page, () => openPage(page, PAGES.history))
     const topRow = page.getByRole('row', { name: '客戶訪談_1.wav' })
-    await topRow.evaluate((row) => window.scrollBy(0, row.getBoundingClientRect().top))
-    expect((await topRow.boundingBox()).y).toBeCloseTo(0, 0)
+    const underTabs = (await tabStrip(page).boundingBox()).height
+    await topRow.evaluate((row, top) => window.scrollBy(0, row.getBoundingClientRect().top - top), underTabs)
+    expect((await topRow.boundingBox()).y).toBeCloseTo(underTabs, 0)
     await anotherVersion(page)
 
     await focusWindow(page)
 
     const strip = page.getByRole('status')
     await expect(strip).toBeInViewport({ ratio: 1 })
-    expect((await topRow.boundingBox()).y).toBeCloseTo((await strip.boundingBox()).height, 0)
+    expect((await topRow.boundingBox()).y).toBeCloseTo(underTabs + (await strip.boundingBox()).height, 0)
     const paintedOver = await strip.evaluate((element) => {
         const { left, width, top, height } = element.getBoundingClientRect()
         return Array.from({ length: Math.floor(width / 10) }, (_, i) => left + i * 10 + 5)

@@ -13,11 +13,16 @@ from tests.support.synthetic_audio import synthetic_audio
 
 
 @pytest.fixture
-def audio(monkeypatch, tmp_path) -> Path:
+def length() -> float:
+    return 3.0
+
+
+@pytest.fixture
+def audio(monkeypatch, tmp_path, length) -> Path:
     wav = tmp_path / "in_mono16k.wav"
 
     def to_mono(path, rate):
-        wav.write_bytes(synthetic_audio(voiced=[(0.0, 3.0)]))
+        wav.write_bytes(synthetic_audio(voiced=[(0.0, 3.0)], length=length))
         return wav
 
     monkeypatch.setattr(asr, "_to_mono", to_mono)
@@ -78,6 +83,38 @@ class TestStatusTexts:
         assert reports == ["準備音檔中", "轉錄中", "轉錄中 0/1 分鐘", "強制對齊中", "強制對齊中 1/1"]
         assert "開始用 MOSS 轉錄與分離說話者" in app_log
         assert "開始用 Qwen3-ForcedAligner 強制對齊 1 個片段" in app_log
+
+
+class TestHowFarItIs:
+    @pytest.mark.parametrize("device, gpus", [(CPU, 0), (gpu(0), 1)], ids=["cpu", "gpu"])
+    def test_moss_says_which_second_of_the_audio_it_has_reached(self, monkeypatch, audio, device, gpus):
+        fake.install(monkeypatch, gpus=gpus)
+        run_here(monkeypatch)
+        seconds: list[float] = []
+
+        asr.transcribe_with_local_models(
+            audio, "ja", ProgressAndCancel(report=lambda text: None, cancel_requested=lambda: False,
+                                           transcribed_to=seconds.append),
+            model=weights.MOSS_ALIGN, device=device)
+
+        assert set(seconds) == {0.5}
+
+    @pytest.mark.parametrize("length", [180.0])
+    def test_every_segment_moves_the_seconds_and_the_text_still_counts_minutes(self, monkeypatch, audio):
+        fake.install(monkeypatch, gpus=0)
+        run_here(monkeypatch)
+        starts = [5.0 + 10 * number for number in range(18)]
+        monkeypatch.setattr(fake, "MOSS_PIECES", [
+            piece for start in starts for piece in (f"[{start}][S01]", *["あ"] * 38, f"[{start + 8}]")])
+        reports: list[str | float] = []
+
+        asr.transcribe_with_local_models(
+            audio, "ja", ProgressAndCancel(report=reports.append, cancel_requested=lambda: False,
+                                           transcribed_to=reports.append), model=weights.MOSS_ALIGN, device=CPU)
+
+        assert sorted({seconds for seconds in reports if isinstance(seconds, float)}) == starts
+        assert [text for text in reports if isinstance(text, str) and text.startswith("轉錄中")] == [
+            "轉錄中", "轉錄中 1/3 分鐘", "轉錄中 2/3 分鐘"]
 
 
 class TestPriorityIsLoweredAfterLoading:

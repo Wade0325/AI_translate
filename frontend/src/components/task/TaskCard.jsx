@@ -172,7 +172,7 @@ export default function TaskCard({
                     )}
                     <Popconfirm
                         title="確定要歸檔此任務？"
-                        description={`歸檔後可在 ${PAGES.history.name} 頁面查看紀錄`}
+                        description={`歸檔後可在「${PAGES.history.name}」查看紀錄`}
                         onConfirm={(e) => { e?.stopPropagation(); onDismiss() }}
                         onCancel={(e) => e?.stopPropagation()}
                         okText="確定"

@@ -164,18 +164,19 @@ test('整理中的時候定時來問，整理好就換成會議紀錄（#443）'
 test('整理到一半連不上時照樣再問；檔案被刪掉就寫找不到，不再問（#443）', async ({ page, mockBackend }) => {
     let answer = meeting({ status: 'organizing', minutes: null })
     const backend = await openMeeting(page, mockBackend, () => answer)
+    const timesAsked = () => backend.requests.filter(({ path }) => path.startsWith('/meetings/')).length
     await expect(page.getByText('整理中')).toBeVisible()
 
     answer = reply(500, { detail: '編的' })
-    const before = backend.requests.length
-    await expect.poll(() => backend.requests.length, { timeout: 10_000 }).toBeGreaterThan(before)
+    const before = timesAsked()
+    await expect.poll(timesAsked, { timeout: 10_000 }).toBeGreaterThan(before)
     await expect(page.getByText('整理中')).toBeVisible()
 
     answer = reply(404, { detail: '編的' })
     await expect(page.getByText('找不到這場會議')).toBeVisible({ timeout: 10_000 })
-    const asked = backend.requests.length
+    const asked = timesAsked()
     await page.waitForTimeout(3500)
-    expect(backend.requests).toHaveLength(asked)
+    expect(timesAsked()).toBe(asked)
 })
 
 test('整理失敗寫得出原因，按「再試一次」重新整理（#443）', async ({ page, mockBackend }) => {
@@ -275,7 +276,9 @@ const WITHOUT_RECORDING = { files: [{ task_uuid: 'task-1', audio_available: fals
 const DELETION = { retained_audio: 1, transcripts: 1, corrected_segments: 12, minutes: true, minutes_items: 0 }
 const menuItems = (page) => page.locator('.ant-dropdown').getByRole('menuitem')
 const dialog = (page) => page.getByRole('dialog')
-const sent = (backend) => backend.requests.filter(({ method }) => method !== 'GET').map(({ method, path }) => `${method} ${path}`)
+/** 打開「已完成」就會送 /tasks/seen，和會議無關。 */
+const sent = (backend) => backend.requests.filter(({ method, path }) => method !== 'GET' && path !== '/tasks/seen')
+    .map(({ method, path }) => `${method} ${path}`)
 
 async function choose(page, item) {
     await page.getByRole('button', { name: '更多' }).click()
@@ -413,10 +416,10 @@ test('沒有送出去時寫出來，會議還在（#446）', async ({ page, mock
     await expect(page.getByRole('button', { name: '播放 00:06' }).first()).toBeVisible()
 })
 
-test('找不到這場會議、會議的功能沒有開時寫一句說明；側欄沒有會議（#443）', async ({ page, mockBackend }) => {
+test('找不到這場會議、會議的功能沒有開時寫一句說明；分頁列沒有會議（#443）', async ({ page, mockBackend }) => {
     await mockBackend()
     await page.goto('/meetings/no-such-meeting')
 
     await expect(page.getByText('找不到這場會議')).toBeVisible()
-    await expect(page.getByRole('link', { name: PAGES.meeting.title })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: PAGES.meeting.name })).toHaveCount(0)
 })

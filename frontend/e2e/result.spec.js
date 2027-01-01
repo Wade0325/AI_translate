@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises'
 import JSZip from 'jszip'
 import { test, expect, download } from './support/test.js'
 import { TRANSCRIPTS, reply, transcriptionMessages } from './support/backend.js'
-import { addFiles, audioFile, openPage, openResults, startTranscription, waitUntilDone } from './support/steps.js'
+import {
+    addAudio, addFiles, audioFile, openPage, openResults, resultsLink, startTranscription, waitUntilDone,
+} from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const AUDIO = ['a.mp3', 'a.wav', 'b.wav', 'c.wav'].map(audioFile)
@@ -70,7 +72,7 @@ test('打包下載：主檔名相同的音檔各自一個檔，沒內容的不�
         'a.wav.srt': TRANSCRIPTS_OF['a.wav'].srt,
     })
     await expect(page.getByText(
-        `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`,
+        `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到「${PAGES.history.name}」下載`,
     )).toBeVisible()
 })
 
@@ -86,7 +88,7 @@ test('單檔下載：沒有內容時提示原因，不存出內容是 undefined 
     await expect(page.getByText('b.wav 沒有 SRT 內容')).toBeVisible()
 
     await pickFileFormat(page, 3, 'TXT (Plain Text)')
-    await expect(page.getByText(`c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`)).toBeVisible()
+    await expect(page.getByText(`c.wav 的轉錄結果請到「${PAGES.history.name}」下載`)).toBeVisible()
 
     expect(downloads).toEqual(['a.srt'])
 })
@@ -107,7 +109,7 @@ test('檔案卡下載的是校正後版本：向下載端點拿，不是完成�
     expect(Object.values(zip.entries)).toEqual([corrected, corrected, corrected])
 })
 
-test('任務紀錄已經在 History 刪掉時，檔案卡的下載說明原因，不出錯（#346）', async ({ page, mockBackend }) => {
+test('任務紀錄已經在「已完成」刪掉時，檔案卡的下載說明原因，不出錯（#346）', async ({ page, mockBackend }) => {
     const deleted = { detail: '找不到此任務紀錄' }
     await transcribeAll(page, mockBackend, {
         'GET /history/:task_uuid': reply(404, deleted),
@@ -117,13 +119,27 @@ test('任務紀錄已經在 History 刪掉時，檔案卡的下載說明原因�
     page.on('download', (d) => downloads.push(d.suggestedFilename()))
 
     await pickFileFormat(page, 0, 'SRT (Subtitles)')
-    await expect(page.getByText(`a.mp3 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`)).toBeVisible()
+    await expect(page.getByText(`a.mp3 的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果`)).toBeVisible()
 
     await page.getByRole('button', { name: /Download All/ }).hover()
     await page.getByText('SRT (All files)').click()
     await expect(page.getByText(
-        `沒有可以下載的 SRT 內容：c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載；`
-        + `a.mp3、a.wav、b.wav 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`,
+        `沒有可以下載的 SRT 內容：c.wav 的轉錄結果請到「${PAGES.history.name}」下載；`
+        + `a.mp3、a.wav、b.wav 的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果`,
     )).toBeVisible()
     expect(downloads).toEqual([])
+})
+
+test('轉錄頁有轉好的檔案時才有「看結果」，點了開結果頁（#429）', async ({ page, mockBackend }) => {
+    await mockBackend({ routes: { 'POST /upload': { filename: 'meeting_1.wav' } } })
+    await openPage(page, PAGES.transcribe)
+    await page.getByLabel('供應商').selectOption('local')
+    await addAudio(page)
+    await expect(resultsLink(page)).toHaveCount(0)
+
+    await startTranscription(page)
+    await waitUntilDone(page)
+
+    await openResults(page)
+    await expect(page.getByText('1 completed')).toBeVisible()
 })

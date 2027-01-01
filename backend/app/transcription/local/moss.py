@@ -299,7 +299,8 @@ def latest_segment_start(text: str) -> Optional[float]:
 
 
 def _make_progress_streamer(tokenizer, duration: float, status_callback: Callable[[str], None],
-                            every: int = 256):
+                            transcribed_to: Optional[Callable[[float], None]], every: int = 32,
+                            text_every: int = 256):
     from transformers.generation.streamers import BaseStreamer
 
     total_minutes = max(int(round(duration / 60)), 1)
@@ -323,6 +324,10 @@ def _make_progress_streamer(tokenizer, duration: float, status_callback: Callabl
             start = latest_segment_start(
                 tokenizer.decode(list(self._tail), skip_special_tokens=True))
             if start is None:
+                return
+            if transcribed_to is not None:
+                transcribed_to(start)
+            if self._count % text_every >= len(ids):
                 return
             minute = int(start // 60)
             if minute != self._last_minute:
@@ -481,6 +486,7 @@ def transcribe(
     device: Device,
     stopping_criteria=None,
     status_callback: Optional[Callable[[str], None]] = None,
+    transcribed_to: Optional[Callable[[float], None]] = None,
     loaded: Optional[Callable[[], None]] = None,
 ) -> MossOutput:
     import soundfile as sf
@@ -507,7 +513,7 @@ def transcribe(
             loaded()
         # 推論放在獨立函式裡：返回時輸入特徵、輸出等張量都已離開作用域，下面才真的釋放得掉
         text, generated_tokens, max_new_tokens, tags = _generate(
-            model, processor, wav_path, duration, stopping_criteria, status_callback, device)
+            model, processor, wav_path, duration, stopping_criteria, status_callback, transcribed_to, device)
     finally:
         del model
         device.free_memory()
@@ -553,7 +559,7 @@ def _vram_peaks(device: Device) -> str:
 
 
 def _generate(model, processor, wav_path: Path, duration: float, stopping_criteria, status_callback,
-              device: Device) -> Tuple[str, int, int, Optional[List[SpeakerTag]]]:
+              transcribed_to, device: Device) -> Tuple[str, int, int, Optional[List[SpeakerTag]]]:
     import torch
     from moss_transcribe_diarize.inference_utils import (
         DEFAULT_PROMPT,
@@ -577,7 +583,7 @@ def _generate(model, processor, wav_path: Path, duration: float, stopping_criter
     generation_config = copy.deepcopy(model.generation_config)
     generation_config.max_new_tokens = max_new_tokens
     generation_config.do_sample = False
-    streamer = (_make_progress_streamer(processor.tokenizer, duration, status_callback)
+    streamer = (_make_progress_streamer(processor.tokenizer, duration, status_callback, transcribed_to)
                 if status_callback else None)
     criteria = [*(stopping_criteria or ())]
     release = _IdleVramRelease(device) if device.is_gpu else None

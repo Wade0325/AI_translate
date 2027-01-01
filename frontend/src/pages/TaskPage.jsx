@@ -1,15 +1,17 @@
 // @ts-nocheck
 import { useState, useEffect, useCallback, useRef, useMemo } from "react"
-import { Card, Button, Typography, message, Empty, Spin, Popconfirm } from "antd"
+import { Card, Button, Typography, message, Spin, Popconfirm } from "antd"
 import { Archive } from "lucide-react"
 import { ReloadOutlined, LoadingOutlined } from "@ant-design/icons"
 import { api } from "../services/api"
 import { downloadBlob, renameExtension } from "../utils/download"
+import { EmptyList, UnreadableList, UploadingList } from "@/components/ListState"
 import TaskCard from "@/components/task/TaskCard"
 import SingleTaskRow from "@/components/task/SingleTaskRow"
 import TaskSessionDivider from "@/components/task/TaskSessionDivider"
 import { PAGES } from "@/constants/pages"
 import { TASK_STATUS } from "@/constants/taskStatus"
+import { isSending, useCurrentTasksChangeKey } from "@/hooks/useCurrentTasks"
 import {
     buildTaskSessions,
     isBatchProcessing,
@@ -40,6 +42,8 @@ export default function TaskPage() {
     const [tasks, setTasks] = useState([])
     const [singleTasks, setSingleTasks] = useState([])
     const [loading, setLoading] = useState(true)
+    const [uploading, setUploading] = useState(false)
+    const [unreadable, setUnreadable] = useState(false)
     const [retrievingIds, setRetrievingIds] = useState(new Set())
     const [recoveringIds, setRecoveringIds] = useState(new Set())
     const [expandedIds, setExpandedIds] = useState(new Set())
@@ -54,8 +58,11 @@ export default function TaskPage() {
             ])
             setTasks(batchData)
             setSingleTasks(singleData)
+            setUploading(isSending())
+            setUnreadable(false)
         } catch (err) {
             console.error("取得任務列表失敗:", err)
+            setUnreadable(true)
         } finally {
             setLoading(false)
         }
@@ -156,20 +163,21 @@ export default function TaskPage() {
         })
     }
 
+    const changeKey = useCurrentTasksChangeKey()
     useEffect(() => {
         fetchTasks()
-    }, [fetchTasks])
+    }, [fetchTasks, changeKey])
 
     useEffect(() => {
         const hasBatchPolling = tasks.some(t => isBatchProcessing(t))
         const hasSinglePolling = singleTasks.some(t => isSingleUnfinished(t))
-        if (hasBatchPolling || hasSinglePolling) {
-            pollIntervalRef.current = setInterval(fetchTasks, hasSinglePolling ? 5000 : 30000)
+        if (hasBatchPolling || hasSinglePolling || unreadable) {
+            pollIntervalRef.current = setInterval(fetchTasks, hasSinglePolling || unreadable ? 5000 : 30000)
         } else {
             clearInterval(pollIntervalRef.current)
         }
         return () => clearInterval(pollIntervalRef.current)
-    }, [tasks, singleTasks, fetchTasks])
+    }, [tasks, singleTasks, unreadable, fetchTasks])
 
     const hasAny = sessions.length > 0
     const hasAnyProcessing = sessions.some(sessionHasProcessing)
@@ -201,6 +209,10 @@ export default function TaskPage() {
         if (!isSingleUnfinished(task) && !isSingleCompleted(task)) return null
         return <SingleTaskRow key={task.task_uuid} task={task} />
     }
+
+    let nothingListed = <EmptyList text="現在沒有在轉錄的檔案" />
+    if (unreadable) nothingListed = <UnreadableList />
+    else if (uploading) nothingListed = <UploadingList />
 
     if (loading) {
         return (
@@ -234,7 +246,7 @@ export default function TaskPage() {
                 {tasks.length > 0 && (
                     <Popconfirm
                         title="確定要歸檔所有任務？"
-                        description={`歸檔後可在 ${PAGES.history.name} 頁面查看紀錄`}
+                        description={`歸檔後可在「${PAGES.history.name}」查看紀錄`}
                         onConfirm={dismissAllTasks}
                         okText="確定"
                         cancelText="取消"
@@ -254,10 +266,7 @@ export default function TaskPage() {
 
             {!hasAny && (
                 <Card style={{ border: "1px solid #3a3a5c", background: "#1e1e3a" }}>
-                    <Empty
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description={<Text style={{ color: "#8888a8" }}>目前沒有進行中或最近完成的任務</Text>}
-                    />
+                    {nothingListed}
                 </Card>
             )}
 

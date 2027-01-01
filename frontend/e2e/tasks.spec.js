@@ -1,5 +1,6 @@
 import { test, expect } from './support/test.js'
-import { openPage } from './support/steps.js'
+import { currentTasks, gate, reply, transcriptionMessages } from './support/backend.js'
+import { addAudio, openPage, startTranscription, switchPage, tab } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const singleTask = (fields) => ({
@@ -67,9 +68,113 @@ test('只剩排隊中的任務時，任務頁也會自動更新（#426）', asyn
 
     task = { ...task, status: 'COMPLETED', completed_at: '2026-10-31T10:05:00' }
     await page.clock.runFor(5_000)
-    await expect(page.getByText('已完成', { exact: true })).toBeVisible()
+    await expect(page.locator('.ant-tag', { hasText: /^已完成$/ })).toBeVisible()
     await expect(page.getByText('有任務處理中，將自動更新')).toHaveCount(0)
 })
+
+test('標籤上的數字變了，清單就重讀一次：不會標籤寫「轉錄中 1」，裡面卻是空的', async ({ page, mockBackend }) => {
+    let processing = []
+    await mockBackend({
+        routes: { 'GET /tasks': () => currentTasks({ processing }), 'GET /history/active': () => processing },
+    })
+    await page.clock.install()
+    await openPage(page, PAGES.tasks)
+    await expect(page.getByText('現在沒有在轉錄的檔案')).toBeVisible()
+
+    processing = [singleTask({ status: 'PROCESSING', completed_at: null })]
+    await page.clock.fastForward(5_000)
+
+    await expect(tab(page, '轉錄中')).toHaveText('轉錄中 1')
+    await expect(page.getByText('meeting.wav')).toBeVisible()
+    await expect(page.getByText('現在沒有在轉錄的檔案')).toHaveCount(0)
+})
+
+const EMPTY = '現在沒有在轉錄的檔案'
+
+async function openTasksWhileUploading(page) {
+    await openPage(page, PAGES.transcribe)
+    await addAudio(page)
+    await startTranscription(page)
+    await switchPage(page, PAGES.tasks)
+    await expect(page.getByRole('main')).toHaveText('重新整理上傳中')
+    await expect(tab(page, '轉錄中')).toHaveText('轉錄中・排隊中 1')
+}
+
+test('第一個檔案還在上傳時寫「上傳中」，伺服器收下之後換成清單，從頭到尾不說沒有檔案', async ({ page, mockBackend }) => {
+    const uploaded = gate()
+    let processing = []
+    await mockBackend({
+        routes: {
+            'GET /tasks': () => currentTasks({ processing }),
+            'GET /history/active': () => processing,
+            'POST /upload': async () => {
+                await uploaded.opened
+                return { filename: 'meeting_1.wav' }
+            },
+        },
+        transcribe: async (request, send) => {
+            const message = transcriptionMessages(request).processing
+            processing = [singleTask({ task_uuid: message.task_uuid, status: 'PROCESSING', completed_at: null })]
+            send(message)
+        },
+    })
+    await openTasksWhileUploading(page)
+    await page.getByRole('main').evaluate((main) => {
+        window.said = [main.textContent]
+        new MutationObserver(() => window.said.push(main.textContent)).observe(main, { childList: true, subtree: true, characterData: true })
+    })
+
+    uploaded.open()
+    await expect(page.getByText('meeting.wav')).toBeVisible()
+
+    await expect(page.getByText('上傳中')).toHaveCount(0)
+    expect(await page.evaluate(() => window.said)).not.toContainEqual(expect.stringContaining(EMPTY))
+})
+
+test('上傳被拒絕、真的沒有檔案了，照樣寫「現在沒有在轉錄的檔案」', async ({ page, mockBackend }) => {
+    const uploaded = gate()
+    await mockBackend({
+        routes: {
+            'POST /upload': async () => {
+                await uploaded.opened
+                return reply(400, { detail: '檔案是空的' })
+            },
+        },
+    })
+    await openTasksWhileUploading(page)
+
+    uploaded.open()
+
+    await expect(page.getByText(EMPTY)).toBeVisible()
+    await expect(page.getByText('上傳中')).toHaveCount(0)
+})
+
+const batch = (batch_id, is_alive = true) => ({
+    batch_id, status: 'POLLING', status_code: 'BATCH_SUBMITTED', status_text: '等待批次結果', file_count: 1, is_alive,
+    created_at: '2026-10-31T10:00:00', elapsed_seconds: 600, session_id: null, recoverable: !is_alive,
+    files: [{ task_uuid: `task-of-${batch_id}`, file_uid: `file-of-${batch_id}`, original_filename: 'meeting.wav', status_code: 'PROCESSING' }],
+})
+
+for (const { what, next, shown, label } of [
+    { what: '一批結束、同時另一批開始，標籤上的數字沒有變', next: batch('batch-2'), shown: 'ID: batch-2...', label: '轉錄中 1' },
+    { what: '批次停住了', next: batch('batch-1', false), shown: '已中斷', label: '轉錄中 失敗 1' },
+]) {
+    test(`停在任務頁時${what}：清單馬上重讀`, async ({ page, mockBackend }) => {
+        let batches = [batch('batch-1')]
+        await mockBackend({
+            routes: { 'GET /tasks': () => currentTasks({ batches }), 'GET /batch/tasks': () => batches },
+        })
+        await page.clock.install()
+        await openPage(page, PAGES.tasks)
+        await expect(page.getByText('ID: batch-1...')).toBeVisible()
+
+        batches = [next]
+        await page.clock.fastForward(1_000)
+
+        await expect(page.getByText(shown, { exact: true })).toBeVisible()
+        await expect(tab(page, '轉錄中')).toHaveText(label)
+    })
+}
 
 test('完成的單檔任務可能掉尾時，任務頁寫出從哪裡起可能沒有轉錄到（#257）', async ({ page, mockBackend }) => {
     await mockBackend({

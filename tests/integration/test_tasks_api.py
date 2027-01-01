@@ -124,7 +124,8 @@ def test_tasks_from_before_the_upgrade_count_as_seen(api, db_session):
     assert current_tasks(api) == NOTHING
 
 
-SAME_AS_BROADCAST = ("status_text", "progress_notice", "error_code", "error_message")
+SAME_AS_BROADCAST = ("status_text", "progress_notice", "progress_seconds", "progress_total_seconds",
+                     "error_code", "error_message")
 
 
 def seen_from_here(task: dict) -> dict:
@@ -137,21 +138,23 @@ def last_broadcast(task_uuid: str) -> dict:
 
 def test_a_task_is_listed_as_queued_and_then_with_what_it_last_broadcast(api, fake):
     [first, second] = held(fake, 2)
-    fake.reports = ["轉到一半了"]
+    fake.reports = ["轉到一半了", 2.0]
     fake.notice = "可用的記憶體不夠"
     send_task(api, "uid-ahead", "ahead.wav")
     wait_until(lambda: len(fake.calls) == 1)
     task_uuid = send_task(api, "uid-both", "both.wav")
 
     [waiting] = current_tasks(api)["queued"]
-    assert (waiting["status_text"], waiting["progress_notice"]) == (QUEUED_TEXT, None)
+    assert (waiting["status_text"], waiting["progress_notice"], waiting["progress_seconds"]) == (
+        QUEUED_TEXT, None, None)
 
     first.set()
-    wait_until(lambda: [(task["task_uuid"], task["status_text"]) for task in current_tasks(api)["processing"]]
-               == [(task_uuid, fake.reports[-1])])
+    wait_until(lambda: [(task["task_uuid"], task["progress_seconds"]) for task in current_tasks(api)["processing"]]
+               == [(task_uuid, 2.0)])
     [running] = current_tasks(api)["processing"]
     assert seen_from_here(running) == last_broadcast(task_uuid)
-    assert running["progress_notice"] == fake.notice
+    assert (running["status_text"], running["progress_notice"], running["progress_total_seconds"]) == (
+        "轉到一半了", fake.notice, 12.0)
     second.set()
 
 
@@ -478,7 +481,7 @@ def test_a_file_that_ends_while_the_answer_is_being_put_together_is_counted_once
         single, of_batch = ending.pop(0)
         with sessionmaker(bind=elsewhere)() as db:
             for task in (single, of_batch):
-                TranscriptionLogRepository().update_log(db, task, {"status": TaskStatus.COMPLETED, "unseen": True})
+                TranscriptionLogRepository().update_log(db, task, {"status": TaskStatus.COMPLETED, "needs_attention": True})
             BatchJobRepository().update_file(db, of_batch, {"status": TaskStatus.COMPLETED})
 
     event.listen(test_engine, "after_cursor_execute", two_end)

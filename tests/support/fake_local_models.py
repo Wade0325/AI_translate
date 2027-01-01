@@ -16,6 +16,9 @@ WORDS = [{"text": "おはよう。", "start_time": 0.1, "end_time": 1.2}]
 PROMPT_TOKENS = 100
 GENERATED_TOKENS = 300
 
+MOSS_PIECES: list[str] = []
+"""給了就照著生成，一個 token 一段字；沒給時不管哪些 token 都解成 MOSS_TEXT。"""
+
 
 class Dtype:
     def __init__(self, name: str):
@@ -182,7 +185,7 @@ def _moss_package(calls: LocalModelCalls, autocast: list) -> dict[str, types.Mod
             return 15 + int(token)
 
         def decode(self, ids: Any, skip_special_tokens: bool = False) -> str:
-            return MOSS_TEXT
+            return "".join(MOSS_PIECES[token - PROMPT_TOKENS] for token in ids) if MOSS_PIECES else MOSS_TEXT
 
     class Processor:
         tokenizer = Tokenizer()
@@ -206,14 +209,15 @@ def _moss_package(calls: LocalModelCalls, autocast: list) -> dict[str, types.Mod
 
         def generate(self, *, stopping_criteria: Any, streamer: Any = None, **kwargs: Any) -> list[_Sequence]:
             calls.generated_under = autocast[-1] if autocast else None
+            tokens = PROMPT_TOKENS + (len(MOSS_PIECES) or GENERATED_TOKENS)
             if streamer is not None:
                 streamer.put(list(range(PROMPT_TOKENS)))
-            for token in range(PROMPT_TOKENS, PROMPT_TOKENS + GENERATED_TOKENS):
+            for token in range(PROMPT_TOKENS, tokens):
                 if streamer is not None:
                     streamer.put([token])
                 for criterion in stopping_criteria:
                     criterion(None, None)
-            return [_Sequence(list(range(PROMPT_TOKENS + GENERATED_TOKENS)))]
+            return [_Sequence(list(range(tokens)))]
 
     def prepare_inputs(processor: Any, messages: Any, *, max_length: int, device: Any = None) -> _Inputs:
         calls.features_on = None if device is None else str(device)

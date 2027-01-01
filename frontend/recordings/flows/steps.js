@@ -52,6 +52,8 @@ export const correctionLink = ({ page }) => page.getByRole('link', { name: named
 
 /** @param {Context} context */
 export async function openResults(context) {
-    await switchPage(context, 'result')
+    const seeResults = context.page.getByRole('link', { name: '看結果' })
+    if (await seeResults.count() > 0) await seeResults.click()
+    else await switchPage(context, 'result')
     await context.expect(correctionLink(context)).toBeVisible()
 }

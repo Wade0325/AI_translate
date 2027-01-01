@@ -244,7 +244,7 @@ function LocalModelsCard() {
                     )}
                     {devices.length > 0 && (
                         <div>
-                            <Text style={{ color: '#8888a8', fontSize: 12 }}>這台電腦的裝置（轉錄時在{PAGES.transcribe.zhName}頁選）：</Text>
+                            <Text style={{ color: '#8888a8', fontSize: 12 }}>這台電腦的裝置（轉錄時在「{PAGES.transcribe.name}」選）：</Text>
                             <ul aria-label="這台電腦的裝置" style={{ margin: '4px 0 0', paddingLeft: 20 }}>
                                 {devices.map(d => (
                                     <li key={d.id} style={{ color: d.available ? '#e8e8e8' : '#8888a8', fontSize: 12 }}>
@@ -337,7 +337,7 @@ function PromptTemplateField({ value, onChange, disabledReason }) {
             />
             <Text style={{ display: 'block', color: '#8888a8', fontSize: 12, marginTop: 4 }}>
                 The whole prompt sent for every file with this provider. Keep the instructions that ask for LRC format and timestamps, or transcription fails.
-                Leave it empty to use the built-in template. To add a line such as speaker names or terms to keep as written, use the prompt on {PAGES.transcribe.name} instead.
+                Leave it empty to use the built-in template. To add a line such as speaker names or terms to keep as written, use the prompt on 「{PAGES.transcribe.name}」 instead.
             </Text>
             <ReasonText reason={disabledReason} style={{ display: 'block', fontSize: 12, marginTop: 4 }} />
         </div>

@@ -32,42 +32,6 @@ body {
   background: rgba(255, 255, 255, 0.25);
 }
 
-.sidebar-resize-handle {
-  position: absolute;
-  top: 0;
-  right: -3px;
-  width: 6px;
-  height: 100%;
-  cursor: col-resize;
-  z-index: 100;
-  transition: background 0.2s;
-}
-.sidebar-resize-handle::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 2px;
-  height: 32px;
-  border-radius: 2px;
-  background: transparent;
-  transition: background 0.2s;
-}
-.sidebar-resize-handle:hover::after,
-.sidebar-resize-handle.active::after {
-  background: #2dd4a8;
-}
-.sidebar-resize-handle:hover,
-.sidebar-resize-handle.active {
-  background: rgba(45, 212, 168, 0.1);
-}
-
-body.sidebar-resizing {
-  user-select: none;
-  cursor: col-resize !important;
-}
-
 .correction-clock {
   font-family: 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace;
 }

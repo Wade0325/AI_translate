@@ -8,6 +8,8 @@ export const TASK_STATUS = Object.freeze({
   BATCH_COMPLETED: 'BATCH_COMPLETED',
 });
 
+export const ENDED = new Set([TASK_STATUS.COMPLETED, TASK_STATUS.FAILED, TASK_STATUS.CANCELLED]);
+
 export const STATUS_META = {
   [TASK_STATUS.COMPLETED]: { color: 'green', label: '完成' },
   [TASK_STATUS.FAILED]: { color: 'red', label: '失敗' },

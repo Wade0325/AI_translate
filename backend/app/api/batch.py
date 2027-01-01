@@ -145,7 +145,7 @@ def recover_batch(batch_id: str, body: RecoverBatchRequest, db: Session = Depend
     if not api_key:
         raise HTTPException(
             status_code=400,
-            detail="需要 Gemini 的 API 金鑰才能查詢批次的結果，請先到 Settings 設定",
+            detail="需要 Gemini 的 API 金鑰才能查詢批次的結果，請先到設定頁設定",
         )
 
     logger.info(f"恢復批次 {batch_id}: 派送背景任務從 Gemini 取得結果 (當前狀態={job.status})")

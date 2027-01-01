@@ -177,6 +177,8 @@ class CurrentTask(BaseModel):
     status_code: str
     status_text: str
     progress_notice: Optional[str] = None
+    progress_seconds: Optional[float] = None
+    progress_total_seconds: Optional[float] = None
     error_code: Optional[str] = None
     error_message: Optional[str] = None
     original_filename: Optional[str] = None

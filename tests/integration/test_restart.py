@@ -37,6 +37,7 @@ from tests.support.waiting import TIMEOUT, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
+V0_1_0_SCHEMA = ROOT / "tests" / "fixtures" / "sqlite_schema" / "0002_v0.1.0-557d38c.sql"
 
 
 SERVER = textwrap.dedent("""
@@ -75,6 +76,7 @@ SERVER = textwrap.dedent("""
     register("fake")
     register("cloud", queue="celery", supports_batch=True)
     register("in-parts", queue="celery", single_pass_seconds=4)
+    registry.register("quick", FakeProvider([[(0.2, 1.5, 0, "おはよう。")]]))
 
     waiting = FakeProvider()
     waiting.model_capabilities = replace(waiting.model_capabilities, queue="celery", supports_batch=True)
@@ -408,7 +410,6 @@ def test_a_batch_gets_every_result_and_recording_after_the_app_was_stopped_while
 
 def test_a_database_from_an_older_version_keeps_working(tmp_path):
     yesterday = datetime.now() - timedelta(days=1)
-    schema = (ROOT / "tests" / "fixtures" / "sqlite_schema" / "0002_v0.1.0-557d38c.sql").read_text(encoding="utf-8")
     uploads = tmp_path / "temp_uploads"
     uploads.mkdir()
     waiting = uploads / f"{uuid.uuid4().hex}.wav"
@@ -416,7 +417,7 @@ def test_a_database_from_an_older_version_keeps_working(tmp_path):
     (uploads / f"{uuid.uuid4().hex}_converted.wav").touch()
     in_batch = uuid.uuid4().hex
     with closing(sqlite3.connect(tmp_path / "app.db")) as db:
-        db.executescript(schema)
+        db.executescript(V0_1_0_SCHEMA.read_text(encoding="utf-8"))
         db.execute("INSERT INTO batch_jobs (batch_id, status, gemini_job_name) VALUES ('old', 'POLLING', 'batches/old')")
         db.execute("INSERT INTO batch_files (task_uuid, batch_id, seq, file_uid, original_filename, file_path, status) "
                    "VALUES (?, 'old', 0, 'old', 'old-waiting.wav', ?, 'PROCESSING')", (in_batch, str(waiting)))
@@ -442,6 +443,26 @@ def test_a_database_from_an_older_version_keeps_working(tmp_path):
             0, ["old-running.wav"])
         [day] = server.http.get("/history/usage").json()["daily"]
         assert (day["date"], day["tokens"], day["files"]) == (yesterday.date().isoformat(), 700, 1)
+
+
+def test_tasks_recorded_as_unseen_before_the_numbers_were_shown_count_as_seen(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "app.db")) as db:
+        db.executescript(V0_1_0_SCHEMA.read_text(encoding="utf-8"))
+        db.execute("ALTER TABLE transcription_logs ADD COLUMN unseen BOOLEAN")
+        db.executemany(
+            "INSERT INTO transcription_logs (task_uuid, request_timestamp, status, original_filename, unseen) "
+            "VALUES (?, '2026-12-26 10:00:00.000000', ?, ?, 1)",
+            [(uuid.uuid4().hex, "COMPLETED", "old-done.wav"), (uuid.uuid4().hex, "FAILED", "old-failed.wav")])
+        db.commit()
+
+    with serve(tmp_path) as server:
+        now = server.now()
+        assert (now["failed"], now["unseen_completed"]) == ([], 0)
+
+        server.transcribe("new.wav", synthetic_audio(), "quick")
+        wait_until(lambda: server.now()["unseen_completed"] == 1)
+        assert {task["original_filename"]: task["status"] for task in server.tasks()} == {
+            "old-done.wav": "COMPLETED", "old-failed.wav": "FAILED", "new.wav": "COMPLETED"}
 
 
 @pytest.fixture

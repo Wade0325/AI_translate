@@ -96,6 +96,24 @@ const EMPTY_STATS = {
     total_tokens: 0, total_audio_duration_seconds: 0.0, avg_processing_time_seconds: 0.0,
 }
 
+export const currentTasks = (fields = {}) => ({
+    processing: [], queued: [], failed: [], batches: [], unseen_completed: 0, ...fields,
+})
+
+export function unseenOnServer(unseen, processing = []) {
+    const server = { unseen, processing }
+    return Object.assign(server, {
+        routes: {
+            'GET /tasks': () => currentTasks({ processing: server.processing, unseen_completed: server.unseen }),
+            'POST /tasks/seen': () => {
+                const seen = server.unseen
+                server.unseen = 0
+                return { seen }
+            },
+        },
+    })
+}
+
 const DEFAULT_ROUTES = {
     'GET /providers': PROVIDERS,
     'GET /version': { version: 'v0.1.0-test' },
@@ -114,6 +132,8 @@ const DEFAULT_ROUTES = {
     'GET /history/active': [],
     'GET /history/:task_uuid/download/:fmt': ({ params }) => TRANSCRIPTS[params.fmt],
     'GET /batch/tasks': [],
+    'GET /tasks': currentTasks(),
+    'POST /tasks/seen': { seen: 0 },
     'GET /meetings/:meeting_id': () => reply(404, { detail: '會議的功能沒有開' }),
     'GET /vad/enabled': { enabled: false },
 }
@@ -121,6 +141,12 @@ const DEFAULT_ROUTES = {
 const REPLY = Symbol('reply')
 
 export const reply = (status, body) => ({ [REPLY]: true, status, body })
+
+export function gate() {
+    let open
+    const opened = new Promise((resolve) => { open = resolve })
+    return { opened, open }
+}
 
 function toFulfill(response) {
     const { status, body } = response?.[REPLY] ? response : { status: 200, body: response }

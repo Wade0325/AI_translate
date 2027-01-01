@@ -730,7 +730,7 @@ class TestRunMoss:
 
     def test_cancel_after_generate_raises(self, monkeypatch):
         monkeypatch.setattr(moss, "transcribe",
-                            lambda wav, device, stopping_criteria=None, status_callback=None:
+                            lambda wav, device, stopping_criteria=None, status_callback=None, transcribed_to=None:
                             moss.MossOutput(list(MOSS_SEGMENTS), "raw", None))
         with pytest.raises(TranscriptionCancelledError):
             asr._run_moss(Path("x.wav"), _progress(cancelled=True), gpu(0))
@@ -739,7 +739,8 @@ class TestRunMoss:
     def test_returns_segments_and_where_it_is_covered_until(self, monkeypatch, covered, truncated):
         output = moss.MossOutput(list(MOSS_SEGMENTS), "raw", covered, truncated=truncated)
         monkeypatch.setattr(moss, "transcribe",
-                            lambda wav, device, stopping_criteria=None, status_callback=None: output)
+                            lambda wav, device, stopping_criteria=None, status_callback=None, transcribed_to=None:
+                            output)
         assert asr._run_moss(Path("x.wav"), _progress(cancelled=False), gpu(0)) == output
 
 

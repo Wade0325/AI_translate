@@ -161,7 +161,7 @@ export function shownText(segment, save) {
 }
 
 const UNREACHABLE = '連不上 Mimiji，確認它還在執行之後再重試';
-const GONE = `找不到這個任務或片段，可能已經在 ${PAGES.history.name} 刪掉了`;
+const GONE = `找不到這個任務或片段，可能已經在「${PAGES.history.name}」刪掉了`;
 
 /** @param {unknown} error */
 export function saveFailureMessage(error) {

@@ -28,7 +28,7 @@ function fakeApi({
 }
 
 const done = (name, taskUuid) => ({ name, status: 'completed', task_uuid: taskUuid });
-const doneWithoutId = (name) => ({ name, status: 'completed', statusText: `完成，到 ${PAGES.history.name} 下載` });
+const doneWithoutId = (name) => ({ name, status: 'completed', statusText: `完成，到「${PAGES.history.name}」下載` });
 
 describe('fetchTranscripts：向下載端點拿校正後版本', () => {
   it('每個檔案向它的任務紀錄拿那種格式的校正後版本', async () => {
@@ -102,10 +102,10 @@ describe('planFileDownload：下載一個檔案的一種輸出格式', () => {
     });
   });
 
-  it('沒有任務紀錄的 id 時不下載，請使用者到 History 頁面下載', () => {
+  it('沒有任務紀錄的 id 時不下載，請使用者到「已完成」下載', () => {
     expect(planFileDownload(missing('meeting.wav', 'no-task'), 'srt')).toEqual({
       download: null,
-      notice: { type: 'warning', content: `meeting.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載` },
+      notice: { type: 'warning', content: `meeting.wav 的轉錄結果請到「${PAGES.history.name}」下載` },
     });
   });
 
@@ -119,14 +119,14 @@ describe('planFileDownload：下載一個檔案的一種輸出格式', () => {
   it('任務紀錄被刪掉時說明原因', () => {
     expect(planFileDownload(missing('meeting.wav', 'deleted'), 'srt')).toEqual({
       download: null,
-      notice: { type: 'warning', content: `meeting.wav 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果` },
+      notice: { type: 'warning', content: `meeting.wav 的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果` },
     });
   });
 
-  it('任務沒有完成時請使用者到 History 頁面看原因，不叫人稍後再試', () => {
+  it('任務沒有完成時請使用者到「已完成」看原因，不叫人稍後再試', () => {
     expect(planFileDownload(missing('meeting.wav', 'not-completed'), 'srt')).toEqual({
       download: null,
-      notice: { type: 'warning', content: `meeting.wav 沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看` },
+      notice: { type: 'warning', content: `meeting.wav 沒有轉錄完成，原因請到「${PAGES.history.name}」看` },
     });
   });
 
@@ -164,9 +164,9 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
     expect(plan.entries.map((e) => e.fileName)).toEqual(['a.srt', 'f.srt']);
     expect(plan.notice).toEqual({
       type: 'warning',
-      content: `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載；`
-        + `g.wav 沒有轉錄完成，原因請到 ${PAGES.history.name} 頁面看；`
-        + `d.wav 的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果；e.wav 下載失敗，請稍後再試`,
+      content: `已下載 2 個 SRT 檔的壓縮包；b.wav 沒有 SRT 內容；c.wav 的轉錄結果請到「${PAGES.history.name}」下載；`
+        + `g.wav 沒有轉錄完成，原因請到「${PAGES.history.name}」看；`
+        + `d.wav 的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果；e.wav 下載失敗，請稍後再試`,
     });
   });
 
@@ -176,7 +176,7 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
     expect(plan.entries).toEqual([]);
     expect(plan.notice).toEqual({
       type: 'warning',
-      content: `沒有可以下載的 TXT 內容：a.wav、b.wav 的轉錄結果請到 ${PAGES.history.name} 頁面下載`,
+      content: `沒有可以下載的 TXT 內容：a.wav、b.wav 的轉錄結果請到「${PAGES.history.name}」下載`,
     });
   });
 
@@ -184,6 +184,6 @@ describe('planZipDownload：把同一種輸出格式打包成一個 ZIP', () => 
     const fetched = [got('ok.wav'), ...['1', '2', '3', '4', '5'].map((n) => missing(`${n}.wav`, 'deleted'))];
 
     expect(planZipDownload(fetched, 'vtt', NOW).notice.content)
-      .toBe(`已下載 1 個 VTT 檔的壓縮包；1.wav、2.wav、3.wav 等 5 個檔案的任務紀錄已經在 ${PAGES.history.name} 刪掉了，下載不到轉錄結果`);
+      .toBe(`已下載 1 個 VTT 檔的壓縮包；1.wav、2.wav、3.wav 等 5 個檔案的任務紀錄已經在「${PAGES.history.name}」刪掉了，下載不到轉錄結果`);
   });
 });

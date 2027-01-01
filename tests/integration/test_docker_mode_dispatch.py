@@ -277,11 +277,12 @@ def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothi
 
 def test_cancelling_a_running_task_stops_it_at_the_next_check(api, fake, gpu_worker):
     fake.script = [list(LINES)]
-    fake.reports = ["轉到一半了"]
+    fake.reports = ["轉到一半了", 2.0]
     fake.hold = threading.Event()
     task_uuid = send_task(api, "uid-docker-running")
-    wait_until(lambda: [(task["file_uid"], task["status_text"]) for task in current_tasks(api)["processing"]]
-               == [("uid-docker-running", "轉到一半了")])
+    wait_until(lambda: [(task["file_uid"], task["status_text"], task["progress_seconds"],
+                         task["progress_total_seconds"]) for task in current_tasks(api)["processing"]]
+               == [("uid-docker-running", "轉到一半了", 2.0, 12.0)])
 
     assert cancel(api, task_uuid)["cancelled"] is True
 

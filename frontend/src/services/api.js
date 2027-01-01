@@ -29,6 +29,16 @@
  *   session_id: string | null, recoverable: boolean }} BatchTask
  * @typedef {{ batch_id: string, files: { file_uid: string, original_filename: string, status: 'COMPLETED' | 'FAILED',
  *   result: Record<string, any> | null }[] }} RecoveredBatch
+ * @typedef {{ task_uuid: string, file_uid: string | null, batch_id: string | null, status_code: string,
+ *   status_text: string, progress_notice: string | null, progress_seconds: number | null,
+ *   progress_total_seconds: number | null, error_code: string | null, error_message: string | null,
+ *   original_filename: string | null, provider: string | null, model_used: string | null,
+ *   request_timestamp: string | null, completed_at: string | null }} CurrentTask
+ * @typedef {{ batch_id: string, status_code: string, status_text: string, is_alive: boolean | null,
+ *   recoverable: boolean, created_at: string | null, files: { task_uuid: string, file_uid: string,
+ *   original_filename: string, status_code: string }[] }} CurrentBatch
+ * @typedef {{ processing: CurrentTask[], queued: CurrentTask[], failed: CurrentTask[], batches: CurrentBatch[],
+ *   unseen_completed: number }} CurrentTasks
  */
 
 /**
@@ -172,6 +182,19 @@ export const api = {
      */
     cancel(fileUid) {
       return request(`/transcription/${fileUid}/cancel`, { method: 'POST' });
+    },
+  },
+  tasks: {
+    /**
+     * @param {{ signal?: AbortSignal }} [options]
+     * @returns {Promise<CurrentTasks>}
+     */
+    current({ signal } = {}) {
+      return request('/tasks', { signal });
+    },
+    /** @returns {Promise<{ seen: number }>} */
+    seen() {
+      return request('/tasks/seen', { method: 'POST' });
     },
   },
   /** @returns {Promise<Provider[]>} */

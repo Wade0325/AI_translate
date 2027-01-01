@@ -168,7 +168,9 @@ def _status(row: Row) -> dict:
         return failed_status(row.error_code, row.error_message)
     latest = manager.latest.of(str(row.task_uuid)) or {"status_text": REATTACHED_TEXT}
     return {"status_code": row.status, "status_text": latest["status_text"],
-            "progress_notice": latest.get("progress_notice")}
+            "progress_notice": latest.get("progress_notice"),
+            "progress_seconds": latest.get("progress_seconds"),
+            "progress_total_seconds": latest.get("progress_total_seconds")}
 
 
 def _batch(job: BatchJob, files: Sequence[Row]) -> CurrentBatch:

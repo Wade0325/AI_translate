@@ -36,7 +36,7 @@ from tests.support import fake_cpu
 from tests.support.fake_torch import RTX_4080, fake_torch
 from tests.support.run_modes import dispatch_held, run_mode_with, unreachable
 from tests.support.synthetic_audio import VOICED, synthetic_audio
-from tests.support.synthetic_video import stream_types
+from tests.support.synthetic_video import stream_types, tagged_audio
 from tests.support.task_api import (
     broadcasts_of,
     cancel,
@@ -239,6 +239,12 @@ def codes(messages: list[dict]) -> list[str]:
     return [m["status_code"] for m in messages]
 
 
+def progress_of(messages: list[dict]) -> tuple[list[float], set[float]]:
+    shown = [m for m in messages if m.get("progress_seconds") is not None]
+    return ([seconds for seconds, _ in groupby(m["progress_seconds"] for m in shown)],
+            {m["progress_total_seconds"] for m in shown})
+
+
 SCRIPT = [[
     (0.2, 1.5, 0, "おはよう。"),
     (2.3, 3.6, 1, "こんにちは。"),
@@ -382,6 +388,39 @@ class TestSingleFileTask:
         assert others and all(m["progress_notice"] is None for m in others)
         assert messages[-1]["status_code"] == TaskStatus.COMPLETED
         assert "progress_notice" not in messages[-1]
+
+    def test_the_last_number_rides_along_until_the_task_ends(self, api, fake):
+        fake.reports = ["假供應商：轉錄中", 0.0, 2.0, "假供應商：強制對齊中"]
+        messages = transcribe(api, "uid-number-stays")
+
+        shown = groupby((m["status_text"], m["progress_seconds"], m["progress_total_seconds"]) for m in messages[:-1])
+        assert [broadcast for broadcast, _ in shown] == [
+            ("準備中", None, None), ("分析靜音中", None, None), ("假供應商：轉錄中", None, None),
+            ("假供應商：轉錄中", 0.0, 12.0), ("假供應商：轉錄中", 2.0, 12.0), ("假供應商：強制對齊中", 2.0, 12.0),
+            ("還原時間中", 2.0, 12.0), ("整理結果中", 2.0, 12.0), ("計算費用中", 2.0, 12.0)]
+        assert messages[-1]["status_code"] == TaskStatus.COMPLETED
+        assert not {"progress_seconds", "progress_total_seconds"} & messages[-1].keys()
+
+    def test_numbers_alone_are_broadcast_once_per_percent(self, api, fake):
+        fake.reports = ["假供應商：轉錄中", 1.0, 1.01, 1.02, 1.5, 1.51, "假供應商：強制對齊中"]
+        messages = transcribe(api, "uid-number-percent")
+
+        assert progress_of(messages) == ([1.0, 1.5, 1.51], {12.0})
+
+    def test_a_model_that_does_not_say_where_it_is_has_no_numbers(self, api, fake):
+        fake.reports = ["假供應商：上傳中", "假供應商：轉錄中"]
+        messages = transcribe(api, "uid-no-numbers")
+
+        assert codes(messages)[-1] == TaskStatus.COMPLETED
+        assert {(m["progress_seconds"], m["progress_total_seconds"]) for m in messages[:-1]} == {(None, None)}
+
+    def test_no_numbers_when_the_length_cannot_be_read(self, api, fake, monkeypatch):
+        monkeypatch.setattr(lifecycle, "get_audio_duration", lambda path: None)
+        fake.reports = ["假供應商：轉錄中", 1.0, "假供應商：快好了"]
+        messages = transcribe(api, "uid-no-length")
+
+        assert codes(messages)[-1] == TaskStatus.COMPLETED
+        assert {(m["progress_seconds"], m["progress_total_seconds"]) for m in messages[:-1]} == {(None, None)}
 
 
 MOSTLY_VOICED = [(0.0, 10.0), (11.5, 21.5)]
@@ -681,6 +720,35 @@ class TestChunkedTranscriptionFollowsCapabilities:
         segments = stored_segments(api, messages[-1]["task_uuid"])
         assert [s["start"] for s in segments] == pytest.approx([line[0] for line in SCRIPT[0]])
 
+    @pytest.mark.parametrize("remove_silence, single_pass, reached, seconds", [
+        (False, 5.0, [0.5, 3.0], [0.5, 3.0, 4.0, 6.5, 9.0, 11.5]),
+        (True, 600.0, [1.0, 3.0, 6.0], [1.0, 5.4, 10.8]),
+        (True, 5.0, [0.5, 2.0], [0.5, 2.0, 10.2, 11.7]),
+        (False, 5.0, [1.0, 99.0], [1.0, 3.5, 4.5, 8.5, 9.5, 12.0]),
+    ], ids=["chunks", "silences-cut", "chunks-with-silences-cut", "times-past-the-end-of-each-chunk"])
+    def test_progress_counts_the_whole_original_audio(
+            self, api, fake, remove_silence, single_pass, reached, seconds):
+        fake.model_capabilities = replace(
+            fake.model_capabilities, remove_silence=remove_silence, single_pass_seconds=single_pass)
+        fake.reports = reached
+        fake.script = [[(0.2, 0.8, 0, "はい。")]] * 3
+        messages = transcribe(api, "uid-progress-whole")
+
+        assert codes(messages)[-1] == TaskStatus.COMPLETED
+        assert progress_of(messages) == (pytest.approx(seconds), {12.0})
+
+    def test_progress_stops_at_the_length_of_the_file(self, api, fake, tmp_path):
+        """m4a 解出來的聲音比檔案寫的長度多幾十毫秒。"""
+        recording = tagged_audio(tmp_path / "voice.m4a", {})
+        uploaded = api.post("/api/v1/upload", files={
+            "file": (recording.name, recording.read_bytes(), "audio/mp4")}).json()["filename"]
+        fake.reports = [99.0]
+        fake.script = [[(0.2, 0.8, 0, "はい。")]]
+        messages = transcribe(api, "uid-progress-m4a", recording.name, filename=uploaded)
+
+        assert codes(messages)[-1] == TaskStatus.COMPLETED
+        assert progress_of(messages) == ([12.0], {12.0})
+
 
 def tail_loss_from(messages: list[dict]) -> float | None:
     return messages[-1]["result"]["tail_loss_from_seconds"]
@@ -781,6 +849,14 @@ class TestContinuation:
         assert recorded_tail_loss_from(api, messages) is None
         assert [m["status_text"] for m in messages if "接續" in m["status_text"]] == [
             "從 00:06 接續轉錄", "從 00:13 接續轉錄"]
+
+    def test_progress_goes_on_from_where_it_was_and_never_back(self, api, fake):
+        fake.reports = [1.0, 12.0]
+        fake.script = [Listen(stops_after=15.0)] * 3
+        messages = transcribe(api, "uid-continued-progress", voiced=SPEAKING)
+
+        assert fake.durations == pytest.approx([26.0, 20.0, 13.0], abs=0.01)
+        assert progress_of(messages) == (pytest.approx([1.0, 12.0, 18.0, 25.0], abs=0.01), {26.0})
 
     def test_task_with_user_text_is_not_continued(self, api, fake):
         fake.script = [Listen(stops_after=15.0)] * 3
@@ -1272,6 +1348,14 @@ class TestSplitRetryAfterFailure:
         segments = stored_segments(api, messages[-1]["task_uuid"])
         assert [s["seg_key"] for s in segments] == ["a.s0.0000", "a.s1.0000", "b.0000"]
         assert flat_times(segments) == pytest.approx([0.2, 0.8, 4.9, 5.6, 10.2, 11.2])
+
+    def test_progress_does_not_go_back_when_a_chunk_is_retried_in_halves(self, api, fake):
+        fake.reports = [0.5, 2.0]
+        fake.script = [Fail("回應被阻擋"), *[[(0.2, 0.8, 0, "はい。")]] * 3]
+        messages = transcribe(api, "uid-split-retry-progress")
+
+        assert fake.durations == pytest.approx([4.9, 2.3, 2.6, 2.3], abs=0.01)
+        assert progress_of(messages) == (pytest.approx([0.5, 2.0, 5.2, 6.7, 10.2, 11.7]), {12.0})
 
     def test_chunk_without_any_silence_is_split_in_the_middle(self, api, fake):
         fake.script = [[(0.2, 0.8, 0, "一つ目。")], Fail("回應被阻擋"), [(0.2, 0.8, 1, "二つ目。")],
@@ -2709,6 +2793,15 @@ class TestTransientError:
         assert fake.durations == pytest.approx([4.9, 2.3, 2.3], abs=0.01)
         segments = stored_segments(api, messages[-1]["task_uuid"])
         assert [s["seg_key"] for s in segments] == ["a.0000", "b.0000"]
+
+    def test_progress_does_not_go_back_when_a_chunk_is_sent_again(self, api, fake):
+        fake.reports = [0.5, 2.0]
+        fake.script = [[(0.2, 0.8, 0, "一つ目。")], TransientError("503 服務暫時無法使用"),
+                       [(0.2, 0.8, 1, "二つ目。")]]
+        messages = transcribe(api, "uid-transient-progress")
+
+        assert fake.durations == pytest.approx([4.9, 2.3, 2.3], abs=0.01)
+        assert progress_of(messages) == (pytest.approx([0.5, 2.0, 10.2, 11.7]), {12.0})
 
     def test_each_wait_is_announced_before_it_starts(self, api, fake, app_log):
         whole = "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'The model is overloaded.'}}"

@@ -37,7 +37,7 @@ async function endedTask(file, api) {
         notice: { type: 'info', content: `任務已經完成，無法取消：${file.name}` },
         message: {
           ...message,
-          status_text: transcripts ? '完成' : `完成，到 ${PAGES.history.name} 下載`,
+          status_text: transcripts ? '完成' : `完成，到「${PAGES.history.name}」下載`,
           result: {
             transcripts,
             tokens_used: record.total_tokens,

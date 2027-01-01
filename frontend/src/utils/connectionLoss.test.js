@@ -26,14 +26,15 @@ describe('送出任務之後連線斷了：檔案卡記下連線的狀況（#280
     expect(shown.links).toEqual([]);
   });
 
-  it('連不上伺服器：請使用者重新開啟 Mimiji，也可以到任務頁或歷史紀錄查看', () => {
+  it('連不上伺服器：請使用者重新開啟 Mimiji，也可以到「轉錄中」或「已完成」查看', () => {
     const shown = describeConnection(CONNECTION.UNREACHABLE);
     expect(shown.label).toBe('連不上伺服器');
     expect(shown.reason).toBe('連不上伺服器，Mimiji 可能已經關閉');
     expect(shown.nextStep).toContain('重新開啟 Mimiji');
+    expect(shown.nextStep).toContain(`也可以到「${PAGES.tasks.name}」或「${PAGES.history.name}」查看`);
     expect(shown.links).toEqual([
-      { label: `${PAGES.tasks.zhName}頁`, to: PAGES.tasks.path },
-      { label: PAGES.history.zhName, to: PAGES.history.path },
+      { label: PAGES.tasks.name, to: PAGES.tasks.path },
+      { label: PAGES.history.name, to: PAGES.history.path },
     ]);
   });
 

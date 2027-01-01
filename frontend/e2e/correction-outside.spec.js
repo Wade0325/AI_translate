@@ -21,7 +21,7 @@ const unsaved = (page) => page.evaluate(() => window.outside.unsaved())
 const editor = (page) => page.getByLabel('片段的文字')
 const playUntil = (page, seconds) => page.locator('audio').evaluate((a, t) => { a.currentTime = t }, seconds)
 
-test('返回到外面給的地方；app 裡是 History', async ({ page, mockBackend }) => {
+test('返回到外面給的地方；app 裡是「已完成」', async ({ page, mockBackend }) => {
     await openOutside(page, mockBackend, { back: MEETING_PAGE })
     await expect(row(page, '大家早安')).toBeVisible()
     await page.getByRole('link', { name: '會議' }).click()
@@ -41,11 +41,11 @@ test('外面沒有給返回的地方時，沒有返回的連結', async ({ page,
 test('校正頁開不起來時，也是回到外面給的地方', async ({ page, mockBackend }) => {
     const gone = { routes: { 'GET /transcripts/task-1': reply(404, { detail: '找不到此任務紀錄' }) } }
     await openOutside(page, mockBackend, { back: MEETING_PAGE }, gone)
-    await page.getByRole('link', { name: '回到 會議' }).click()
+    await page.getByRole('link', { name: '回到「會議」' }).click()
     await expect(page).toHaveURL('/meetings/7')
 
     await openOutside(page, mockBackend, { back: null }, gone)
-    await expect(page.getByText(`找不到這個任務，可能已經在 ${PAGES.history.name} 刪掉了。`)).toBeVisible()
+    await expect(page.getByText(`找不到這個任務，可能已經在「${PAGES.history.name}」刪掉了。`)).toBeVisible()
     await expect(page.getByRole('link')).toHaveCount(0)
 })
 

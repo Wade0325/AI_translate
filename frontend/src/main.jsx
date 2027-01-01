@@ -33,16 +33,8 @@ createRoot(document.getElementById('root')).render(
                 },
                 components: {
                     Layout: {
-                        siderBg: '#141428',
                         headerBg: '#1a1a2e',
                         bodyBg: '#1a1a2e',
-                        triggerBg: '#1e1e3a',
-                    },
-                    Menu: {
-                        darkItemBg: '#141428',
-                        darkSubMenuItemBg: '#141428',
-                        darkItemSelectedBg: '#2dd4a820',
-                        darkItemHoverBg: '#1e1e3a',
                     },
                     Card: {
                         colorBgContainer: '#1e1e3a',
