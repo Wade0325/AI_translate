@@ -38,7 +38,7 @@ from app.transcription.silence_removal import (
 )
 from app.services.transcription.models import TranscriptionTaskResult
 from app.tasks import older_batches
-from app.tasks.lifecycle import Task, TaskLifecycle, completed_result
+from app.tasks.lifecycle import Task, TaskLifecycle, best_effort, completed_result
 from app.utils.logger import setup_logger
 from app.utils.paths import delete_temp_files
 
@@ -189,6 +189,7 @@ def end_stopped_uploads() -> int:
     API 單獨重啟（例如 ``--reload``）時 worker 可能還在上傳。
     """
     jobs = BatchJobRepository()
+    _end_unrecorded_uploads(jobs)
     with SessionLocal() as db:
         stopped = jobs.batch_ids_in(db, BatchState.UPLOADING)
     ended = 0
@@ -209,13 +210,26 @@ def end_stopped_uploads() -> int:
     return ended
 
 
-def _end_stopped_file(batch_id: str, row: BatchFile) -> None:
+def _end_unrecorded_uploads(jobs: BatchJobRepository) -> None:
+    """上次檔案上傳失敗，連失敗也沒寫進任務紀錄，批次卻已經結束了（#487）。"""
+    try:
+        with SessionLocal() as db:
+            rows = jobs.unfinished_uploads_in_ended_batches(db)
+    except Exception as e:
+        logger.warning(f"讀不到已結束批次的任務紀錄，下次啟動再試: {without_db_details(e)}")
+        return
+    for row in rows:
+        with best_effort("收拾批次中沒有送出的檔案", row.task_uuid):
+            _end_stopped_file(str(row.batch_id), row, detail="批次已結束，這個檔案沒有送出，任務紀錄中斷了")
+
+
+def _end_stopped_file(batch_id: str, row: BatchFile, *, detail: str = STOPPED_WHILE_UPLOADING) -> None:
     lifecycle = TaskLifecycle.resume(str(row.task_uuid), file_path=row.file_path,
                                      duration=row.audio_duration_seconds or 0.0)
     if lifecycle is None:
         _record_status(batch_id, str(row.task_uuid), TaskStatus.FAILED)
         return
-    _end_file(batch_id, lifecycle, _BatchError(ErrorCode.INTERRUPTED, STOPPED_WHILE_UPLOADING))
+    _end_file(batch_id, lifecycle, _BatchError(ErrorCode.INTERRUPTED, detail))
 
 
 def abandon_batch(task_params_dict: dict) -> None:
