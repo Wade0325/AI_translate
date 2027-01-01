@@ -1,6 +1,6 @@
 import { test, expect, download } from './support/test.js'
-import { TRANSCRIPTS, reply, unseenOnServer } from './support/backend.js'
-import { openPage } from './support/steps.js'
+import { TRANSCRIPTS, currentTasks, reply, unseenOnServer } from './support/backend.js'
+import { openPage, showTab, tab } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const CORRECTED_SRT = TRANSCRIPTS.srt.replace('測試的第一句', '校正過的第一句')
@@ -106,6 +106,74 @@ test('停在清單上又有轉好的：用上一次查詢的條件重讀，不�
     expect(listRequests(backend).at(-1).query).toEqual({ page: '2', page_size: '10', keyword: '會議' })
     await expect(page.locator('.ant-pagination-item-active')).toHaveText('2')
     await expect(keyword).toHaveValue('會議 還沒按搜尋')
+})
+
+function serverWith(records) {
+    const server = { records }
+    return Object.assign(server, {
+        routes: {
+            ...HISTORY_ROUTES,
+            'GET /tasks': () => {
+                const files = server.records.map((record) => ({ ...record, status_code: record.status }))
+                const single = (status) => files.filter((file) => !file.is_batch && file.status === status)
+                const inBatch = files.filter((file) => file.is_batch)
+                return currentTasks({
+                    processing: single('PROCESSING'), failed: single('FAILED'),
+                    batches: inBatch.length ? [{ batch_id: 'batch-1', is_alive: true, files: inBatch }] : [],
+                })
+            },
+            'GET /history': () => pageOf(server.records),
+        },
+    })
+}
+
+const TRANSCRIBING = { ...RECORDS[0], status: 'PROCESSING', completed_at: null, correctable: false }
+
+for (const { what, is_batch = false, status, shown } of [
+    { what: '檔案轉好了、別的瀏覽器先看過', status: 'COMPLETED', shown: '完成' },
+    { what: '檔案失敗了', status: 'FAILED', shown: '失敗' },
+    { what: '批次裡的檔案轉好了、別的瀏覽器先看過', is_batch: true, status: 'COMPLETED', shown: '完成' },
+]) {
+    test(`停在清單上時${what}，那一列跟著變`, async ({ page, mockBackend }) => {
+        const server = serverWith([{ ...TRANSCRIBING, is_batch }])
+        await mockBackend({ routes: server.routes })
+        await page.clock.install()
+        await openPage(page, PAGES.history)
+        await expect(recordRow(page, 'meeting.wav')).toContainText('處理中')
+
+        server.records = [{ ...RECORDS[0], is_batch, status }]
+        await page.clock.fastForward(1000)
+
+        await expect(recordRow(page, 'meeting.wav')).toContainText(shown)
+    })
+}
+
+test('停在清單上時一個結束、同時另一個開始：標籤上的數字沒有變，清單照樣重讀', async ({ page, mockBackend }) => {
+    const server = serverWith([TRANSCRIBING])
+    await mockBackend({ routes: server.routes })
+    await page.clock.install()
+    await openPage(page, PAGES.history)
+    await expect(recordRow(page, 'meeting.wav')).toContainText('處理中')
+
+    server.records = [{ ...TRANSCRIBING, task_uuid: 'task-9', original_filename: 'next.wav' }, RECORDS[0]]
+    await page.clock.fastForward(1000)
+
+    await expect(recordRow(page, 'next.wav')).toContainText('處理中')
+    await expect(recordRow(page, 'meeting.wav')).toContainText('完成')
+    await expect(tab(page, '轉錄中')).toHaveText('轉錄中 1')
+})
+
+test('切到別的網頁的時候，別的瀏覽器轉好又看過一個；切回來清單上有它', async ({ page, mockBackend }) => {
+    const server = serverWith([RECORDS[0]])
+    await mockBackend({ routes: server.routes })
+    await openPage(page, PAGES.history)
+    await expect(recordRow(page, 'meeting.wav')).toBeVisible()
+    await showTab(page, false)
+
+    server.records = [{ ...RECORDS[0], task_uuid: 'task-9', original_filename: 'while_away.wav' }, RECORDS[0]]
+    await showTab(page, true)
+
+    await expect(recordRow(page, 'while_away.wav')).toBeVisible()
 })
 
 test('晚到的舊清單不會蓋掉新的', async ({ page, mockBackend }) => {

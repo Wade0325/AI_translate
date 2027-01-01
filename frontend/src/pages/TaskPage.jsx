@@ -11,7 +11,7 @@ import SingleTaskRow from "@/components/task/SingleTaskRow"
 import TaskSessionDivider from "@/components/task/TaskSessionDivider"
 import { PAGES } from "@/constants/pages"
 import { TASK_STATUS } from "@/constants/taskStatus"
-import { useServerNumbers } from "@/hooks/useCurrentTasks"
+import { useCurrentTasksVersion } from "@/hooks/useCurrentTasks"
 import {
     buildTaskSessions,
     isBatchProcessing,
@@ -161,10 +161,10 @@ export default function TaskPage() {
         })
     }
 
-    const serverNumbers = useServerNumbers()
+    const version = useCurrentTasksVersion()
     useEffect(() => {
         fetchTasks()
-    }, [fetchTasks, serverNumbers])
+    }, [fetchTasks, version])
 
     useEffect(() => {
         const hasBatchPolling = tasks.some(t => isBatchProcessing(t))

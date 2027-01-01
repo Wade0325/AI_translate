@@ -19,7 +19,7 @@ import { FailureSummary } from "../components/FailureNotice"
 import { TailLossSummary } from "../components/TailLossNotice"
 import { failureOf } from "../utils/failure"
 import { correctionPath } from "../utils/correction"
-import { useSeen } from "../hooks/useCurrentTasks"
+import { useMarkSeenThenRead } from "../hooks/useCurrentTasks"
 import { TranscriptDownloadMenu } from "../components/transcript-download-menu"
 
 const { Text } = Typography
@@ -74,7 +74,7 @@ export default function HistoryPage() {
         }
     }, [])
 
-    useSeen(useCallback(() => {
+    useMarkSeenThenRead(useCallback(() => {
         fetchStats()
         return readHistory({ ...lastQuery.current })
     }, [readHistory, fetchStats]))

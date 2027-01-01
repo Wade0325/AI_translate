@@ -1,7 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../services/api';
 import { createCurrentTasksStore } from '../utils/currentTasksStore';
-import { tabNumbers } from '../utils/tabNumbers';
 
 const visibility = {
   hidden: () => document.hidden,
@@ -19,14 +18,16 @@ export function useCurrentTasks() {
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
 
-function serverNumbers() {
+const COMPARED = ['processing', 'queued', 'failed', 'batches', 'files', 'task_uuid', 'batch_id', 'status_code', 'is_alive'];
+const statuses = () => JSON.stringify(store.getSnapshot().tasks, COMPARED);
+
+function version() {
   const { tasks, unreachable } = store.getSnapshot();
-  return unreachable ? null : Object.values(tabNumbers([], 0, tasks)).join();
+  return unreachable ? null : `${tasks?.unseen_completed} ${statuses()}`;
 }
 
-/** 伺服器的數字變了、連不上、又連上了，回傳的都不一樣 */
-export function useServerNumbers() {
-  return useSyncExternalStore(store.subscribe, serverNumbers);
+export function useCurrentTasksVersion() {
+  return useSyncExternalStore(store.subscribe, version);
 }
 
 const isShown = () => !visibility.hidden();
@@ -36,30 +37,38 @@ export function useShown() {
 }
 
 /** @param {() => Promise<boolean>} read 讀清單，回傳讀到了沒 */
-export function useSeen(read) {
+export function useMarkSeenThenRead(read) {
   useEffect(() => {
-    let busy = false;
+    let marking = false;
     let stale = false;
     let left = false;
+    let known;
     async function markThenRead() {
-      busy = true;
       stale = false;
       if (isShown()) {
+        marking = true;
         const seen = await api.tasks.seen().then((marked) => marked.seen, () => 0);
+        marking = false;
         if (seen) store.ask();
       }
-      if (!left) stale = !(await read());
-      busy = false;
+      if (left) return;
+      known = statuses();
+      if (!(await read())) stale = true;
     }
     markThenRead();
-    const stop = store.subscribe(() => {
+    const stopListening = store.subscribe(() => {
       const { tasks, unreachable } = store.getSnapshot();
+      const changed = statuses() !== known || (isShown() && tasks?.unseen_completed);
       if (unreachable) stale = true;
-      else if (stale || (!busy && isShown() && tasks.unseen_completed)) markThenRead();
+      else if (stale || (changed && !marking)) markThenRead();
+    });
+    const stopWatching = visibility.onChange(() => {
+      if (isShown()) stale = true;
     });
     return () => {
       left = true;
-      stop();
+      stopListening();
+      stopWatching();
     };
   }, [read]);
 }

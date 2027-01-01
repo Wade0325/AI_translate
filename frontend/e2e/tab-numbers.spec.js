@@ -191,6 +191,28 @@ test('記成看過還沒有回應時，不再送第二次', async ({ page, mockB
     expect(timesMarked()).toBe(marked)
 })
 
+test('停在「已完成」時，檔案只有進度往前就不重讀清單', async ({ page, mockBackend }) => {
+    let seconds = 0
+    const backend = await mockBackend({
+        routes: {
+            'GET /tasks': () => {
+                seconds += 1
+                return currentTasks({ processing: [{ ...task('PROCESSING', 0), progress_seconds: seconds, progress_total_seconds: 600 }] })
+            },
+        },
+    })
+    const timesRead = () => backend.requests.filter((r) => r.path === '/history').length
+    await page.clock.install()
+    await page.goto('/history')
+    await askTwice(page, backend)
+    const read = timesRead()
+    expect(read).toBeGreaterThan(0)
+
+    await askTwice(page, backend)
+
+    expect(timesRead()).toBe(read)
+})
+
 test('在背景打開的「已完成」照樣讀清單，看到了才算看過', async ({ page, mockBackend }) => {
     const server = unseenOnServer(1)
     const backend = await mockBackend({ routes: server.routes })

@@ -89,6 +89,33 @@ test('標籤上的數字變了，清單就重讀一次：不會標籤寫「轉�
     await expect(page.getByText('現在沒有在轉錄的檔案')).toHaveCount(0)
 })
 
+const batch = (batch_id, is_alive = true) => ({
+    batch_id, status: 'POLLING', status_code: 'BATCH_SUBMITTED', status_text: '等待批次結果', file_count: 1, is_alive,
+    created_at: '2026-10-31T10:00:00', elapsed_seconds: 600, session_id: null, recoverable: !is_alive,
+    files: [{ task_uuid: `task-of-${batch_id}`, file_uid: `file-of-${batch_id}`, original_filename: 'meeting.wav', status_code: 'PROCESSING' }],
+})
+
+for (const { what, next, shown, label } of [
+    { what: '一批結束、同時另一批開始，標籤上的數字沒有變', next: batch('batch-2'), shown: 'ID: batch-2...', label: '轉錄中 1' },
+    { what: '批次停住了', next: batch('batch-1', false), shown: '已中斷', label: '轉錄中 失敗 1' },
+]) {
+    test(`停在任務頁時${what}：清單馬上重讀`, async ({ page, mockBackend }) => {
+        let batches = [batch('batch-1')]
+        await mockBackend({
+            routes: { 'GET /tasks': () => currentTasks({ batches }), 'GET /batch/tasks': () => batches },
+        })
+        await page.clock.install()
+        await openPage(page, PAGES.tasks)
+        await expect(page.getByText('ID: batch-1...')).toBeVisible()
+
+        batches = [next]
+        await page.clock.fastForward(1_000)
+
+        await expect(page.getByText(shown, { exact: true })).toBeVisible()
+        await expect(tab(page, '轉錄中')).toHaveText(label)
+    })
+}
+
 test('完成的單檔任務可能掉尾時，任務頁寫出從哪裡起可能沒有轉錄到（#257）', async ({ page, mockBackend }) => {
     await mockBackend({
         routes: {
