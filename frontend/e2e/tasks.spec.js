@@ -1,5 +1,6 @@
 import { test, expect } from './support/test.js'
-import { openPage } from './support/steps.js'
+import { currentTasks } from './support/backend.js'
+import { openPage, tab } from './support/steps.js'
 import { PAGES } from '../src/constants/pages.js'
 
 const singleTask = (fields) => ({
@@ -69,6 +70,23 @@ test('只剩排隊中的任務時，任務頁也會自動更新（#426）', asyn
     await page.clock.runFor(5_000)
     await expect(page.locator('.ant-tag', { hasText: /^已完成$/ })).toBeVisible()
     await expect(page.getByText('有任務處理中，將自動更新')).toHaveCount(0)
+})
+
+test('標籤上的數字變了，清單就重讀一次：不會標籤寫「轉錄中 1」，裡面卻是空的', async ({ page, mockBackend }) => {
+    let processing = []
+    await mockBackend({
+        routes: { 'GET /tasks': () => currentTasks({ processing }), 'GET /history/active': () => processing },
+    })
+    await page.clock.install()
+    await openPage(page, PAGES.tasks)
+    await expect(page.getByText('現在沒有在轉錄的檔案')).toBeVisible()
+
+    processing = [singleTask({ status: 'PROCESSING', completed_at: null })]
+    await page.clock.fastForward(5_000)
+
+    await expect(tab(page, '轉錄中')).toHaveText('轉錄中 1')
+    await expect(page.getByText('meeting.wav')).toBeVisible()
+    await expect(page.getByText('現在沒有在轉錄的檔案')).toHaveCount(0)
 })
 
 test('完成的單檔任務可能掉尾時，任務頁寫出從哪裡起可能沒有轉錄到（#257）', async ({ page, mockBackend }) => {

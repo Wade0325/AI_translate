@@ -1,15 +1,17 @@
 // @ts-nocheck
 import { useState, useEffect, useCallback, useRef, useMemo } from "react"
-import { Card, Button, Typography, message, Empty, Spin, Popconfirm } from "antd"
+import { Card, Button, Typography, message, Spin, Popconfirm } from "antd"
 import { Archive } from "lucide-react"
 import { ReloadOutlined, LoadingOutlined } from "@ant-design/icons"
 import { api } from "../services/api"
 import { downloadBlob, renameExtension } from "../utils/download"
+import { EmptyList, UnreadableList } from "@/components/ListState"
 import TaskCard from "@/components/task/TaskCard"
 import SingleTaskRow from "@/components/task/SingleTaskRow"
 import TaskSessionDivider from "@/components/task/TaskSessionDivider"
 import { PAGES } from "@/constants/pages"
 import { TASK_STATUS } from "@/constants/taskStatus"
+import { useServerNumbers } from "@/hooks/useCurrentTasks"
 import {
     buildTaskSessions,
     isBatchProcessing,
@@ -40,6 +42,7 @@ export default function TaskPage() {
     const [tasks, setTasks] = useState([])
     const [singleTasks, setSingleTasks] = useState([])
     const [loading, setLoading] = useState(true)
+    const [unreadable, setUnreadable] = useState(false)
     const [retrievingIds, setRetrievingIds] = useState(new Set())
     const [recoveringIds, setRecoveringIds] = useState(new Set())
     const [expandedIds, setExpandedIds] = useState(new Set())
@@ -54,8 +57,10 @@ export default function TaskPage() {
             ])
             setTasks(batchData)
             setSingleTasks(singleData)
+            setUnreadable(false)
         } catch (err) {
             console.error("取得任務列表失敗:", err)
+            setUnreadable(true)
         } finally {
             setLoading(false)
         }
@@ -156,20 +161,21 @@ export default function TaskPage() {
         })
     }
 
+    const serverNumbers = useServerNumbers()
     useEffect(() => {
         fetchTasks()
-    }, [fetchTasks])
+    }, [fetchTasks, serverNumbers])
 
     useEffect(() => {
         const hasBatchPolling = tasks.some(t => isBatchProcessing(t))
         const hasSinglePolling = singleTasks.some(t => isSingleUnfinished(t))
-        if (hasBatchPolling || hasSinglePolling) {
-            pollIntervalRef.current = setInterval(fetchTasks, hasSinglePolling ? 5000 : 30000)
+        if (hasBatchPolling || hasSinglePolling || unreadable) {
+            pollIntervalRef.current = setInterval(fetchTasks, hasSinglePolling || unreadable ? 5000 : 30000)
         } else {
             clearInterval(pollIntervalRef.current)
         }
         return () => clearInterval(pollIntervalRef.current)
-    }, [tasks, singleTasks, fetchTasks])
+    }, [tasks, singleTasks, unreadable, fetchTasks])
 
     const hasAny = sessions.length > 0
     const hasAnyProcessing = sessions.some(sessionHasProcessing)
@@ -254,10 +260,7 @@ export default function TaskPage() {
 
             {!hasAny && (
                 <Card style={{ border: "1px solid #3a3a5c", background: "#1e1e3a" }}>
-                    <Empty
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description={<Text style={{ color: "#8888a8" }}>目前沒有進行中或最近完成的任務</Text>}
-                    />
+                    {unreadable ? <UnreadableList /> : <EmptyList text="現在沒有在轉錄的檔案" />}
                 </Card>
             )}
 

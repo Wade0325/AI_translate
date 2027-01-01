@@ -12,6 +12,7 @@ import {
 import { Link } from "react-router-dom"
 import { FileAudio, Coins, Clock, TrendingUp } from "lucide-react"
 import { api } from "../services/api"
+import { EmptyList, UnreadableList } from "../components/ListState"
 import { StatCard } from "../components/StatCard"
 import { STATUS_META, TASK_STATUS } from "../constants/taskStatus"
 import { FailureSummary } from "../components/FailureNotice"
@@ -28,6 +29,8 @@ const UNDER_FILENAME = { display: "block", maxWidth: 250, marginLeft: 22, fontSi
 export default function HistoryPage() {
     const [historyData, setHistoryData] = useState([])
     const [loading, setLoading] = useState(true)
+    const [nothingYet, setNothingYet] = useState(false)
+    const [unreadable, setUnreadable] = useState(false)
     const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 })
     const [searchKeyword, setSearchKeyword] = useState("")
     const [statusFilter, setStatusFilter] = useState(null)
@@ -44,15 +47,22 @@ export default function HistoryPage() {
         } catch (error) {
             console.error("Error fetching history:", error)
         }
-        if (query !== lastQuery.current) return
+        if (query !== lastQuery.current) return true
         setLoading(false)
-        setHistoryData(data?.items || [])
-        if (data) setPagination({ current: query.page, pageSize: query.pageSize, total: data.total || 0 })
+        setUnreadable(!data)
+        if (!data) return false
+        setHistoryData(data.items || [])
+        setPagination({ current: query.page, pageSize: query.pageSize, total: data.total || 0 })
+        setNothingYet(data.total === 0 && !query.keyword && !query.status && !query.mode)
+        return true
     }, [])
 
-    const fetchHistory = (page, pageSize, overrides) => {
+    const fetchHistory = async (page, pageSize, overrides) => {
         setLoading(true)
-        readHistory({ page, pageSize, keyword: searchKeyword, status: statusFilter, mode: modeFilter, ...overrides })
+        const read = await readHistory({
+            page, pageSize, keyword: searchKeyword, status: statusFilter, mode: modeFilter, ...overrides,
+        })
+        if (!read) message.error("讀不到清單")
     }
 
     const fetchStats = useCallback(async () => {
@@ -65,8 +75,8 @@ export default function HistoryPage() {
     }, [])
 
     useSeen(useCallback(() => {
-        readHistory({ ...lastQuery.current })
         fetchStats()
+        return readHistory({ ...lastQuery.current })
     }, [readHistory, fetchStats]))
 
     const handleDelete = async (taskUuid) => {
@@ -245,6 +255,10 @@ export default function HistoryPage() {
 
     const successRate = stats.success_rate.toFixed(1)
 
+    let emptyText
+    if (unreadable) emptyText = <UnreadableList />
+    else if (nothingYet) emptyText = <EmptyList text="還沒有轉好的檔案" />
+
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 24, padding: 24 }}>
             <Row gutter={[16, 16]}>
@@ -354,6 +368,7 @@ export default function HistoryPage() {
                     dataSource={historyData}
                     rowKey={(record) => record.task_uuid || record.id}
                     loading={loading}
+                    locale={{ emptyText }}
                     pagination={{
                         current: pagination.current,
                         pageSize: pagination.pageSize,

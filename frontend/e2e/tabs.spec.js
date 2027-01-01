@@ -15,7 +15,7 @@ const historyOf = (items) => ({ items, total: items.length, page: 1, page_size: 
 
 for (const { path, name, content } of [
     { path: '/transcribe', name: '加入檔案', content: (main) => main.getByText('Drag audio or video files here') },
-    { path: '/tasks', name: '轉錄中', content: (main) => main.getByText('目前沒有進行中或最近完成的任務') },
+    { path: '/tasks', name: '轉錄中', content: (main) => main.getByText('現在沒有在轉錄的檔案') },
     { path: '/history', name: '已完成', content: (main) => main.getByPlaceholder('搜尋檔案名稱...') },
     { path: '/settings', name: '設定', content: (main) => main.getByText('About') },
     { path: '/result', name: '已完成', content: (main) => main.getByText('尚無完成的轉錄紀錄') },
