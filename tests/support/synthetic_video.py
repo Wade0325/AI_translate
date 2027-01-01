@@ -7,6 +7,9 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
+import numpy as np
+import soundfile as sf
+
 from app.utils.binaries import ffmpeg_bin, ffprobe_bin
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 
@@ -19,13 +22,25 @@ CODECS: Dict[str, Tuple[str, ...]] = {
     ".avi": ("-c:v", "mpeg4", "-c:a", "pcm_s16le"),
     ".wmv": ("-c:v", "wmv2", "-c:a", "wmav2"),
     ".3gp": ("-c:v", "mpeg4", "-c:a", "aac"),
+    ".3gpp": ("-c:v", "mpeg4", "-c:a", "aac", "-f", "3gp"),
     # MPEG-1 的系統串流：MP2 要 32 kHz 以上
     ".mpg": ("-c:v", "mpeg1video", "-c:a", "mp2", "-ar", "44100"),
     ".mpeg": ("-c:v", "mpeg1video", "-c:a", "mp2", "-ar", "44100"),
 }
 
-AUDIO_CODECS: Dict[str, str] = {
-    ".mp3": "libmp3lame", ".wav": "pcm_s16le", ".m4a": "aac", ".flac": "flac"}
+AUDIO_CODECS: Dict[str, Tuple[str, ...]] = {
+    ".mp3": ("-c:a", "libmp3lame"),
+    ".wav": ("-c:a", "pcm_s16le"),
+    ".m4a": ("-c:a", "aac"),
+    ".flac": ("-c:a", "flac"),
+    ".aac": ("-c:a", "aac", "-ar", "48000", "-ac", "2", "-write_id3v2", "1"),
+    ".amr": ("-c:a", "libopencore_amrnb", "-ar", "8000"),
+    ".3ga": ("-c:a", "libopencore_amrnb", "-ar", "8000", "-f", "3gp"),
+    ".ogg": ("-c:a", "libvorbis"),
+    ".oga": ("-c:a", "libopus"),
+    ".opus": ("-c:a", "libopus"),
+    ".qta": ("-c:a", "aac", "-f", "mov"),
+}
 
 TAG_OPTIONS: Dict[str, Tuple[str, str]] = {
     "com.apple.quicktime.creationdate": ("-movflags", "use_metadata_tags"),
@@ -64,15 +79,50 @@ def synthetic_video(
     return path
 
 
-def tagged_audio(path: Path, tags: Mapping[str, str]) -> Path:
+def tagged_audio(
+    path: Path, tags: Optional[Mapping[str, str]] = None, voiced: Sequence[Tuple[float, float]] = VOICED,
+) -> Path:
+    if path.suffix.lower() == ".awb":
+        return _amr_wb(path, voiced[-1][1])
     source = path.with_name(f"{path.stem}_source.wav")
-    source.write_bytes(synthetic_audio("WAV", VOICED))
+    source.write_bytes(synthetic_audio("WAV", voiced))
     subprocess.run(
         [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
-         *_tag_arguments(tags), "-c:a", AUDIO_CODECS[path.suffix.lower()], str(path)],
+         *_tag_arguments(tags or {}), *AUDIO_CODECS[path.suffix.lower()], str(path)],
         check=True, capture_output=True, timeout=60)
     source.unlink()
     return path
+
+
+def _amr_wb(path: Path, seconds: float) -> Path:
+    """CI 的 ffmpeg 沒有 AMR-WB 的編碼器：照 RFC 4867 寫檔頭，每 20 毫秒一格 6.60 kbps 的語音框。"""
+    path.write_bytes(b"#!AMR-WB\n" + (b"\x04" + bytes(17)) * round(seconds * 50))
+    return path
+
+
+def with_a_track_before(recording: Path, voiced: Sequence[Tuple[float, float]]) -> Path:
+    extra = tagged_audio(recording.with_name("extra.m4a"), voiced=voiced)
+    both = recording.with_name(f"both{recording.suffix}")
+    subprocess.run(
+        [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(extra), "-i", str(recording),
+         "-map", "1:v?", "-map", "0:a", "-map", "1:a", "-c", "copy", "-f", "mov", str(both)],
+        check=True, capture_output=True, timeout=60)
+    return both
+
+
+def undecodable_first_track(recording: Path) -> Path:
+    """把第一條 AAC 音軌的標記改成 iPhone 空間音訊的 APAC，ffmpeg 沒有它的解碼器。"""
+    content = recording.read_bytes()
+    codec = content.index(b"mp4a", content.index(b"moov"))
+    config = content.index(b"esds", codec)
+    recording.write_bytes(
+        content[:codec] + b"apac" + content[codec + 4:config] + b"dapa" + content[config + 4:])
+    return recording
+
+
+def first_sound_and_length(path: Path) -> Tuple[float, float]:
+    samples, rate = sf.read(path, always_2d=True)
+    return float(np.flatnonzero(np.abs(samples).max(axis=1) > 0.05)[0] / rate), len(samples) / rate
 
 
 def stream_types(path: Path) -> List[str]:

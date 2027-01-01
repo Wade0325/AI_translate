@@ -126,11 +126,18 @@ def ffprobe_9():
         pytest.skip(f"這台電腦的 ffprobe 是第 {version[1]} 版")
 
 
-@pytest.mark.parametrize("suffix", [".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm"])
+@pytest.mark.parametrize("suffix", [".mp4", ".mov", ".m4v", ".3gp", ".3gpp", ".mkv", ".webm"])
 def test_videos_record_the_time_in_utc(api, tmp_path, suffix):
     video = synthetic_video(tmp_path / f"clip{suffix}", tags={"creation_time": "2025-03-14T02:00:00Z"})
 
     assert moment(uploaded_time(api, video)) == UTC_2AM
+
+
+@pytest.mark.parametrize("suffix", [".aac", ".3ga", ".ogg", ".oga", ".opus", ".qta"])
+def test_phone_recordings_record_the_time_in_utc(api, tmp_path, suffix):
+    recording = tagged_audio(tmp_path / f"voice{suffix}", {"creation_time": "2025-03-14T02:00:00Z"})
+
+    assert moment(uploaded_time(api, recording)) == UTC_2AM
 
 
 @pytest.mark.usefixtures("ffprobe_9")
@@ -195,11 +202,18 @@ def test_mp3_recorders_write_their_own_clock(api, tmp_path):
     assert uploaded_time(api, audio) == LOCAL_10AM
 
 
-def test_newer_mp3_tags_are_in_utc(api, tmp_path):
+@pytest.mark.parametrize("suffix", [".mp3", ".aac"])
+def test_newer_mp3_and_aac_tags_are_in_utc(api, tmp_path, suffix):
     """ID3v2.4 的時間不寫時區，規格說都是 UTC。"""
-    audio = tagged_audio(tmp_path / "voice.mp3", {"date": "2025-03-14T02:00:00"})
+    audio = tagged_audio(tmp_path / f"voice{suffix}", {"date": "2025-03-14T02:00:00"})
 
     assert moment(uploaded_time(api, audio)) == UTC_2AM
+
+
+def test_aac_that_is_really_an_m4a_writes_the_recorder_s_own_clock(api, tmp_path):
+    audio = tagged_audio(tmp_path / "voice.m4a", {"date": "2025-03-14T10:00:00"}).rename(tmp_path / "voice.aac")
+
+    assert uploaded_time(api, audio) == LOCAL_10AM
 
 
 @pytest.mark.parametrize("date", ["2025-03-14T11:00:00+09:00", "2019;2025-03-14T11:00:00+09:00"])
@@ -210,8 +224,9 @@ def test_flac_can_have_several_dates_in_capitals(api, tmp_path, date):
     assert moment(uploaded_time(api, audio)) == UTC_2AM
 
 
-def test_flac_without_a_timezone_is_the_recorder_s_own_clock(api, tmp_path):
-    audio = tagged_audio(tmp_path / "voice.flac", {"DATE": "2025-03-14T10:00:00"})
+@pytest.mark.parametrize("suffix", [".flac", ".ogg", ".opus"])
+def test_flac_and_ogg_without_a_timezone_are_the_recorder_s_own_clock(api, tmp_path, suffix):
+    audio = tagged_audio(tmp_path / f"voice{suffix}", {"DATE": "2025-03-14T10:00:00"})
 
     assert uploaded_time(api, audio) == LOCAL_10AM
 

@@ -36,6 +36,15 @@ class TestFormats:
         ("meeting.wav", "audio"),
         ("meeting.m4a", "audio"),
         ("meeting.flac", "audio"),
+        ("recording.aac", "audio"),
+        ("call.AMR", "audio"),
+        ("call.awb", "audio"),
+        ("old_phone.3ga", "audio"),
+        ("voice_message.ogg", "audio"),
+        ("voice_message.oga", "audio"),
+        ("voice_message.opus", "audio"),
+        ("voice_memo.qta", "audio"),
+        ("old_phone.3gpp", "video"),
         ("meeting.mp4", "video"),
         ("IMG_0001.MOV", "video"),
         ("stream.mkv", "video"),
@@ -44,7 +53,7 @@ class TestFormats:
     def test_common_audio_and_video_are_accepted(self, filename, kind):
         assert accepted(filename).kind == kind
 
-    @pytest.mark.parametrize("upload_format", UPLOAD_FORMATS, ids=lambda f: f.label)
+    @pytest.mark.parametrize("upload_format", UPLOAD_FORMATS, ids=lambda f: f.extension)
     def test_every_listed_format_is_accepted_in_any_case(self, upload_format):
         for name in (f"a{upload_format.extension}", f"a{upload_format.extension.upper()}"):
             assert accepted(name) == upload_format
@@ -55,13 +64,13 @@ class TestFormats:
 
     @pytest.mark.parametrize("filename, shown", [
         ("photo.jpg", ".jpg"),
-        ("voice.ogg", ".ogg"),
+        ("voice.wma", ".wma"),
         ("notes.TXT", ".txt"),
         ("recording", "沒有副檔名"),
     ])
     def test_other_files_are_rejected_with_what_can_be_uploaded(self, filename, shown):
         assert rejection(filename) == (
-            f"不支援這種檔案格式（{shown}）。可以上傳的音檔：MP3、WAV、M4A、FLAC；"
+            f"不支援這種檔案格式（{shown}）。可以上傳的音檔：MP3、WAV、M4A、FLAC、AAC、AMR、3GA、OGG、OPUS、QTA；"
             "影片：MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG")
 
     def test_extensions_are_listed_once_lowercase_with_a_dot(self):
@@ -101,4 +110,6 @@ def test_limits_for_the_screen_in_order_with_the_limit():
                     for f in UPLOAD_FORMATS],
         "max_bytes": MAX_UPLOAD_BYTES,
     }
-    assert [f["label"] for f in limits()["formats"]][:5] == ["MP3", "WAV", "M4A", "FLAC", "MP4"]
+    assert [(f["extension"], f["label"]) for f in limits()["formats"]][3:13] == [
+        (".flac", "FLAC"), (".aac", "AAC"), (".amr", "AMR"), (".awb", "AMR"), (".3ga", "3GA"),
+        (".ogg", "OGG"), (".oga", "OGG"), (".opus", "OPUS"), (".qta", "QTA"), (".mp4", "MP4")]

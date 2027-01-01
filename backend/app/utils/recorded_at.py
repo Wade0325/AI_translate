@@ -6,14 +6,15 @@
 
    - MP3 的 ID3v2.3 把年、日月、時分各記一欄（TYER、TDAT、TIME），沒有時區；ffprobe 接成
      一個。https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.3.0.html
-   - MP3 的 ID3v2.4 的 TDRC 不寫時區，規格說都是 UTC。
+   - MP3 與 AAC（ADTS）的 ID3v2.4 的 TDRC 不寫時區，規格說都是 UTC。
      https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-structure.html
-   - MP4、MOV、M4A 的 ©day 與 FLAC 的 DATE：寫了時區就換算，沒寫的當成當地時間。
+   - MP4、MOV、M4A 的 ©day 與 FLAC、OGG 的 DATE：寫了時區就換算，沒寫的當成當地時間。
      https://developer.apple.com/documentation/quicktime-file-format/user_data_atoms
+     https://www.xiph.org/vorbis/doc/v-comment.html
 3. ``creation_time``：寫出檔案的時間。剪過或匯出過的檔案會比錄音晚，所以排最後：
 
-   - MP4、MOV、M4V、3GP、M4A 的 mvhd（ISO/IEC 14496-12 的 8.2.2）、MKV 與 WebM 的 DateUTC（RFC 9559 的
-     5.1.2.11），以及 WMV 的 Creation Date：都是 UTC，ffprobe 會寫明。
+   - MP4、MOV、M4V、3GP、M4A、3GA、QTA 的 mvhd（ISO/IEC 14496-12 的 8.2.2）、MKV 與 WebM 的 DateUTC
+     （RFC 9559 的 5.1.2.11），以及 WMV 的 Creation Date：都是 UTC，ffprobe 會寫明。
    - AVI 的 IDIT：相機自己的時鐘，沒有時區。
 
 WAV 的 bext 分成日期與時間兩欄（OriginationDate、OriginationTime），中間可以是任何符號，沒有時區。
@@ -44,17 +45,17 @@ _EARLIEST = datetime(1981, 1, 1)
 
 
 def read_recorded_at(path: Path) -> Optional[datetime]:
-    tags = read_tags(path, _TAGS)
+    format_name, tags = read_tags(path, _TAGS)
     bext = {"{}-{}-{} {}:{}:{}".format(*match.groups())
             for date in tags["date"] for time in tags["creation_time"]
             if (match := _BEXT.fullmatch(f"{date} {time}"))}
     if bext:
         # 兩個不同的日期：一個是 bext 的，另一個是 INFO 的 ICRD（多半是發行日期），分不出來
         return local_time(bext.pop()) if len(bext) == 1 else None
-    is_mp3 = path.suffix.lower() == ".mp3"
+    in_id3 = format_name in ("mp3", "aac")
     for name in _TAGS:
         for value in tags[name]:
-            recorded_at = local_time(f"{value}Z" if is_mp3 and _ID3V24.fullmatch(value) else value)
+            recorded_at = local_time(f"{value}Z" if in_id3 and _ID3V24.fullmatch(value) else value)
             if recorded_at is not None:
                 return recorded_at
     return None

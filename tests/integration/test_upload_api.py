@@ -2,11 +2,21 @@ import shutil
 from unittest.mock import patch
 
 import pytest
+import soundfile as sf
 from fastapi.testclient import TestClient
 
 from app.api import upload  # noqa: F401
 from app.core.upload_formats import limits
-from tests.support.synthetic_video import audio_with_cover, stream_types, synthetic_video
+from app.utils.audio import get_audio_duration
+from tests.support.synthetic_video import (
+    audio_with_cover,
+    first_sound_and_length,
+    stream_types,
+    synthetic_video,
+    tagged_audio,
+    undecodable_first_track,
+    with_a_track_before,
+)
 
 
 def post(client: TestClient, tmp_path, name: str, content: bytes, content_type: str):
@@ -115,13 +125,140 @@ class TestMimeTypeIsNotTrusted:
         assert saved_files(tmp_path) == []
 
 
-class TestVideo:
-    @pytest.fixture
-    def source(self, tmp_path):
-        folder = tmp_path / "source"
-        folder.mkdir()
-        return folder
+@pytest.fixture
+def source(tmp_path):
+    folder = tmp_path / "source"
+    folder.mkdir()
+    return folder
 
+
+NO_SOUND = "這個檔案沒有聲音，沒有可以轉錄的內容"
+UNREADABLE = ("讀不出這個檔案的聲音：檔案可能損壞，或用了不支援的編碼。"
+              "請確認檔案能正常播放；一直失敗的話請回報問題")
+
+KEPT_AS_IS = (".mp3", ".wav", ".m4a", ".flac")
+CONVERTED = [f["extension"] for f in limits()["formats"]
+             if f["kind"] == "audio" and f["extension"] not in KEPT_AS_IS]
+WITHOUT_TAGS = (".amr", ".awb")
+
+
+class TestPhoneRecording:
+    @pytest.mark.parametrize("extension", CONVERTED)
+    def test_every_format_is_stored_as_flac_without_its_tags(
+            self, client: TestClient, tmp_path, source, app_log, extension):
+        recording = tagged_audio(source / f"recording{extension}", {"title": "王小明的訪談"})
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, f"王小明的會議{extension}", recording.read_bytes(), "")
+
+        assert response.status_code == 200, response.text
+        saved = response.json()["filename"]
+        assert saved_files(uploads) == [saved]
+        stored = sf.info(uploads / saved)
+        assert stored.format == "FLAC"
+        assert stored.duration == pytest.approx(12.0, abs=0.1)
+        assert ("王小明".encode() in recording.read_bytes()) == (extension not in WITHOUT_TAGS)
+        assert "王小明".encode() not in (uploads / saved).read_bytes()
+        assert app_log and not any("王小明" in entry for entry in app_log)
+
+    def test_aac_that_is_really_an_m4a_is_stored_as_flac_too(self, client: TestClient, tmp_path, source):
+        recording = tagged_audio(source / "recording.m4a")
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, "recording.aac", recording.read_bytes(), "")
+
+        assert response.status_code == 200, response.text
+        saved = response.json()["filename"]
+        assert sf.info(uploads / saved).format == "FLAC"
+        assert first_sound_and_length(uploads / saved) == pytest.approx((0.0, 12.0), abs=0.1)
+
+    def test_the_sound_stays_as_recorded_for_listening_in_the_correction_page(
+            self, client: TestClient, tmp_path, source):
+        recording = tagged_audio(source / "recording.aac")
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, "recording.aac", recording.read_bytes(), "")
+
+        stored = sf.info(uploads / response.json()["filename"])
+        assert (stored.samplerate, stored.channels, stored.subtype) == (48000, 2, "PCM_16")
+
+    def test_a_length_the_file_does_not_tell_is_the_real_one_after_the_conversion(
+            self, client: TestClient, tmp_path, source):
+        """ADTS 沒有寫長度，ffprobe 照開頭的位元率推算：開頭安靜時差很多。"""
+        recording = tagged_audio(source / "recording.aac", voiced=[(6.0, 12.0)])
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, "recording.aac", recording.read_bytes(), "")
+
+        assert get_audio_duration(recording) != pytest.approx(12.0, abs=1.0)
+        stored = uploads / response.json()["filename"]
+        assert get_audio_duration(stored) == pytest.approx(12.0, abs=0.1)
+        assert first_sound_and_length(stored) == pytest.approx((6.0, 12.0), abs=0.1)
+
+    @pytest.mark.parametrize("name, content", [
+        ("broken.aac", b"\x00" * 1024),
+        ("wechat.amr", b"\x02#!SILK_V3" + b"\x00" * 1024),
+        ("nothing_recorded.amr", b"#!AMR\n"),
+    ], ids=["damaged", "wechat-silk", "nothing-recorded"])
+    def test_unreadable_recording_is_rejected_and_not_kept(
+            self, client: TestClient, tmp_path, name, content):
+        response = post(client, tmp_path, name, content, "")
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == UNREADABLE
+        assert saved_files(tmp_path) == []
+
+    @pytest.mark.parametrize("make, name", [(tagged_audio, "memo.qta"), (synthetic_video, "clip.mov")])
+    def test_the_first_track_that_can_be_decoded_is_used(
+            self, client: TestClient, tmp_path, source, make, name):
+        recording = undecodable_first_track(
+            with_a_track_before(make(source / name, voiced=[(3.0, 6.0)]), [(0.0, 1.0)]))
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, name, recording.read_bytes(), "")
+
+        assert response.status_code == 200, response.text
+        saved = response.json()["filename"]
+        assert saved_files(uploads) == [saved]
+        assert first_sound_and_length(uploads / saved) == pytest.approx((3.0, 6.0), abs=0.1)
+
+    def test_recording_without_any_track_that_can_be_decoded_is_rejected(
+            self, client: TestClient, tmp_path, source):
+        recording = undecodable_first_track(tagged_audio(source / "memo.qta"))
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, "memo.qta", recording.read_bytes(), "")
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == UNREADABLE
+        assert saved_files(uploads) == []
+
+    def test_recording_without_sound_is_rejected_and_not_kept(self, client: TestClient, tmp_path, source):
+        picture_only = synthetic_video(source / "clip.3gp", with_audio=False)
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, "recording.3ga", picture_only.read_bytes(), "")
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == NO_SOUND
+        assert saved_files(uploads) == []
+
+
+@pytest.mark.parametrize("extension", KEPT_AS_IS)
+def test_common_audio_is_kept_as_it_is(client: TestClient, tmp_path, source, extension):
+    recording = tagged_audio(source / f"recording{extension}", {"title": "王小明的訪談"})
+    uploads = tmp_path / "uploads"
+
+    response = post(client, uploads, f"recording{extension}", recording.read_bytes(), "")
+
+    assert response.status_code == 200, response.text
+    saved = response.json()["filename"]
+    assert saved.endswith(extension)
+    assert saved_files(uploads) == [saved]
+    assert (uploads / saved).read_bytes() == recording.read_bytes()
+
+
+class TestVideo:
     def test_only_the_extracted_audio_is_kept(self, client: TestClient, tmp_path, source):
         video = synthetic_video(source / "meeting.mp4")
         uploads = tmp_path / "uploads"
@@ -175,14 +312,14 @@ class TestVideo:
         response = post(client, uploads, "screen.mp4", video.read_bytes(), "video/mp4")
 
         assert response.status_code == 400
-        assert response.json()["detail"] == "這個影片沒有聲音，沒有可以轉錄的內容"
+        assert response.json()["detail"] == NO_SOUND
         assert saved_files(uploads) == []
 
     def test_unreadable_video_is_rejected_and_not_kept(self, client: TestClient, tmp_path):
         response = post(client, tmp_path, "broken.mp4", b"\x00" * 1024, "video/mp4")
 
         assert response.status_code == 400
-        assert response.json()["detail"].startswith("沒辦法從這個影片抽出聲音")
+        assert response.json()["detail"] == UNREADABLE
         assert saved_files(tmp_path) == []
 
 
@@ -203,7 +340,7 @@ class TestUploadFailure:
             )
         assert response.status_code == 400
         assert response.json()["detail"] == (
-            "不支援這種檔案格式（.jpg）。可以上傳的音檔：MP3、WAV、M4A、FLAC；"
+            "不支援這種檔案格式（.jpg）。可以上傳的音檔：MP3、WAV、M4A、FLAC、AAC、AMR、3GA、OGG、OPUS、QTA；"
             "影片：MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG")
 
     def test_file_over_the_limit_returns_400_and_is_not_kept(

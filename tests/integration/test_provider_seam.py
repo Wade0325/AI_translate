@@ -538,6 +538,23 @@ class TestVideo:
         assert fake.durations == [pytest.approx(7.2, abs=0.3)]
 
 
+def test_a_phone_recording_is_transcribed_from_a_flac_with_the_same_times(api, fake, data_dir):
+    fake.examine = stream_types
+    fake.script = [Listen()]
+    messages = transcribe(api, "uid-phone-recording", name="memo.aac", voiced=MOSTLY_VOICED)
+
+    assert codes(messages)[-1] == TaskStatus.COMPLETED
+    assert fake.examined == [["audio"]]
+    assert [path.suffix for path in fake.calls] == [".flac"]
+    task_uuid = messages[-1]["task_uuid"]
+    assert flat_times(stored_segments(api, task_uuid)) == pytest.approx([0.0, 10.0, 11.5, 21.5], abs=0.1)
+    retained = api.get(f"/api/v1/transcripts/{task_uuid}/audio")
+    assert retained.headers["content-type"] == "audio/flac"
+    assert 'filename="memo.flac"' in retained.headers["content-disposition"]
+    assert retained_files(data_dir) == [f"{task_uuid}.flac"]
+    assert leftovers(data_dir) == []
+
+
 class TestVadTestEndpoint:
     def test_is_off_unless_dev_tools_are_on(self, api, data_dir):
         filename = upload(api)

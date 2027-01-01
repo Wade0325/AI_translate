@@ -16,7 +16,13 @@ from app.utils.audio import (
 )
 from app.utils.binaries import ffmpeg_bin, ffprobe_bin
 from tests.support.synthetic_audio import VOICED
-from tests.support.synthetic_video import CODECS, audio_with_cover, stream_types, synthetic_video
+from tests.support.synthetic_video import (
+    CODECS,
+    audio_with_cover,
+    first_sound_and_length,
+    stream_types,
+    synthetic_video,
+)
 
 SAMPLE_RATE = 44100
 DURATION = 3.0
@@ -92,11 +98,6 @@ def test_local_mono_failure_message_has_no_audio_tags(tagged_flac):
 VIDEO_FORMATS = [f for f in UPLOAD_FORMATS if f.kind == "video"]
 
 
-def first_sound_and_length(path) -> tuple[float, float]:
-    samples, rate = sf.read(path)
-    return float(np.flatnonzero(np.abs(samples) > 0.05)[0] / rate), len(samples) / rate
-
-
 def tags(path) -> str:
     result = subprocess.run(
         [ffprobe_bin(), "-v", "error", "-show_entries", "format_tags:stream_tags", "-of", "json",
@@ -105,9 +106,9 @@ def tags(path) -> str:
     return result.stdout
 
 
-@pytest.mark.parametrize("video_format", VIDEO_FORMATS, ids=lambda f: f.label)
+@pytest.mark.parametrize("video_format", VIDEO_FORMATS, ids=lambda f: f.extension)
 def test_every_accepted_video_format_gives_audio_only_flac(video_format, tmp_path):
-    assert video_format.extension in CODECS, f"tests/support/synthetic_video.py 做不出 {video_format.label}"
+    assert video_format.extension in CODECS, f"tests/support/synthetic_video.py 做不出 {video_format.extension}"
     video = synthetic_video(tmp_path / f"clip{video_format.extension}")
     audio = tmp_path / "clip.flac"
 
