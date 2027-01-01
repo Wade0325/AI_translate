@@ -108,7 +108,7 @@ def server_env(root: Path) -> dict[str, str]:
 
 
 def server_command(root: Path, port: int) -> list[str]:
-    return [str(python_exe(root)), "-s", "-m", "uvicorn", "main:app",
+    return [str(python_exe(root)), "-s", "-m", "uvicorn", "main:app", "--no-use-colors",
             "--host", "127.0.0.1", "--port", str(port)]
 
 

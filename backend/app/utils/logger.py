@@ -190,7 +190,7 @@ def show_version_in_address(version: str) -> None:
     page_url_format = f"{url_format}/?v={quote(version, safe='').replace('%', '%%')}"
 
     def edit(record: logging.LogRecord) -> bool:
-        for field in ("msg", "color_message"):  # 印在主控台上的是 color_message
+        for field in ("msg", "color_message"):  # Uvicorn 印顏色時用的是 color_message
             text = getattr(record, field, None)
             if isinstance(text, str):
                 setattr(record, field, text.replace(url_format, page_url_format))
