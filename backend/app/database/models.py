@@ -228,6 +228,7 @@ class MeetingMinutes(Base):
     status = Column(String, nullable=False, index=True)
     error_code = Column(String, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
+    requested_at = Column(DateTime, nullable=True)
     started_at = Column(DateTime, nullable=True)
     ended_at = Column(DateTime, nullable=True)
     language_model = Column(String, nullable=True)

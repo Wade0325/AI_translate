@@ -5,7 +5,6 @@ from datetime import datetime
 import pytest
 from sqlalchemy import select, text
 
-import main
 from app.core.config import get_settings
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
@@ -13,7 +12,6 @@ from app.database.models import Base, MeetingMinutes, MinutesOutput, Transcripti
 from app.repositories.correction_repository import CorrectionRepository
 from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
-from app.runtime import run_mode
 from tests.support.db_faults import rejected_row, writes_fail
 from tests.support.fake_language_model import BREAKS, FAKE_LANGUAGE_MODEL
 from tests.support.meeting_api import (
@@ -335,7 +333,7 @@ SECRET = "王小明說預算改成八十萬"
 def test_a_failure_says_so_without_what_was_said(api, fake, fake_language_model, app_log, script, code):
     task = transcribe(api, fake, [(0.5, 2.0, 0, SECRET)], name=f"{SECRET}.wav")
     app_log.clear()
-    fake_language_model.script = list(script)
+    fake_language_model.script = list(script) * 2
 
     meeting_id = add_meeting(api, task)
     done = organized(api, meeting_id)
@@ -348,7 +346,7 @@ def test_a_failure_says_so_without_what_was_said(api, fake, fake_language_model,
 def test_a_database_failure_is_a_failure_without_what_was_said(api, fake, fake_language_model, app_log, test_engine):
     task = transcribe(api, fake, [(0.5, 2.0, 0, SECRET)])
     app_log.clear()
-    fake_language_model.script = [extraction(decisions=[item(SECRET, 1)]), summary()]
+    fake_language_model.script = [extraction(decisions=[item(SECRET, 1)]), summary()] * 2
 
     with writes_fail(test_engine, "minutes_items", "INSERT", rejected_row("minutes_items", SECRET)):
         done = organized(api, add_meeting(api, task))
@@ -369,9 +367,21 @@ def test_nothing_said_reaches_the_log(api, fake, fake_language_model, app_log):
     assert not any("王小明" in line for line in app_log)
 
 
+def test_a_failure_is_tried_once_more_by_itself_and_leaves_one_result(api, fake, fake_language_model, db_session):
+    task = transcribe(api, fake, LINES)
+    written = [extraction(decisions=[item("預算定為 80 萬。", 1)]), summary(("預算定為 80 萬。", [1]))]
+    fake_language_model.script = [written[0], BREAKS, *written]
+
+    done = organized(api, add_meeting(api, task))
+
+    assert (done["status"], done["error_code"]) == ("completed", None)
+    assert [entry["text"] for entry in done["minutes"]["decisions"]] == ["預算定為 80 萬。"]
+    assert db_session.scalars(select(MinutesOutput.raw).order_by(MinutesOutput.id)).all() == written
+
+
 def test_a_failed_meeting_can_be_organized_again(api, fake, fake_language_model):
     task = transcribe(api, fake, LINES)
-    fake_language_model.script = [BREAKS]
+    fake_language_model.script = [BREAKS] * 2
     meeting_id = add_meeting(api, task)
     assert organized(api, meeting_id)["status"] == "failed"
 
@@ -380,19 +390,6 @@ def test_a_failed_meeting_can_be_organized_again(api, fake, fake_language_model)
 
     done = organized(api, meeting_id)
     assert (done["status"], done["error_code"], len(done["minutes"]["decisions"])) == ("completed", None, 1)
-
-
-def test_a_closed_language_model_is_not_a_failure(api, fake, fake_language_model):
-    task = transcribe(api, fake, LINES)
-    fake_language_model.opened = False
-
-    done = organized(api, add_meeting(api, task))
-    assert (done["status"], done["error_code"]) == ("language_model_not_open", None)
-
-    fake_language_model.opened = True
-    fake_language_model.script = [NOTHING]
-    api.post(f"/api/v1/meetings/{done['id']}/organize")
-    assert organized(api, done["id"])["status"] == "completed"
 
 
 def test_a_meeting_where_nothing_was_said_needs_no_language_model(api, fake, fake_language_model):
@@ -424,37 +421,6 @@ def test_a_file_waits_until_the_meeting_is_organized(api, fake, fake_language_mo
     assert len(fake_language_model.asked) == 1
 
 
-def test_closing_the_app_while_organizing_leaves_a_failure_to_retry(api, fake, fake_language_model):
-    task = transcribe(api, fake, LINES)
-    fake_language_model.hang()
-    meeting_id = add_meeting(api, task)
-    assert fake_language_model.waiting.wait(TIMEOUT)
-
-    mode = run_mode.get()
-    run_mode.close()
-    try:
-        wait_until(lambda: meeting(api, meeting_id)["status"] == "failed")
-        assert meeting(api, meeting_id)["error_code"] == ErrorCode.INTERRUPTED
-    finally:
-        run_mode.use(mode)
-
-
-def test_a_meeting_cut_off_last_time_is_a_failure_after_restarting(api, fake, fake_language_model, db_session):
-    task = transcribe(api, fake, LINES)
-    fake_language_model.script = [NOTHING]
-    meeting_id = add_meeting(api, task)
-    organized(api, meeting_id)
-    db_session.execute(text("UPDATE meeting_minutes SET status = 'organizing' WHERE meeting_id = :id"),
-                       {"id": uuid.UUID(meeting_id).hex})
-    db_session.commit()
-    assert meeting(api, meeting_id)["status"] == "organizing"
-
-    main.end_interrupted_minutes()
-
-    done = meeting(api, meeting_id)
-    assert (done["status"], done["error_code"]) == ("failed", ErrorCode.INTERRUPTED)
-
-
 def test_the_title_and_the_date_come_from_the_file(api, fake, fake_language_model, db_session):
     task = transcribe(api, fake, LINES, name="A 案週會 v1.2.m4a")
     log = db_session.get(TranscriptionLog, uuid.UUID(task))
@@ -480,10 +446,11 @@ def test_adding_the_same_file_again_opens_the_same_meeting(api, fake, fake_langu
 
 
 @pytest.mark.parametrize("change, reason", [
-    ({"status": TaskStatus.FAILED}, "還沒轉錄好"),
+    ({"status": TaskStatus.FAILED}, "轉錄失敗"),
+    ({"status": TaskStatus.CANCELLED}, "取消"),
     ({"target_language": "en"}, "翻譯"),
     ({}, "沒有可以引用的片段"),
-], ids=["not-completed", "translated", "no-segments"])
+], ids=["failed", "cancelled", "translated", "no-segments"])
 def test_files_that_cannot_be_a_meeting_are_told_why(api, fake, fake_language_model, db_session, change, reason):
     task = transcribe(api, fake, LINES)
     log = db_session.get(TranscriptionLog, uuid.UUID(task))
@@ -504,6 +471,7 @@ def test_an_unknown_file_or_meeting_is_404(api, fake_language_model):
     assert api.post("/api/v1/meetings", json={"task_uuid": unknown}).status_code == 404
     assert api.get(f"/api/v1/meetings/{unknown}").status_code == 404
     assert api.post(f"/api/v1/meetings/{unknown}/organize").status_code == 404
+    assert api.post(f"/api/v1/meetings/{unknown}/cancel").status_code == 404
 
 
 def test_deleting_the_file_deletes_everything_about_the_meeting(
@@ -522,19 +490,16 @@ def test_deleting_the_file_deletes_everything_about_the_meeting(
 
 
 def test_deleting_the_file_while_it_is_organized_stops_and_leaves_nothing(
-        api, fake, fake_language_model, db_session, in_process_run_mode):
+        api, fake, fake_language_model, db_session):
     before = rows_of(db_session)
     task = transcribe(api, fake, LINES)
     fake_language_model.hang()
-    meeting_id = add_meeting(api, task)
+    add_meeting(api, task)
     assert fake_language_model.waiting.wait(TIMEOUT)
-    minutes_id = db_session.scalar(
-        select(MeetingMinutes.id).where(MeetingMinutes.meeting_id == uuid.UUID(meeting_id)))
-    db_session.commit()
 
     assert api.delete(f"/api/v1/history/{task}").status_code == 200
 
-    wait_until(lambda: not in_process_run_mode.is_alive(str(minutes_id)))
+    wait_until(lambda: fake_language_model.dropped == 1)
     assert rows_of(db_session) == before
 
 

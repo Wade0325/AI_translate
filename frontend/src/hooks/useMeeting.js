@@ -3,7 +3,9 @@ import { ApiError, api } from '@/services/api';
 
 const POLL_MS = 3000;
 
-export const isUnfinished = (meeting) => meeting.status === 'waiting' || meeting.status === 'organizing';
+const UNFINISHED = new Set(['transcribing', 'waiting_for_files', 'waiting', 'language_model_not_open', 'organizing']);
+
+export const isUnfinished = (meeting) => UNFINISHED.has(meeting.status);
 
 export const isMissing = (error) => error instanceof ApiError && (error.status === 404 || error.status === 422);
 
@@ -38,14 +40,16 @@ export function useMeeting(meetingId) {
     };
   }, [meeting]);
 
-  const organize = useCallback(async () => {
+  const send = useCallback(async (request) => {
     try {
-      setState({ meeting: await api.meetings.organize(meetingId), error: null });
+      setState({ meeting: await request(meetingId), error: null });
     } catch (error) {
       if (!isMissing(error)) throw error;
       setState({ meeting: null, error });
     }
   }, [meetingId]);
+  const organize = useCallback(() => send(api.meetings.organize), [send]);
+  const cancel = useCallback(() => send(api.meetings.cancel), [send]);
 
-  return { ...state, organize };
+  return { ...state, organize, cancel };
 }

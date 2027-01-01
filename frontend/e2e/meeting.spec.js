@@ -41,6 +41,7 @@ async function openMeeting(page, mockBackend, answer, routes = {}) {
 }
 
 const section = (page, name) => page.getByRole('region', { name, exact: true })
+const shownStatus = (page) => page.getByRole('article').getByRole('status')
 const audioState = (page) => page.locator('audio').evaluate((/** @type {HTMLAudioElement} */ a) => ({ paused: a.paused, time: a.currentTime }))
 
 test('五段都在，沒有的寫「沒有」；待辦事項寫出誰、做什麼、期限（#443）', async ({ page, mockBackend }) => {
@@ -197,12 +198,75 @@ test('關掉 app 而中斷的，不會叫人重新轉錄（#443）', async ({ pa
     await expect(page.getByText(/重新轉錄/)).toHaveCount(0)
 })
 
-test('語言模型沒有開時直接寫出來，不說是失敗（#443）', async ({ page, mockBackend }) => {
-    await openMeeting(page, mockBackend, meeting({ status: 'language_model_not_open', minutes: null }))
+for (const [status, text, button] of [
+    ['transcribing', '轉錄中', null],
+    ['transcription_failed', '轉錄失敗', null],
+    ['waiting_for_files', '等其他檔案轉完', '現在整理'],
+    ['waiting', '等候整理', null],
+    ['language_model_not_open', '語言模型沒有開', null],
+    ['organizing', '整理中', '取消'],
+    ['failed', '整理失敗', '再試一次'],
+    ['cancelled', '已取消', '整理'],
+]) {
+    test(`會議的狀態寫「${text}」，${button ? `可以按「${button}」` : '沒有可以按的'}（#445）`, async ({ page, mockBackend }) => {
+        await openMeeting(page, mockBackend, meeting({ status, minutes: null }))
 
-    await expect(page.getByText('語言模型沒有開')).toBeVisible()
-    await expect(page.getByText('整理失敗')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '再試一次' })).toBeVisible()
+        await expect(shownStatus(page)).toHaveText(text)
+        await expect(page.getByRole('article').getByRole('button')).toHaveText(button ? [button] : [])
+    })
+}
+
+test('還沒整理完的狀態都會自己更新，整理好就換成會議紀錄、不再寫狀態（#445）', async ({ page, mockBackend }) => {
+    let answer = meeting({ status: 'transcribing', minutes: null })
+    await page.clock.install()
+    await openMeeting(page, mockBackend, () => answer)
+    await expect(shownStatus(page)).toHaveText('轉錄中')
+
+    for (const [status, text] of [
+        ['waiting_for_files', '等其他檔案轉完'], ['waiting', '等候整理'], ['language_model_not_open', '語言模型沒有開'],
+        ['organizing', '整理中'],
+    ]) {
+        answer = meeting({ status, minutes: null })
+        await page.clock.runFor(3_000)
+        await expect(shownStatus(page)).toHaveText(text)
+    }
+    answer = meeting()
+    await page.clock.runFor(3_000)
+    await expect(section(page, '決議')).toContainText('A 案預算定為 80 萬。')
+    await expect(shownStatus(page)).toHaveCount(0)
+})
+
+test('「現在整理」「取消」「整理」各送出自己的請求，畫面馬上換成新的狀態（#445）', async ({ page, mockBackend }) => {
+    const pressed = []
+    const answers = (status) => ({ path }) => {
+        pressed.push(path)
+        return meeting({ status, minutes: null })
+    }
+    await openMeeting(page, mockBackend, meeting({ status: 'waiting_for_files', minutes: null }), {
+        'POST /meetings/meeting-1/organize': answers('organizing'),
+        'POST /meetings/meeting-1/cancel': answers('cancelled'),
+    })
+
+    await page.getByRole('button', { name: '現在整理' }).click()
+    await expect(shownStatus(page)).toHaveText('整理中')
+    await page.getByRole('button', { name: '取消' }).click()
+    await expect(shownStatus(page)).toHaveText('已取消')
+    await page.getByRole('button', { name: '整理', exact: true }).click()
+    await expect(shownStatus(page)).toHaveText('整理中')
+    expect(pressed).toEqual([
+        '/meetings/meeting-1/organize', '/meetings/meeting-1/cancel', '/meetings/meeting-1/organize'])
+})
+
+test('「取消」沒有送出時寫出來，可以再按一次（#445）', async ({ page, mockBackend }) => {
+    await openMeeting(page, mockBackend, meeting({ status: 'organizing', minutes: null }), {
+        'POST /meetings/meeting-1/cancel': reply(500, { detail: '編的' }),
+    })
+
+    await page.getByRole('button', { name: '取消' }).click()
+
+    await expect(page.getByText('沒有送出，請再試一次')).toBeVisible()
+    await expect(shownStatus(page)).toHaveText('整理中')
+    await expect(page.getByRole('button', { name: '取消' })).toBeEnabled()
 })
 
 test('找不到這場會議、會議的功能沒有開時寫一句說明；側欄沒有會議（#443）', async ({ page, mockBackend }) => {

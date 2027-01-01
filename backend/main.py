@@ -30,7 +30,7 @@ from app.core.api_access import api_docs_urls, restrict_access
 from app.core.config import get_settings
 from app.core.version import APP_VERSION
 from app.runtime import run_mode
-from app.meetings import organizer
+from app.meetings import schedule
 from app.database.session import (
     init_db, SessionLocal, traceback_without_db_details, without_db_details)
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
@@ -54,13 +54,12 @@ def end_unfinished_tasks() -> None:
         logger.warning(f"啟動清掃沒有結束的單檔任務失敗: {without_db_details(e)}")
 
 
-def end_interrupted_minutes() -> None:
+def resume_meetings() -> None:
     try:
-        ended = organizer.end_interrupted()
-        if ended:
-            logger.info(f"啟動清掃：{ended} 份沒有整理完的會議紀錄記成失敗")
+        schedule.resume()
     except Exception as e:
-        logger.warning(f"啟動清掃沒有整理完的會議紀錄失敗: {without_db_details(e)}")
+        logger.warning(f"上一次沒有整理完的會議接不回來: {without_db_details(e)}")
+    schedule.wake()
 
 
 def delete_marked_audio() -> None:
@@ -95,8 +94,6 @@ async def lifespan(app: FastAPI):
     init_db()
 
     end_unfinished_tasks()
-    if settings.is_standalone:
-        end_interrupted_minutes()
 
     try:
         with SessionLocal() as db:
@@ -123,6 +120,7 @@ async def lifespan(app: FastAPI):
                 logger.info(f"啟動清掃：{ended} 個上傳時停住的批次記成失敗")
         except Exception as e:
             logger.warning(f"啟動清掃上傳中的批次失敗: {without_db_details(e)}")
+        resume_meetings()
 
     try:
         from app.transcription.vad.service import initialize_vad_service

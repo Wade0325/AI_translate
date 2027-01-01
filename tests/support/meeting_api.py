@@ -8,19 +8,25 @@ from fastapi.testclient import TestClient
 
 from app.core.task_status import TaskStatus
 from tests.support.fake_provider import Line
-from tests.support.task_api import run_task, upload
+from tests.support.task_api import send_task, until_ended, upload
 from tests.support.waiting import wait_until
 
-ENDED = ("completed", "failed", "language_model_not_open")
+ENDED = ("completed", "failed")
 
 
 def transcribe(api: TestClient, fake, lines: Sequence[Line], uid: str = "uid-meeting", *,
                name: str = "weekly.wav", **fields: Any) -> str:
+    task_uuid = start_transcribing(api, fake, lines, uid, name=name, **fields)
+    end = until_ended(task_uuid)[-1]
+    assert end["status_code"] == TaskStatus.COMPLETED, end
+    return task_uuid
+
+
+def start_transcribing(api: TestClient, fake, lines: Sequence[Line], uid: str, *,
+                       name: str = "weekly.wav", **fields: Any) -> str:
     fake.model_capabilities = replace(fake.model_capabilities, remove_silence=False)
     fake.script.append(list(lines))
-    end = run_task(api, uid, name, filename=upload(api), **{"source_lang": "zh", **fields})[-1]
-    assert end["status_code"] == TaskStatus.COMPLETED, end
-    return end["task_uuid"]
+    return send_task(api, uid, name, filename=upload(api), **{"source_lang": "zh", **fields})
 
 
 def add_meeting(api: TestClient, task_uuid: str) -> str:

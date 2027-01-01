@@ -43,13 +43,16 @@ SERVER = textwrap.dedent("""
     sys.modules.update({"torch": MagicMock(), "silero_vad": None})  # 和 tests/conftest.py 一樣不載入
 
     import uvicorn
+    from app import language_model
     from app.provider import registry
     from app.provider.base import BatchStatus
     from app.runtime import keep_awake
     from app.transcription.local import asr, device_menu
     from app.transcription.local.device import gpu
+    from tests.support.fake_language_model import FakeLanguageModel
     from tests.support.fake_provider import Fail, FakeProvider
     from tests.support.fake_system_power import FakeSystemPower
+    from tests.support.meeting_api import extraction, item, summary
 
     power = FakeSystemPower()  # 不真的向 Windows 提出電源要求
     keep_awake.use(keep_awake.KeepAwake(power, later=power.later, every=power.every))
@@ -79,6 +82,20 @@ SERVER = textwrap.dedent("""
     else:
         waiting.poll_batch = lambda name: halfway() or BatchStatus(state="JOB_STATE_RUNNING", done=False)
     registry.register("waiting", waiting)
+
+    registry.register("quick", FakeProvider([[(0.2, 1.5, 0, "予算は八十万で。")]]))
+
+    minutes = FakeLanguageModel([extraction(decisions=[item("予算は八十万。", 1)]), summary()])
+    answer = minutes.ask
+
+    def ask(*question, **how):
+        if minutes.asked and not (signals.parent / "language-model-answers").exists():
+            minutes.hang()
+            halfway()
+        return answer(*question, **how)
+
+    minutes.ask = ask
+    language_model.use(minutes)
 
     def moss(wav, progress, device):
         halfway()
@@ -270,6 +287,26 @@ def test_only_the_retained_audio_is_left_after_the_app_is_killed_until_it_is_del
 
         assert server.http.delete("/local-data/retained-audio").status_code == 200
         assert audio_files(tmp_path) == set()
+
+
+def test_a_meeting_cut_off_when_the_app_is_killed_is_organized_from_the_start_after_opening_it_again(tmp_path):
+    settings = {"LANGUAGE_MODEL_URL": "http://127.0.0.1:9"}
+
+    def meeting(server: Server, meeting_id: str) -> dict:
+        return server.http.get(f"/meetings/{meeting_id}").json()
+
+    with serve(tmp_path, **settings) as server:
+        server.transcribe("weekly.wav", synthetic_audio(), provider="quick")
+        [task] = server.tasks()
+        meeting_id = server.http.post("/meetings", json={"task_uuid": task["task_uuid"]}).json()["id"]
+        server.wait_until_halfway(1)
+        assert meeting(server, meeting_id)["status"] == "organizing"
+        server.kill()
+    (tmp_path / "language-model-answers").touch()
+
+    with serve(tmp_path, **settings) as server:
+        wait_until(lambda: meeting(server, meeting_id)["status"] == "completed")
+        assert [entry["text"] for entry in meeting(server, meeting_id)["minutes"]["decisions"]] == ["予算は八十万。"]
 
 
 def test_a_recording_playing_while_its_record_is_deleted_is_gone_once_the_app_is_opened_again(tmp_path):

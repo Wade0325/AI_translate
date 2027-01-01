@@ -28,13 +28,13 @@ def test_a_local_task_keeps_the_computer_awake_until_the_grace_period_after_it_c
     assert (system_power.awake, len(system_power.reasons), system_power.withdrawn) == (False, 1, 1)
 
 
-def test_the_request_names_the_app_and_says_local_transcription_is_in_progress(
+def test_the_request_names_the_app_and_says_it_is_working_on_a_recording(
         api, fake, system_power):
     fake.script = list(SCRIPT)
     run_task(api, "uid-awake-reason")
 
     [reason] = system_power.reasons
-    assert "Mimiji" in reason and "本機轉錄進行中" in reason
+    assert "Mimiji" in reason and "正在處理錄音" in reason
 
 
 def test_a_failed_local_task_withdraws_the_request(api, fake, system_power):

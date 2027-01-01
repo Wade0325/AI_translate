@@ -22,7 +22,7 @@ class RunMode(Protocol):
     def submit_recover(self, batch_id: str, api_key: str) -> str:
         ...
 
-    def submit_minutes(self, minutes_id: str) -> None:
+    def submit_minutes(self) -> None:
         ...
 
     def revoke(self, task_id: str, terminate: bool = False) -> None:

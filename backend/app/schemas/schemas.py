@@ -1,4 +1,5 @@
 from datetime import datetime
+from enum import StrEnum
 from pydantic import BaseModel, BeforeValidator, Field
 from typing import Annotated, Dict, List, Optional
 from uuid import UUID
@@ -6,7 +7,6 @@ from pydantic import ConfigDict, StrictBool, StrictStr
 
 from app.core import speaker_count as speakers
 from app.core.speaker_count import SpeakerCount
-from app.meetings.items import MinutesStatus
 from app.utils.recorded_at import local_time
 
 FileTime = Annotated[Optional[datetime], BeforeValidator(local_time)]
@@ -555,6 +555,19 @@ class MinutesResponse(BaseModel):
     discussion_points: List[MinutesItemResponse]
 
 
+class MeetingStatus(StrEnum):
+    """一場會議現在的狀態，由伺服器算；畫面照它寫字（``frontend/src/pages/MeetingPage.jsx``）。"""
+    TRANSCRIBING = "transcribing"
+    TRANSCRIPTION_FAILED = "transcription_failed"
+    WAITING_FOR_FILES = "waiting_for_files"
+    WAITING = "waiting"
+    LANGUAGE_MODEL_NOT_OPEN = "language_model_not_open"
+    ORGANIZING = "organizing"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+
+
 class MeetingFileResponse(BaseModel):
     """會議的一個檔案。"""
     task_uuid: UUID
@@ -567,7 +580,7 @@ class MeetingResponse(BaseModel):
     title: str
     held_at: datetime
     duration_seconds: Optional[float] = None
-    status: MinutesStatus
+    status: MeetingStatus
     error_code: Optional[str] = None
     files: List[MeetingFileResponse]
     participants: List[str]

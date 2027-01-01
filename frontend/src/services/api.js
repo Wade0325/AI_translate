@@ -40,8 +40,9 @@
  *   discussion_points: MinutesItem[] }} Minutes
  * @typedef {{ task_uuid: string, audio_available: boolean }} MeetingFile
  * @typedef {{ id: string, title: string, held_at: string, duration_seconds: number | null,
- *   status: 'waiting' | 'organizing' | 'completed' | 'failed' | 'language_model_not_open', error_code: string | null,
- *   files: MeetingFile[], participants: string[], minutes: Minutes | null }} Meeting
+ *   status: 'transcribing' | 'transcription_failed' | 'waiting_for_files' | 'waiting' | 'language_model_not_open'
+ *     | 'organizing' | 'failed' | 'cancelled' | 'completed',
+ *   error_code: string | null, files: MeetingFile[], participants: string[], minutes: Minutes | null }} Meeting
  */
 
 /**
@@ -423,6 +424,13 @@ export const api = {
      */
     organize(meetingId) {
       return request(`/meetings/${encodeURIComponent(meetingId)}/organize`, { method: 'POST' });
+    },
+    /**
+     * @param {string} meetingId
+     * @returns {Promise<Meeting>}
+     */
+    cancel(meetingId) {
+      return request(`/meetings/${encodeURIComponent(meetingId)}/cancel`, { method: 'POST' });
     },
   },
   localData: {

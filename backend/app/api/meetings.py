@@ -7,16 +7,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import language_model
+from app.core.task_status import TaskStatus
 from app.core.upload_formats import UPLOAD_FORMATS
 from app.database.models import Meeting, TranscriptionLog
 from app.database.session import get_db
-from app.meetings import organizer, view
+from app.meetings import organizer, schedule, view
 from app.repositories.meeting_repository import MeetingRepository
 from app.repositories.transcript_segment_repository import TranscriptSegmentRepository
 from app.repositories.transcription_log_repository import TranscriptionLogRepository
 from app.schemas.schemas import MeetingRequest, MeetingResponse
-from app.services import correctability
-from app.services.correctability import Uncorrectable
+from app.services.correctability import with_translation
 
 
 def _require_language_model() -> None:
@@ -35,29 +35,21 @@ def meetings_enabled():
     return {"enabled": language_model.current() is not None}
 
 
-_CANNOT_BE_A_MEETING = {
-    Uncorrectable.NOT_COMPLETED: "這個檔案還沒轉錄好，轉好之後才能加成會議",
-    Uncorrectable.WITH_TRANSLATION: "轉錄並翻譯的檔案不能加成會議",
-    Uncorrectable.NO_SEGMENTS: "這個檔案是舊版轉錄的，沒有可以引用的片段，不能加成會議；重新轉錄之後就可以",
-}
-
-
 @router.post("", response_model=MeetingResponse)
 def add_meeting(request: MeetingRequest, db: Session = Depends(get_db)):
-    """把轉好的檔案加成會議，開始整理；已經是會議的，回原本的那一場。"""
+    """把檔案加成會議，轉好之後自動整理；還在排隊或轉錄中的也可以。已經是會議的，回原本的那一場。"""
     log = TranscriptionLogRepository().get(db, request.task_uuid)
     if log is None:
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
-    has_segments = bool(TranscriptSegmentRepository.tasks_with_segments(db, [log.task_uuid]))
-    blocker = correctability.reason(log, has_segments=has_segments)
-    if blocker is not None:
-        raise HTTPException(status_code=409, detail=_CANNOT_BE_A_MEETING[blocker])
-    created = MeetingRepository.create(db, request.task_uuid, _title(log), _held_at(log))
-    if created is None:
+    meeting_id = MeetingRepository.of_task(db, request.task_uuid)
+    if meeting_id is None:
+        reason = _cannot_be_a_meeting(db, log)
+        if reason is not None:
+            raise HTTPException(status_code=409, detail=reason)
+        meeting_id = MeetingRepository.create(db, request.task_uuid, _title(log), _held_at(log))
+    if meeting_id is None:
         raise HTTPException(status_code=404, detail="找不到此任務紀錄")
-    meeting_id, minutes_id = created
-    if minutes_id is not None:
-        organizer.submit(minutes_id)
+    schedule.wake()
     return view.for_meeting(db, _meeting(db, meeting_id))
 
 
@@ -68,12 +60,20 @@ def get_meeting(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
 
 
 @router.post("/{meeting_id}/organize", response_model=MeetingResponse)
-def organize_again(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
-    """再整理一次，另存一版；已經在排隊或整理時不多做。"""
+def organize(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
+    """現在整理：正在轉的檔案轉完就做，按過的先做。已經結束的再整理一次，另存一版；正在整理的不多做。"""
     _meeting(db, meeting_id)
-    minutes_id = MeetingRepository.add_version(db, meeting_id)
-    if minutes_id is not None:
-        organizer.submit(minutes_id)
+    MeetingRepository.request(db, meeting_id)
+    MeetingRepository.add_version(db, meeting_id)
+    schedule.wake()
+    return view.for_meeting(db, _meeting(db, meeting_id))
+
+
+@router.post("/{meeting_id}/cancel", response_model=MeetingResponse)
+def cancel(meeting_id: uuid.UUID, db: Session = Depends(get_db)):
+    """取消還沒整理完的；已經結束的不變。"""
+    _meeting(db, meeting_id)
+    organizer.stop(MeetingRepository.cancel(db, meeting_id))
     return view.for_meeting(db, _meeting(db, meeting_id))
 
 
@@ -82,6 +82,19 @@ def _meeting(db: Session, meeting_id: uuid.UUID) -> Meeting:
     if meeting is None:
         raise HTTPException(status_code=404, detail="找不到這場會議")
     return meeting
+
+
+def _cannot_be_a_meeting(db: Session, log: TranscriptionLog) -> Optional[str]:
+    status = cast(str, log.status)
+    if status == TaskStatus.FAILED:
+        return "這個檔案轉錄失敗，不能加成會議"
+    if status == TaskStatus.CANCELLED:
+        return "這個檔案的轉錄已經取消，不能加成會議"
+    if with_translation(cast(Optional[str], log.source_language), cast(Optional[str], log.target_language)):
+        return "轉錄並翻譯的檔案不能加成會議"
+    if status == TaskStatus.COMPLETED and not TranscriptSegmentRepository.tasks_with_segments(db, [log.task_uuid]):
+        return "這個檔案是舊版轉錄的，沒有可以引用的片段，不能加成會議；重新轉錄之後就可以"
+    return None
 
 
 _EXTENSIONS = {upload_format.extension for upload_format in UPLOAD_FORMATS}

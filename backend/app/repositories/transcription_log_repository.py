@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Any, Iterable, List, Literal, NamedTuple, Optional, Set
+from typing import Collection, Dict, Any, Iterable, List, Literal, NamedTuple, Optional, Set
 from sqlalchemy import ColumnElement, Row, and_, func, null, or_, select, true, union_all, update
 from sqlalchemy.orm import Session
 from app.core.batch_state import IN_PROGRESS, BatchState
@@ -88,6 +88,15 @@ class TranscriptionLogRepository:
     def cancelled_single_tasks(self, db: Session, uploads: Iterable[str]) -> List[SingleTask]:
         return self._single_tasks(db, TranscriptionLog.status == TaskStatus.CANCELLED,
                                   TranscriptionLog.upload_filename.in_(uploads))
+
+    def recorded_uploads(self, db: Session, filenames: Collection[str]) -> Set[str]:
+        name = TranscriptionLog.upload_filename
+        return set(db.scalars(select(name).where(name.in_(filenames))))
+
+    def unfinished_with_models(self, db: Session) -> List[Row]:
+        log = TranscriptionLog
+        return list(db.execute(select(log.task_uuid, log.upload_filename, log.provider, log.model_used)
+                               .where(log.is_batch.isnot(True), log.status.in_(UNFINISHED))))
 
     @staticmethod
     def _single_tasks(db: Session, *conditions: ColumnElement[bool]) -> List[SingleTask]:
