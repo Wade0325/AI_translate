@@ -64,7 +64,8 @@ async function askTwice(page, backend) {
     for (let i = 0; i < 2; i += 1) {
         const before = timesAsked(backend)
         await page.clock.fastForward(5000)
-        await expect.poll(() => timesAsked(backend)).toBeGreaterThan(before)
+        // 快轉時上一次還沒回來的話，下一次要等真的 5 秒
+        await expect.poll(() => timesAsked(backend), { timeout: 10_000 }).toBeGreaterThan(before)
     }
 }
 

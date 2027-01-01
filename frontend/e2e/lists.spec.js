@@ -81,7 +81,9 @@ for (const { name, path, empty } of PAGES_WITH_LIST) {
 
         await closeServer(page)
         for (let i = 0; i < 2; i += 1) {
+            const refused = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/api/v1/tasks'))
             await page.clock.fastForward(5000)
+            await refused
             await expect(notice).toBeVisible()
             await expect(page.getByText('before.wav')).toBeVisible()
             await expect(page.getByText('讀不到清單')).toHaveCount(0)
@@ -103,7 +105,9 @@ test('「已完成」讀到一半斷線、那一次一直沒有回應，連上�
         routes: { ...routes, 'GET /history': () => (hung ? new Promise(() => {}) : routes['GET /history']()) },
     })
     await page.clock.install()
+    const answered = page.waitForResponse('**/api/v1/tasks')
     await page.goto('/history')
+    await answered
     await expect.poll(() => backend.requests.some((r) => r.path === '/history')).toBe(true)
     await closeServer(page)
     await page.clock.fastForward(5000)
