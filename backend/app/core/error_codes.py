@@ -69,6 +69,10 @@ class TaskFailedError(AppError):
         return cls(cause.code, f"{step}: {cause.detail}" if cause.detail else step)
 
 
+class MaybeBilledError(TaskFailedError):
+    pass
+
+
 MAX_DETAIL_CHARS = 500
 
 

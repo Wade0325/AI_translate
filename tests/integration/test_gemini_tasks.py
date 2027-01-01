@@ -3,6 +3,7 @@ import sys
 import threading
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,7 +11,9 @@ from app.core.default_prompt import USER_TEXT_OMITTED, build_user_text_prompt, s
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
 from app.core.version import APP_VERSION
+from app.runtime import run_mode
 from tests.support.fake_genai import FakeGenaiClient, Reply, invalid_argument, unavailable
+from tests.support.run_modes import run_mode_with
 from tests.support.synthetic_audio import VOICED
 from tests.support.task_api import (
     cancel,
@@ -222,6 +225,36 @@ def test_cancelling_a_running_task_stops_it_before_the_generation(
     assert genai.generated == []
     assert genai.stored == {}
     assert history(api, name)["status"] == TaskStatus.CANCELLED
+
+
+def test_closing_while_gemini_processes_the_audio_uploads_nothing_more(
+        api, in_process_run_mode, genai, gemini, monkeypatch):
+    from app.core.config import get_settings
+
+    name = "gemini-closing.wav"
+    monkeypatch.setattr(get_settings(), "transcription_max_duration_seconds", 1)
+    polling = threading.Event()
+
+    def sleep(seconds):
+        polling.set()
+        run_mode.wait(TIMEOUT)
+
+    def close():
+        wait_until(lambda: not in_process_run_mode.is_alive(task_uuid))
+
+    gemini.sleep = sleep
+    genai.processing_polls = 1
+    filename = upload(api, name)
+    with run_mode_with(close=close), api.websocket_connect(f"/api/v1/ws/{name}") as ws:
+        ws.send_json({"filename": filename, "original_filename": name,
+                      "provider": "Google", "model": MODEL, "source_lang": "ja"})
+        task_uuid = ws.receive_json()["task_uuid"]
+        assert polling.wait(TIMEOUT)
+        run_mode.close()
+
+    assert len(genai.display_names) == 1
+    assert genai.stored == {}
+    assert history(api, name)["error_code"] == ErrorCode.INTERRUPTED
 
 
 def test_single_file_is_retried_after_a_transient_error(
@@ -478,3 +511,21 @@ def test_task_fails_only_when_no_chunk_has_any_line(
     assert "Gemini 的回應沒有任何帶時間戳的文字" in end["status_text"]
     assert "Gemini 的回應沒有任何帶時間戳的文字" in history(
         api, "gemini-chunks-empty.wav")["error_message"]
+
+
+@pytest.mark.parametrize("service_tier", ["standard", "flex"])
+def test_a_chunk_gemini_never_answers_is_not_sent_again_whole_or_in_halves(
+        api, in_process_run_mode, genai, three_chunks, monkeypatch, service_tier):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "transcription_max_duration_seconds", 1)
+    name = f"gemini-chunks-no-answer-{service_tier}.wav"
+    genai.replies = [Reply(text="[00:00.50]おはよう。"), httpx.ReadTimeout("The read operation timed out")]
+
+    end = transcribe(api, in_process_run_mode, name, service_tier=service_tier)[-1]
+
+    assert genai.generated == [service_tier] * 2
+    assert (end["status_code"], end["error_code"]) == (TaskStatus.FAILED, ErrorCode.NETWORK)
+    assert end["error_message"].startswith("分段轉錄的第 2 段（")
+    assert end["error_message"].endswith("）：Gemini 一直沒有回應。這一次可能已經計費，所以沒有自動重送")
+    assert history(api, name)["total_tokens"] == 1200

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 
@@ -129,6 +130,9 @@ class FakeGenaiClient:
         self.processing_polls = 0
         self.processing_fails = False
         self.failing: Dict[str, Exception] = {}
+        self.silent: Set[str] = set()
+        self.answer_seconds = 0.0
+        self.waited = 0.0
         self.replies: List[Outcome] = []
         self.generated: List[str] = []
         self.thinking: List[Tuple[str, Optional[str]]] = []
@@ -143,9 +147,18 @@ class FakeGenaiClient:
         self._polls_left: Dict[str, int] = {}
         self._jobs: Dict[str, _Job] = {}
 
-    def _check(self, operation: str) -> None:
+    def _check(self, operation: str, config: Any = None) -> None:
+        if operation in self.silent:
+            self.waited += _time_limit(config)
+            raise httpx.ReadTimeout("The read operation timed out")
+        self.waited += self.answer_seconds
         if operation in self.failing:
             raise self.failing[operation]
+
+
+def _time_limit(config: Any) -> float:
+    options = config.http_options if config else None
+    return options.timeout / 1000 if options and options.timeout else math.inf
 
 
 class _Files:
@@ -169,8 +182,8 @@ class _Files:
         self._client._polls_left[name] = self._client.processing_polls
         return uploaded.model_copy()
 
-    def get(self, *, name: str) -> types.File:
-        self._client._check("files.get")
+    def get(self, *, name: str, config: Optional[types.GetFileConfig] = None) -> types.File:
+        self._client._check("files.get", config)
         stored = self._client.stored[name]
         left = self._client._polls_left[name] - 1
         self._client._polls_left[name] = left
@@ -179,8 +192,8 @@ class _Files:
                             else types.FileState.ACTIVE)
         return stored.model_copy()
 
-    def delete(self, *, name: str) -> None:
-        self._client._check("files.delete")
+    def delete(self, *, name: str, config: Optional[types.DeleteFileConfig] = None) -> None:
+        self._client._check("files.delete", config)
         if self._client.stored.pop(name, None) is None:
             raise _error(errors.ClientError, 404, "NOT_FOUND", f"File {name} not found.")
 
@@ -228,7 +241,8 @@ class _Batches:
         self._client = client
 
     def create(self, *, model: str, src: List[Any], config: Any = None) -> types.BatchJob:
-        self._client._check("batches.create")
+        config = types.CreateBatchJobConfig.model_validate(config or {})
+        self._client._check("batches.create", config)
         requests = [types.InlinedRequest.model_validate(r) for r in src]
         levels = [_thinking_level(model, request.config) for request in requests]
         self._client.thinking.extend((model, level) for level in levels)
@@ -236,12 +250,11 @@ class _Batches:
         name = f"batches/{next(self._client._ids)}"
         job = self._client._jobs[name] = _Job(model, requests)
         self._answer(job, self._client.batch_answered_early)
-        config = types.CreateBatchJobConfig.model_validate(config or {})
         return types.BatchJob(name=name, display_name=config.display_name, model=model,
                               state=types.JobState.JOB_STATE_PENDING)
 
-    def get(self, *, name: str) -> types.BatchJob:
-        self._client._check("batches.get")
+    def get(self, *, name: str, config: Optional[types.GetBatchJobConfig] = None) -> types.BatchJob:
+        self._client._check("batches.get", config)
         states = self._client.batch_states
         job = self._client._jobs[name]
         answer = states[min(job.polls, len(states) - 1)]
