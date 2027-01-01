@@ -110,7 +110,7 @@ static class Launcher
         // python311._pth 只開了隔離模式，沒有關掉使用者的 site-packages。不用 -I：它會連 PYTHON* 環境變數一起忽略，
         // 下面設的 PYTHONIOENCODING 就失效了
         psi.Arguments = string.Format(CultureInfo.InvariantCulture,
-            "-s -m uvicorn main:app --host 127.0.0.1 --port {0}", port);
+            "-s -m uvicorn main:app --no-use-colors --host 127.0.0.1 --port {0}", port);
         psi.WorkingDirectory = backend;
         psi.UseShellExecute = false;
         psi.EnvironmentVariables["APP_MODE"] = "standalone";
