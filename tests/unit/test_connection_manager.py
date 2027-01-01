@@ -1,3 +1,4 @@
+"""只測 WebSocket 的連線；#439 拿掉 WebSocket 時一起刪。"""
 import asyncio
 
 from app.websocket.manager import ConnectionManager

@@ -11,7 +11,7 @@ from app.core.task_status import TaskStatus
 from app.utils.binaries import ffprobe_bin
 from tests.support.fake_provider import FAKE_MODEL
 from tests.support.synthetic_video import synthetic_video, tagged_audio
-from tests.support.task_api import dispatched, file_results, receive_until, task_record
+from tests.support.task_api import file_results, receive_until, run_task, send_task, task_record, until_ended
 from tests.support.waiting import TIMEOUT
 
 LINES = [(0.2, 1.5, 0, "おはよう。")]
@@ -29,12 +29,9 @@ def upload_file(api, path) -> dict:
 
 
 def transcribe(api, db_session, path, **fields):
-    request = {**upload_file(api, path), "original_filename": path.name, "provider": "fake", "model": FAKE_MODEL,
-               "source_lang": "ja", **fields}
-    with api.websocket_connect("/api/v1/ws/recorded-at") as ws:
-        ws.send_json(request)
-        done = receive_until(ws, TaskStatus.COMPLETED)[-1]
-    return task_record(db_session, done["task_uuid"])
+    end = run_task(api, "recorded-at", path.name, **{**upload_file(api, path), **fields})[-1]
+    assert end["status_code"] == TaskStatus.COMPLETED, end
+    return task_record(db_session, end["task_uuid"])
 
 
 def voice_memo(folder):
@@ -61,27 +58,23 @@ def test_a_single_file_records_both_times(api, fake, db_session, tmp_path, make,
 
 
 def test_a_waiting_task_has_both_times_and_keeps_them_when_its_turn_comes(
-        api, fake, db_session, in_process_run_mode, tmp_path):
+        api, fake, db_session, tmp_path):
     fake.script, fake.hold = [LINES, LINES], threading.Event()
-    request = {**upload_file(api, voice_memo(tmp_path)), "original_filename": "voice.m4a", "provider": "fake",
-               "model": FAKE_MODEL, "source_lang": "ja", "file_modified_at": "2025-03-20T08:15:30.250Z"}
 
     def times(status: TaskStatus) -> tuple:
         record = task_record(db_session, waiting)
         assert record.status == status
         return moment(record.recorded_at), moment(record.file_modified_at)
 
-    with api.websocket_connect("/api/v1/ws/uid-ahead") as ahead, \
-            api.websocket_connect("/api/v1/ws/uid-waiting") as ws:
-        ahead.send_json({**request, **upload_file(api, tagged_audio(tmp_path / "ahead.wav", {}))})
-        assert fake.started.wait(TIMEOUT)
-        ws.send_json(request)
-        waiting = dispatched(ws)
-        recorded = (datetime(2025, 3, 14, 2, 0, tzinfo=timezone.utc),
-                    datetime(2025, 3, 20, 8, 15, 30, 250000, tzinfo=timezone.utc))
-        assert times(TaskStatus.QUEUED) == recorded
-        fake.hold.set()
-        receive_until(ws, TaskStatus.COMPLETED)
+    send_task(api, "uid-ahead", "ahead.wav")
+    assert fake.started.wait(TIMEOUT)
+    waiting = send_task(api, "uid-waiting", "voice.m4a", **upload_file(api, voice_memo(tmp_path)),
+                        file_modified_at="2025-03-20T08:15:30.250Z")
+    recorded = (datetime(2025, 3, 14, 2, 0, tzinfo=timezone.utc),
+                datetime(2025, 3, 20, 8, 15, 30, 250000, tzinfo=timezone.utc))
+    assert times(TaskStatus.QUEUED) == recorded
+    fake.hold.set()
+    until_ended(waiting)
 
     assert times(TaskStatus.COMPLETED) == recorded
 

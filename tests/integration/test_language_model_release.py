@@ -12,13 +12,12 @@ from app.core.task_status import TaskStatus
 from app.language_model import LanguageModelNotReleased
 from app.provider.base import DEFAULT_QUEUE
 from app.runtime import run_mode
-from tests.support.fake_provider import CAPABILITIES, FAKE_MODEL
+from tests.support.fake_provider import CAPABILITIES
 from tests.support.synthetic_audio import synthetic_audio
-from tests.support.task_api import dispatched, leftovers, receive_until, task_record, upload
-from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
+from tests.support.task_api import cancel, leftovers, run_task, send_task, task_record, until_ended
+from tests.support.waiting import TIMEOUT
 
 SCRIPT = [[(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]]
-ENDED = (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
 
 SECRET = "王小明說預算改成八十萬"
 
@@ -31,22 +30,10 @@ def loaded(fake_language_model, fake):
     return fake_language_model
 
 
-def submit(ws, filename: str, **fields) -> None:
-    ws.send_json({"filename": filename, "original_filename": filename, "provider": "fake",
-                  "model": FAKE_MODEL, "source_lang": "ja", **fields})
-
-
-def run(api, uid: str, **fields) -> dict:
-    filename = upload(api)
-    with api.websocket_connect(f"/api/v1/ws/{uid}") as ws:
-        submit(ws, filename, **fields)
-        return receive_until(ws, *ENDED)[-1]
-
-
 @pytest.mark.parametrize("device", [None, "cpu"], ids=["default-device", "cpu"])
 def test_a_local_task_starts_once_the_language_model_has_let_go_of_the_card(
         api, fake, loaded, device):
-    end = run(api, f"uid-release-{device}", device=device)
+    end = run_task(api, f"uid-release-{device}", device=device)[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert fake.devices == [device]
@@ -57,7 +44,7 @@ def test_a_local_task_starts_once_the_language_model_has_let_go_of_the_card(
 def test_a_task_in_the_cloud_leaves_the_language_model_alone(api, fake, loaded):
     fake.model_capabilities = replace(CAPABILITIES, queue=DEFAULT_QUEUE)
 
-    end = run(api, "uid-release-cloud")
+    end = run_task(api, "uid-release-cloud")[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert loaded.releases == 0
@@ -71,7 +58,7 @@ def test_a_task_in_the_cloud_leaves_the_language_model_alone(api, fake, loaded):
 def test_nothing_changes_while_meetings_are_off(api, fake, loaded, monkeypatch, setting, value):
     monkeypatch.setattr(get_settings(), setting, value)
 
-    end = run(api, "uid-release-off")
+    end = run_task(api, "uid-release-off")[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert loaded.releases == 0
@@ -83,7 +70,7 @@ def test_a_language_model_that_is_not_open_changes_nothing(
     monkeypatch.setattr(get_settings(), "language_model_url", "http://localhost:8080/v1")
     fake.script = list(SCRIPT)
 
-    end = run(api, "uid-release-not-open")
+    end = run_task(api, "uid-release-not-open")[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert no_real_language_model == [("localhost", 8080)]
@@ -94,7 +81,7 @@ def test_a_language_model_that_is_not_open_changes_nothing(
 def test_a_language_model_that_does_not_let_go_does_not_stop_the_task(api, fake, loaded, app_log):
     loaded.release_error = LanguageModelNotReleased("正在使用中，等了 300 秒")
 
-    end = run(api, "uid-release-kept")
+    end = run_task(api, "uid-release-kept")[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     [line] = [line for line in app_log if "語言模型" in line]
@@ -110,7 +97,7 @@ def test_an_unexpected_error_does_not_stop_the_task_and_its_text_is_not_logged(
 
     monkeypatch.setattr(loaded if breaks == "release" else language_model, breaks, broken)
 
-    end = run(api, "uid-release-broken")
+    end = run_task(api, "uid-release-broken")[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     [line] = [line for line in app_log if "語言模型" in line]
@@ -120,14 +107,11 @@ def test_an_unexpected_error_does_not_stop_the_task_and_its_text_is_not_logged(
 
 def test_a_task_cancelled_while_waiting_for_the_card_never_starts(api, fake, loaded, db_session):
     loaded.hang()
-    filename = upload(api)
-    with api.websocket_connect("/api/v1/ws/uid-release-cancelled") as ws:
-        submit(ws, filename)
-        assert loaded.waiting.wait(TIMEOUT)
-        task_uuid = dispatched(ws)
-        assert task_record(db_session, task_uuid).status == TaskStatus.QUEUED
-        assert cancel_when_dispatched(api, "uid-release-cancelled")["cancelled"]
-        wait_until(lambda: not run_mode.get().is_alive(task_uuid))
+    task_uuid = send_task(api, "uid-release-cancelled")
+    assert loaded.waiting.wait(TIMEOUT)
+    assert task_record(db_session, task_uuid).status == TaskStatus.QUEUED
+    assert cancel(api, task_uuid)["cancelled"]
+    until_ended(task_uuid)
 
     record = task_record(db_session, task_uuid)
     assert (record.status, record.started_at) == (TaskStatus.CANCELLED, None)
@@ -136,12 +120,10 @@ def test_a_task_cancelled_while_waiting_for_the_card_never_starts(api, fake, loa
 
 def test_closing_the_language_model_frees_the_card(api, fake, loaded):
     loaded.hang()
-    filename = upload(api)
-    with api.websocket_connect("/api/v1/ws/uid-release-closed") as ws:
-        submit(ws, filename)
-        assert loaded.waiting.wait(TIMEOUT)
-        loaded.opened = False
-        end = receive_until(ws, *ENDED)[-1]
+    task_uuid = send_task(api, "uid-release-closed")
+    assert loaded.waiting.wait(TIMEOUT)
+    loaded.opened = False
+    end = until_ended(task_uuid)[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert fake.examined == ["顯示卡空出來了"]
@@ -149,15 +131,13 @@ def test_closing_the_language_model_frees_the_card(api, fake, loaded):
 
 def test_waiting_for_the_card_is_not_processing_time(api, fake, loaded, db_session):
     loaded.hold = threading.Event()
-    filename = upload(api)
-    with api.websocket_connect("/api/v1/ws/uid-release-time") as ws:
-        submit(ws, filename)
-        assert loaded.waiting.wait(TIMEOUT)
-        time.sleep(0.5)
-        released_at = time.time()
-        loaded.hold.set()
-        end = receive_until(ws, *ENDED)[-1]
-        since_release = time.time() - released_at
+    task_uuid = send_task(api, "uid-release-time")
+    assert loaded.waiting.wait(TIMEOUT)
+    time.sleep(0.5)
+    released_at = time.time()
+    loaded.hold.set()
+    end = until_ended(task_uuid)[-1]
+    since_release = time.time() - released_at
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert task_record(db_session, end["task_uuid"]).processing_time_seconds <= since_release
@@ -166,15 +146,12 @@ def test_waiting_for_the_card_is_not_processing_time(api, fake, loaded, db_sessi
 def test_closing_the_app_while_waiting_ends_the_task_like_one_still_in_the_queue(
         api, fake, loaded, in_process_run_mode, data_dir, db_session):
     loaded.hang()
-    filename = upload(api)
-    with api.websocket_connect("/api/v1/ws/uid-release-closing") as ws:
-        submit(ws, filename)
-        assert loaded.waiting.wait(TIMEOUT)
-        task_uuid = dispatched(ws)
-        run_mode.close()
-        started = time.monotonic()
-        in_process_run_mode.close(wait=True)
-        waited = time.monotonic() - started
+    task_uuid = send_task(api, "uid-release-closing")
+    assert loaded.waiting.wait(TIMEOUT)
+    run_mode.close()
+    started = time.monotonic()
+    in_process_run_mode.close(wait=True)
+    waited = time.monotonic() - started
 
     record = task_record(db_session, task_uuid)
     assert (record.status, record.error_code) == (TaskStatus.FAILED, ErrorCode.INTERRUPTED)

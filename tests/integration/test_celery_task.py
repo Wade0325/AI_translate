@@ -19,8 +19,7 @@ from tests.support.older_batches import (
     unreadable_older_batch,
 )
 from tests.support.synthetic_audio import synthetic_audio
-from tests.support.task_api import file_results, last_heard, shown
-from tests.support.waiting import cancel_when_dispatched
+from tests.support.task_api import cancel, file_results, last_heard, send_task, shown
 
 LINES = [(0.2, 1.5, 0, "おはよう。"), (2.3, 3.6, 1, "こんにちは。")]
 TERMINAL = {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED}
@@ -264,15 +263,11 @@ def test_cancelling_a_queued_gemini_task_still_terminates_it(
     monkeypatch.setattr(upload, "TEMP_UPLOADS_DIR", uploads)
     queued = QueuedInBroker(redis_run_mode)
     run_mode.use(queued)
-    name = "gemini-queued.wav"
-    uploaded = client.post("/api/v1/upload", files={"file": (name, synthetic_audio(), "audio/wav")})
+    task_uuid = send_task(client, "uid-gemini-queued", provider="Google", model="gemini-4-hydrogen")
 
-    with client.websocket_connect("/api/v1/ws/uid-gemini-queued") as ws:
-        ws.send_json({"filename": uploaded.json()["filename"], "original_filename": name,
-                      "provider": "Google", "model": "gemini-4-hydrogen", "source_lang": "ja"})
-        cancel_when_dispatched(client, "uid-gemini-queued")
+    assert cancel(client, task_uuid)["cancelled"]
 
-    assert [terminate for _, terminate in queued.revoked] == [True]
+    assert queued.revoked == [(task_uuid, True)]
 
 
 def test_revoked_signal_leaves_a_terminated_task_to_its_own_finishing(

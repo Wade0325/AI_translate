@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from app.core.task_status import TaskStatus
 from app.database.models import BatchJob, TranscriptionLog
@@ -51,19 +52,42 @@ def upload(api: TestClient, name: str = "voice.wav", voiced=VOICED,
     return response.json()["filename"]
 
 
-def send_task(api: TestClient, file_uid: str, name: str = "voice.wav", **fields) -> str:
+def post_task(api: TestClient, file_uid: str, name: str = "voice.wav", voiced=VOICED,
+              length: float | None = None, **fields) -> Response:
     if "filename" not in fields:
-        fields["filename"] = upload(api, name)
-    response = api.post("/api/v1/tasks", json={
+        fields["filename"] = upload(api, name, voiced, length)
+    return api.post("/api/v1/tasks", json={
         "file_uid": file_uid, "original_filename": name, "provider": "fake", "model": FAKE_MODEL,
         "source_lang": "ja", **fields})
+
+
+def send_task(api: TestClient, file_uid: str, name: str = "voice.wav", **fields) -> str:
+    response = post_task(api, file_uid, name, **fields)
     assert response.status_code == 200, response.text
     assert response.json()["file_uid"] == file_uid
     return response.json()["task_uuid"]
 
 
-def follow(api: TestClient, file_uid: str, task_uuid: str):
-    return api.websocket_connect(f"/api/v1/ws/{file_uid}/tasks/{task_uuid}")
+def run_task(api: TestClient, file_uid: str, name: str = "voice.wav", **fields) -> list[dict]:
+    return until_ended(send_task(api, file_uid, name, **fields))
+
+
+def until_ended(task_uuid: str) -> list[dict]:
+    """等到任務離開執行模式：那時錄音與暫存檔都收好了，也不會再廣播。"""
+    mode = run_mode.get()
+    wait_until(lambda: mode.is_alive(task_uuid) is False,
+               progress=lambda: f"，任務還沒有結束；已經廣播：{broadcasts_of(task_uuid)}")
+    return broadcasts_of(task_uuid)
+
+
+def broadcasts_of(task_uuid: str) -> list[dict]:
+    return [message for message in run_mode.get().broadcasts() if message["task_uuid"] == task_uuid]
+
+
+def cancel(api: TestClient, task_uuid: str) -> dict:
+    response = api.post(f"/api/v1/tasks/{task_uuid}/cancel")
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def receive_until_text(ws, text: str) -> dict:

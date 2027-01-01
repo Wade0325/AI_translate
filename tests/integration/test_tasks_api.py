@@ -10,8 +10,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.batch import NOT_SUBMITTED
 from app.api.batch import QUEUED_TEXT as BATCH_QUEUED_TEXT
-from app.api.transcription import SUBMISSION_FAILED, SUBMISSION_FAILED_TEXT
+from app.api.transcription import QUEUED_TEXT, SUBMISSION_FAILED, SUBMISSION_FAILED_TEXT
 from app.core.batch_state import BatchState
+from app.core.error_codes import ErrorCode
 from app.core.task_status import UNFINISHED, TaskStatus
 from app.database.models import BatchFile, BatchJob, TranscriptionLog
 from app.database.session import _create_engine
@@ -23,15 +24,18 @@ from app.tasks import batch_core
 from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Fail, Restart
 from tests.support.older_batches import unreadable_older_batch
-from tests.support.run_modes import run_mode_with, unreachable
+from tests.support.run_modes import dispatch_held, run_mode_with, unreachable
 from tests.support.synthetic_audio import synthetic_audio
 from tests.support.task_api import (
+    broadcasts_of,
+    cancel,
     current_tasks,
-    follow,
     leftovers,
+    post_task,
     receive,
     receive_until,
     receive_until_text,
+    run_task,
     send_task,
     stored_segments,
     upload,
@@ -127,11 +131,11 @@ def seen_from_here(task: dict) -> dict:
     return {field: task[field] for field in SAME_AS_BROADCAST}
 
 
-def seen_from_websocket(message: dict) -> dict:
-    return {field: message.get(field) for field in SAME_AS_BROADCAST}
+def last_broadcast(task_uuid: str) -> dict:
+    return {field: broadcasts_of(task_uuid)[-1].get(field) for field in SAME_AS_BROADCAST}
 
 
-def test_a_task_reads_the_same_here_as_on_its_websocket(api, fake):
+def test_a_task_is_listed_as_queued_and_then_with_what_it_last_broadcast(api, fake):
     [first, second] = held(fake, 2)
     fake.reports = ["轉到一半了"]
     fake.notice = "可用的記憶體不夠"
@@ -139,32 +143,25 @@ def test_a_task_reads_the_same_here_as_on_its_websocket(api, fake):
     wait_until(lambda: len(fake.calls) == 1)
     task_uuid = send_task(api, "uid-both", "both.wav")
 
-    with follow(api, "uid-both", task_uuid) as ws:
-        waiting = receive(ws)
-        assert seen_from_here(current_tasks(api)["queued"][0]) == seen_from_websocket(waiting)
+    [waiting] = current_tasks(api)["queued"]
+    assert (waiting["status_text"], waiting["progress_notice"]) == (QUEUED_TEXT, None)
 
-        first.set()
-        running = receive_until_text(ws, fake.reports[-1])
-        assert running["progress_notice"] == fake.notice
-        assert seen_from_here(current_tasks(api)["processing"][0]) == seen_from_websocket(running)
-        second.set()
-
-
-def failed_task(api, fake, file_uid: str) -> tuple[str, dict]:
-    [hold] = held(fake, 1)
-    fake.script = [Fail("模型壞掉了")]
-    task_uuid = send_task(api, file_uid)
-    with follow(api, file_uid, task_uuid) as ws:
-        hold.set()
-        return task_uuid, receive_until(ws, TaskStatus.FAILED)[-1]
+    first.set()
+    wait_until(lambda: [(task["task_uuid"], task["status_text"]) for task in current_tasks(api)["processing"]]
+               == [(task_uuid, fake.reports[-1])])
+    [running] = current_tasks(api)["processing"]
+    assert seen_from_here(running) == last_broadcast(task_uuid)
+    assert running["progress_notice"] == fake.notice
+    second.set()
 
 
 def test_a_failed_task_stays_listed_with_its_reason_until_it_is_dismissed(api, fake):
-    task_uuid, end = failed_task(api, fake, "uid-fails")
+    fake.script = [Fail("模型壞掉了")]
+    task_uuid = run_task(api, "uid-fails")[-1]["task_uuid"]
 
     [failed] = current_tasks(api)["failed"]
     assert (failed["task_uuid"], failed["status_code"]) == (task_uuid, TaskStatus.FAILED)
-    assert seen_from_here(failed) == seen_from_websocket(end)
+    assert seen_from_here(failed) == last_broadcast(task_uuid)
     assert "模型壞掉了" in failed["status_text"]
     assert api.post("/api/v1/tasks/seen").json() == {"seen": 0}
     assert ids(current_tasks(api)["failed"]) == [task_uuid]
@@ -190,32 +187,20 @@ def test_only_failed_tasks_can_be_dismissed(api, fake):
         assert api.post(f"/api/v1/tasks/{unknown}/dismiss").status_code == 404
 
 
-def refusal(api, over: str, **fields) -> dict:
-    request = {"original_filename": "refused.wav", "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
-               **fields}
-    if "filename" not in request:
-        request["filename"] = upload(api)
-    if over == "http":
-        response = api.post("/api/v1/tasks", json={"file_uid": "uid-refused", **request})
-        assert response.status_code == 400
-        answer = response.json()
-        return {"reason": answer.pop("detail"), **answer}
-    with api.websocket_connect("/api/v1/ws/uid-refused") as ws:
-        ws.send_json(request)
-        message = receive(ws)
-    return {"reason": message["status_text"], "error_code": message["error_code"],
-            "error_message": message["error_message"]}
-
-
-@pytest.mark.parametrize("fields", [
-    {"model": "no-such-model"}, {"service_tier": "flex"}, {"api_keys": "a-plaintext-key"},
-    {"filename": "../app.db"}, {"filename": "already-swept-away.wav"},
+@pytest.mark.parametrize("fields, reason, code", [
+    ({"model": "no-such-model"}, "模型 no-such-model 不屬於供應商 fake", ErrorCode.UNSUPPORTED_REQUEST),
+    ({"service_tier": "flex"}, "不支援 Flex", ErrorCode.UNSUPPORTED_REQUEST),
+    ({"api_keys": "a-plaintext-key"}, "請求不能帶明文的 API 金鑰", ErrorCode.UNSUPPORTED_REQUEST),
+    ({"filename": "../app.db"}, "檔案名稱不合法", ErrorCode.UPLOAD_MISSING),
+    ({"filename": "already-swept-away.wav"}, "找不到上傳的檔案", ErrorCode.UPLOAD_MISSING),
 ], ids=["unknown-model", "unsupported-mode", "plaintext-key", "unsafe-filename", "missing-upload"])
-def test_a_refused_file_says_why_and_leaves_nothing_behind(api, fake, data_dir, fields):
-    refused = refusal(api, "http", **fields)
+def test_a_refused_file_says_why_and_leaves_nothing_behind(api, fake, data_dir, fields, reason, code):
+    response = post_task(api, "uid-refused", **fields)
 
-    assert refused == refusal(api, "websocket", **fields)
-    assert refused["reason"]
+    answer = response.json()
+    assert reason in answer["detail"]
+    assert (response.status_code, answer) == (400, {
+        "detail": answer["detail"], "error_code": code, "error_message": answer["detail"]})
     assert current_tasks(api) == NOTHING
     assert api.get("/api/v1/history").json()["total"] == 0
     assert leftovers(data_dir) == []
@@ -224,9 +209,7 @@ def test_a_refused_file_says_why_and_leaves_nothing_behind(api, fake, data_dir, 
 
 def test_a_file_that_cannot_be_handed_over_says_so_and_leaves_nothing_behind(api, fake, data_dir, app_log):
     with run_mode_with(submit_transcription=unreachable):
-        response = api.post("/api/v1/tasks", json={
-            "file_uid": "uid-not-handed-over", "filename": upload(api), "original_filename": "voice.wav",
-            "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"})
+        response = post_task(api, "uid-not-handed-over")
 
     assert (response.status_code, response.json()) == (500, {
         "detail": SUBMISSION_FAILED_TEXT, **SUBMISSION_FAILED.fields()})
@@ -234,12 +217,6 @@ def test_a_file_that_cannot_be_handed_over_says_so_and_leaves_nothing_behind(api
     assert api.get("/api/v1/history").json()["total"] == 0
     assert leftovers(data_dir) == []
     assert "ConnectionError" in "\n".join(app_log)
-
-
-def cancel(api, task_uuid: str) -> dict:
-    response = api.post(f"/api/v1/tasks/{task_uuid}/cancel")
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 def status_of(api, task_uuid: str) -> str:
@@ -371,22 +348,12 @@ def test_a_cancel_that_cannot_be_recorded_changes_nothing(api, fake, test_engine
 
 
 def test_a_task_cancelled_while_it_is_being_handed_over_never_starts(api, fake, data_dir):
-    handing_over, let_go = threading.Event(), threading.Event()
-    submit = run_mode.get().submit_transcription
-
-    def slow(*args) -> None:
-        handing_over.set()
-        let_go.wait(TIMEOUT)
-        submit(*args)
-
-    with run_mode_with(submit_transcription=slow), ThreadPoolExecutor(1) as page:
+    with ThreadPoolExecutor(1) as page, dispatch_held() as (reached, release):
         sending = page.submit(send_task, api, "uid-handing-over")
-        try:
-            assert handing_over.wait(TIMEOUT)
-            [listed] = current_tasks(api)["queued"]
-            assert cancel(api, listed["task_uuid"])["cancelled"] is True
-        finally:
-            let_go.set()
+        assert reached.wait(TIMEOUT)
+        [listed] = current_tasks(api)["queued"]
+        assert cancel(api, listed["task_uuid"])["cancelled"] is True
+        release.set()
         task_uuid = sending.result(TIMEOUT)
 
     assert task_uuid == listed["task_uuid"]

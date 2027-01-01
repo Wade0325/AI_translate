@@ -12,7 +12,7 @@ from app.core.task_status import TaskStatus
 from app.exceptions import TransientError
 from app.tasks import batch_core
 from tests.support.fake_provider import FAKE_MODEL
-from tests.support.task_api import receive_until, upload
+from tests.support.task_api import receive_until, run_task, upload
 from tests.support.waiting import wait_until
 
 BACKEND_DIR = Path(__file__).resolve().parents[2] / "backend"
@@ -84,22 +84,11 @@ def api(api, fake):
     return api
 
 
-def transcribe(api, run_mode, filename: str, original_filename: str) -> dict:
-    with api.websocket_connect("/api/v1/ws/uid-log-file") as ws:
-        ws.send_json({"filename": filename, "original_filename": original_filename,
-                      "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja",
-                      "prompt": PROMPT})
-        end = receive_until(ws, TaskStatus.COMPLETED, TaskStatus.FAILED)[-1]
-    wait_until(lambda: not run_mode.is_alive(end["task_uuid"]))
-    return end
-
-
-def test_completed_task_is_logged_without_the_name_prompt_or_transcript(
-        api, fake, in_process_run_mode, log_file):
+def test_completed_task_is_logged_without_the_name_prompt_or_transcript(api, fake, log_file):
     fake.script = [[(0.2, 1.5, 0, SPOKEN)]]
     filename = upload(api, f"{NAME}.wav")
 
-    end = transcribe(api, in_process_run_mode, filename, f"{NAME}.wav")
+    end = run_task(api, "uid-log-file", f"{NAME}.wav", filename=filename, prompt=PROMPT)[-1]
 
     assert end["status_code"] == TaskStatus.COMPLETED
     assert SPOKEN in end["result"]["transcripts"]["srt"]
@@ -110,12 +99,12 @@ def test_completed_task_is_logged_without_the_name_prompt_or_transcript(
         assert private not in log
 
 
-def test_failed_task_is_logged_without_the_name(api, in_process_run_mode, log_file):
+def test_failed_task_is_logged_without_the_name(api, log_file):
     response = api.post("/api/v1/upload",
                         files={"file": (f"{NAME}.m4a", b"not audio" * 64, "audio/x-m4a")})
     filename = response.json()["filename"]
 
-    end = transcribe(api, in_process_run_mode, filename, f"{NAME}.m4a")
+    end = run_task(api, "uid-log-file", f"{NAME}.m4a", filename=filename, prompt=PROMPT)[-1]
 
     assert end["status_code"] == TaskStatus.FAILED
     log = log_file()

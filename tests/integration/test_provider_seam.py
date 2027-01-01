@@ -6,13 +6,13 @@ import sys
 import textwrap
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import groupby
 from pathlib import Path
 from urllib.parse import unquote
-from uuid import uuid4
 
 import pytest
 import soundfile as sf
@@ -20,12 +20,7 @@ from gevent import GreenletExit
 from starlette.websockets import WebSocketDisconnect
 
 import main
-from app.api.transcription import (
-    QUEUED_TEXT,
-    SUBMISSION_FAILED_TEXT,
-    TASK_GONE,
-    start_transcription_task_sync,
-)
+from app.api.transcription import QUEUED_TEXT, SUBMISSION_FAILED_TEXT
 from app.core.default_prompt import build_prompt, build_user_text_prompt
 from app.core.error_codes import ErrorCode
 from app.core.task_status import TaskStatus
@@ -39,21 +34,26 @@ from tests.support.db_faults import writes_fail
 from tests.support.fake_provider import FAKE_MODEL, Empty, Fail, Listen, ServedAs
 from tests.support import fake_cpu
 from tests.support.fake_torch import RTX_4080, fake_torch
-from tests.support.run_modes import run_mode_with
+from tests.support.run_modes import dispatch_held, run_mode_with, unreachable
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.synthetic_video import stream_types
 from tests.support.task_api import (
-    dispatched,
+    broadcasts_of,
+    cancel,
+    current_tasks,
     download,
     flat_times,
     leftovers,
-    ping,
+    post_task,
     receive,
+    run_task as transcribe,
+    send_task,
     stored_segments,
     task_record,
+    until_ended,
     upload,
 )
-from tests.support.waiting import cancel_when_dispatched, wait_until
+from tests.support.waiting import wait_until
 
 TIMEOUT = 30
 TERMINAL = {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED}
@@ -115,37 +115,6 @@ class FinishingHeld:
         return getattr(self._inner, name)
 
 
-class DispatchHeld:
-    def __init__(self, inner):
-        self._inner = inner
-        self.reached = threading.Event()
-        self.release = threading.Event()
-
-    def submit_transcription(self, task_id, task_params_dict, queue):
-        self.reached.set()
-        self.release.wait(TIMEOUT)
-        self._inner.submit_transcription(task_id, task_params_dict, queue)
-
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-
-
-class DispatchFails:
-    ERROR = "Redis 連不上：redis://:secret-password@localhost:6379"
-
-    def __init__(self, inner):
-        self._inner = inner
-
-    def submit_transcription(self, task_id, task_params_dict, queue):
-        raise ConnectionError(self.ERROR)
-
-    def submit_batch(self, task_params_dict):
-        raise ConnectionError(self.ERROR)
-
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-
-
 class HandedOverWithAnError:
     def __init__(self, inner, started: threading.Event):
         self._inner = inner
@@ -176,60 +145,40 @@ def api(api, run_mode_spy, fake):
     return api
 
 
-def receive_until_terminal(ws) -> list[dict]:
-    messages = []
-    while True:
-        message = receive(ws)
-        messages.append(message)
-        if message["status_code"] in TERMINAL:
-            return messages
+def ends_of(task_uuid: str) -> list[dict]:
+    return [message for message in until_ended(task_uuid) if message["status_code"] in TERMINAL]
 
 
-def submit(ws, filename: str, provider: str = "fake", model: str = FAKE_MODEL,
-           original_filename: str | None = None, **fields):
-    ws.send_json({
-        "filename": filename,
-        "original_filename": original_filename or filename,
-        "provider": provider,
-        "model": model,
-        "source_lang": "ja",
-        **fields,
-    })
+def cancel_by_file(api, file_uid: str) -> dict:
+    """現在的頁面用檔案取消；這個端點由 #439 和 WebSocket 一起拿掉。"""
+    response = api.post(f"/api/v1/transcription/{file_uid}/cancel")
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
-def transcribe(api, file_uid: str, name: str = "voice.wav", voiced=VOICED,
-               length: float | None = None, **fields) -> list[dict]:
-    filename = upload(api, name, voiced, length)
-    with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws:
-        submit(ws, filename, original_filename=name, **fields)
-        return receive_until_terminal(ws)
+def listed_task(api, task_uuid: str) -> dict:
+    now = current_tasks(api)
+    [task] = [task for group in ("processing", "queued", "failed") for task in now[group]
+              if task["task_uuid"] == task_uuid]
+    return task
 
 
 def cancel_after_the_provider_finished(api, fake, file_uid: str) -> dict:
     fake.ignores_cancel = True
     fake.hold = threading.Event()
-    filename = upload(api)
-    with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws:
-        submit(ws, filename)
-        assert fake.started.wait(TIMEOUT)
-        cancel_when_dispatched(api, file_uid)
-        receive_until_terminal(ws)
-        fake.hold.set()
-        return receive_until_terminal(ws)[-1]
+    task_uuid = send_task(api, file_uid)
+    assert fake.started.wait(TIMEOUT)
+    assert cancel(api, task_uuid)["cancelled"] is True
+    fake.hold.set()
+    _, task_end = ends_of(task_uuid)
+    return task_end
 
 
-def task_rejection(api, file_uid: str, filename: str | None = None, **submit_args) -> str:
-    if filename is None:
-        filename = upload(api)
-    with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws:
-        submit(ws, filename, **submit_args)
-        message = receive(ws)
-        with pytest.raises(WebSocketDisconnect) as closed:
-            receive(ws)
-    assert closed.value.code == 1008
-    assert message["status_code"] == TaskStatus.FAILED
-    assert api.post(f"/api/v1/transcription/{file_uid}/cancel").json()["cancelled"] is False
-    return message["status_text"]
+def task_rejection(api, file_uid: str, **fields) -> str:
+    response = post_task(api, file_uid, **fields)
+    assert response.status_code == 400
+    assert cancel_by_file(api, file_uid)["cancelled"] is False
+    return response.json()["detail"]
 
 
 def batch_rejection(api, file_fields: dict | None = None, **fields) -> str:
@@ -316,10 +265,15 @@ class TestSingleFileTask:
         assert len(fake.calls) == 1
 
     def test_status_says_only_what_it_is_doing_from_queued_to_done(self, api, fake):
+        fake.script = list(SCRIPT) * 2
+        fake.hold = threading.Event()
         fake.reports = ["轉錄中 1/2 分鐘", "轉錄中 2/2 分鐘"]
-        messages = transcribe(api, "uid-statuses")
+        send_task(api, "uid-before-statuses")
+        task_uuid = send_task(api, "uid-statuses")
+        queued = listed_task(api, task_uuid)["status_text"]
+        fake.hold.set()
 
-        shown = [text for text, _ in groupby(m["status_text"] for m in messages)]
+        shown = [queued, *(text for text, _ in groupby(m["status_text"] for m in until_ended(task_uuid)))]
         assert shown == ["排隊中", "準備中", "分析靜音中", "轉錄中 1/2 分鐘", "轉錄中 2/2 分鐘", "還原時間中",
                          "整理結果中", "計算費用中", "完成"]
 
@@ -394,15 +348,12 @@ class TestSingleFileTask:
     def test_task_finishing_after_the_startup_sweep_is_recorded_as_completed(
             self, api, fake, settings, monkeypatch):
         fake.hold = threading.Event()
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-swept") as ws:
-            submit(ws, filename)
-            task_uuid = receive(ws)["task_uuid"]
-            assert fake.started.wait(TIMEOUT)
-            run_startup_sweep(settings, monkeypatch)
-            assert api.get(f"/api/v1/history/{task_uuid}").json()["status"] == TaskStatus.FAILED
-            fake.hold.set()
-            end = receive_until_terminal(ws)[-1]
+        task_uuid = send_task(api, "uid-swept")
+        assert fake.started.wait(TIMEOUT)
+        run_startup_sweep(settings, monkeypatch)
+        assert api.get(f"/api/v1/history/{task_uuid}").json()["status"] == TaskStatus.FAILED
+        fake.hold.set()
+        end = until_ended(task_uuid)[-1]
 
         assert end["status_code"] == TaskStatus.COMPLETED
         assert api.get(f"/api/v1/history/{task_uuid}").json()["status"] == TaskStatus.COMPLETED
@@ -427,7 +378,7 @@ class TestSingleFileTask:
         first, last = texts.index("假供應商：上傳中"), texts.index("假供應商：轉錄中")
         assert [m.get("progress_notice") for m in messages[first:last + 1]] == ["其他程式佔用了很多記憶體"] * 2
         others = [m for m in (*messages[:first], *messages[last + 1:])
-                  if m["status_code"] == TaskStatus.PROCESSING and m["status_text"] != QUEUED_TEXT]
+                  if m["status_code"] == TaskStatus.PROCESSING]
         assert others and all(m["progress_notice"] is None for m in others)
         assert messages[-1]["status_code"] == TaskStatus.COMPLETED
         assert "progress_notice" not in messages[-1]
@@ -940,15 +891,11 @@ class TestContinuation:
 
         fake.examine = hold_the_continuation
         fake.script = [Listen(stops_after=15.0)] * 3
-        filename = upload(api, voiced=SPEAKING)
-        with api.websocket_connect("/api/v1/ws/uid-cancel-continuation") as ws:
-            submit(ws, filename)
-            assert resent.wait(TIMEOUT)
-            cancel_when_dispatched(api, "uid-cancel-continuation")
-            endpoint_end = receive_until_terminal(ws)[-1]
-            task_end = receive_until_terminal(ws)[-1]
+        task_uuid = send_task(api, "uid-cancel-continuation", voiced=SPEAKING)
+        assert resent.wait(TIMEOUT)
+        assert cancel(api, task_uuid)["cancelled"] is True
 
-        assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
+        assert codes(ends_of(task_uuid)) == [TaskStatus.CANCELLED] * 2
         assert len(fake.calls) == 2
         assert leftovers(data_dir) == []
 
@@ -1636,9 +1583,7 @@ class TestUploadGoneBeforeSubmit:
     def test_single_file_fails_instead_of_staying_in_progress(self, api, fake):
         fake.script = list(SCRIPT)
         filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-sent-elsewhere") as ws:
-            submit(ws, filename)
-            assert receive_until_terminal(ws)[-1]["status_code"] == TaskStatus.COMPLETED
+        assert transcribe(api, "uid-sent-elsewhere", filename=filename)[-1]["status_code"] == TaskStatus.COMPLETED
 
         reason = task_rejection(api, "uid-upload-gone", filename=filename)
 
@@ -1658,115 +1603,30 @@ class TestStoredProviderName:
         assert TranscriptionLogRepository().get(db_session, task_uuid).provider == "fake"
 
 
-class TestReTranscriptionBeforeTheOldConnectionEnds:
-    PATH = "/api/v1/ws/uid-retranscribe"
-
-    @pytest.fixture(autouse=True)
-    def _script(self, fake):
-        fake.script = list(SCRIPT) * 2
-
-    def test_old_connection_disconnecting_afterwards_keeps_the_new_one(self, api):
-        with ExitStack() as old_connection:
-            old = old_connection.enter_context(api.websocket_connect(self.PATH))
-            submit(old, upload(api))
-            assert receive_until_terminal(old)[-1]["status_code"] == TaskStatus.COMPLETED
-
-            with api.websocket_connect(self.PATH) as ws:
-                old_connection.close()
-                submit(ws, upload(api))
-                assert receive_until_terminal(ws)[-1]["status_code"] == TaskStatus.COMPLETED
-
-    def test_old_connection_failing_afterwards_keeps_the_new_one(self, api):
-        with api.websocket_connect(self.PATH) as old:
-            submit(old, upload(api))
-            assert receive_until_terminal(old)[-1]["status_code"] == TaskStatus.COMPLETED
-
-            with api.websocket_connect(self.PATH) as ws:
-                ping(old)
-                submit(ws, upload(api))
-                assert receive_until_terminal(ws)[-1]["status_code"] == TaskStatus.COMPLETED
-
-
 class TestQueuedAndNotSubmitted:
     def test_task_waiting_for_its_turn_reports_queued_until_it_starts(self, api, fake):
         fake.hold = threading.Event()
         fake.script = list(SCRIPT) * 2
-        ahead_file, waiting_file = upload(api, "a.wav"), upload(api, "b.wav")
+        ahead = send_task(api, "uid-ahead", "a.wav")
+        assert fake.started.wait(TIMEOUT)
+        waiting = send_task(api, "uid-waiting-turn", "b.wav")
+        queued = listed_task(api, waiting)
+        fake.hold.set()
+        assert codes(until_ended(ahead))[-1] == TaskStatus.COMPLETED
+        turn = until_ended(waiting)
 
-        with api.websocket_connect("/api/v1/ws/uid-ahead") as ahead, \
-                api.websocket_connect("/api/v1/ws/uid-waiting-turn") as waiting:
-            submit(ahead, ahead_file)
-            assert fake.started.wait(TIMEOUT)
-            submit(waiting, waiting_file)
-            queued = receive(waiting)
-            fake.hold.set()
-            assert codes(receive_until_terminal(ahead))[-1] == TaskStatus.COMPLETED
-            turn = receive_until_terminal(waiting)
-
-        assert (queued["status_code"], queued["status_text"]) == (TaskStatus.PROCESSING, QUEUED_TEXT)
+        assert (queued["status_code"], queued["status_text"]) == (TaskStatus.QUEUED, QUEUED_TEXT)
         assert turn[0]["status_text"] == "準備中"
         assert codes(turn)[-1] == TaskStatus.COMPLETED
-        assert {m["task_uuid"] for m in [queued, *turn]} == {queued["task_uuid"]}
-
-    def test_queued_reaches_the_page_before_the_task_is_handed_over(self, api, fake):
-        fake.script = list(SCRIPT)
-        held = DispatchHeld(run_mode.get())
-        filename = upload(api)
-        previous = run_mode.use(held)
-        try:
-            with api.websocket_connect("/api/v1/ws/uid-announced") as ws:
-                submit(ws, filename)
-                assert held.reached.wait(TIMEOUT)
-                queued = receive(ws)
-                held.release.set()
-                rest = receive_until_terminal(ws)
-        finally:
-            run_mode.use(previous)
-
-        assert queued["status_text"] == QUEUED_TEXT
-        assert QUEUED_TEXT not in [m["status_text"] for m in rest]
-        assert codes(rest)[-1] == TaskStatus.COMPLETED
-
-    def test_error_while_handing_over_the_task_fails_it_with_a_fixed_message(
-            self, api, data_dir, app_log):
-        failing = DispatchFails(run_mode.get())
-        filename = upload(api)
-        previous = run_mode.use(failing)
-        try:
-            with api.websocket_connect("/api/v1/ws/uid-not-handed-over") as ws:
-                submit(ws, filename)
-                messages = [receive(ws), receive(ws)]
-                with pytest.raises(WebSocketDisconnect) as closed:
-                    receive(ws)
-        finally:
-            run_mode.use(previous)
-
-        queued, failed = messages
-        assert queued["status_text"] == QUEUED_TEXT
-        assert (failed["status_code"], failed["status_text"]) == (
-            TaskStatus.FAILED, SUBMISSION_FAILED_TEXT)
-        assert (failed["error_code"], failed["error_message"]) == (ErrorCode.SUBMIT_FAILED, None)
-        assert closed.value.code == 1011
-        assert in_history(api, filename) == []
-        assert leftovers(data_dir) == []
-        cancel = api.post("/api/v1/transcription/uid-not-handed-over/cancel").json()
-        assert cancel["reason"] == "not-started"
-        assert "ConnectionError" in "\n".join(app_log)
 
     def test_task_whose_record_cannot_be_written_is_not_handed_over(
             self, api, fake, data_dir, test_engine, app_log):
         filename = upload(api)
         with writes_fail(test_engine, "transcription_logs", "INSERT"):
-            with api.websocket_connect("/api/v1/ws/uid-no-record") as ws:
-                submit(ws, filename)
-                messages = [receive(ws), receive(ws)]
-                with pytest.raises(WebSocketDisconnect):
-                    receive(ws)
+            response = post_task(api, "uid-no-record", "no-record.wav", filename=filename)
 
-        queued, failed = messages
-        assert queued["status_text"] == QUEUED_TEXT
-        assert (failed["status_code"], failed["status_text"]) == (TaskStatus.FAILED, SUBMISSION_FAILED_TEXT)
-        assert in_history(api, filename) == []
+        assert (response.status_code, response.json()["detail"]) == (500, SUBMISSION_FAILED_TEXT)
+        assert in_history(api, "no-record.wav") == []
         assert fake.calls == []
         assert leftovers(data_dir) == []
         assert "database or disk is full" in "\n".join(app_log)
@@ -1775,54 +1635,44 @@ class TestQueuedAndNotSubmitted:
             self, api, fake, data_dir):
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        filename = upload(api)
         previous = run_mode.use(HandedOverWithAnError(run_mode.get(), fake.started))
         try:
-            with api.websocket_connect("/api/v1/ws/uid-delivered") as ws:
-                submit(ws, filename)
-                receive(ws)
-                assert fake.started.wait(TIMEOUT)
-                assert receive_until_terminal(ws)[-1]["status_text"] == SUBMISSION_FAILED_TEXT
+            response = post_task(api, "uid-delivered", "delivered.wav")
         finally:
             run_mode.use(previous)
+        assert (response.status_code, response.json()["detail"]) == (500, SUBMISSION_FAILED_TEXT)
+        assert fake.started.is_set()
 
-        assert [task["status"] for task in in_history(api, filename)] == [TaskStatus.PROCESSING]
+        [task] = in_history(api, "delivered.wav")
+        assert task["status"] == TaskStatus.PROCESSING
         fake.hold.set()
-        wait_until(lambda: [task["status"] for task in in_history(api, filename)] == [TaskStatus.COMPLETED])
-        [task] = in_history(api, filename)
+        assert until_ended(task["task_uuid"])[-1]["status_code"] == TaskStatus.COMPLETED
+        assert [task["status"] for task in in_history(api, "delivered.wav")] == [TaskStatus.COMPLETED]
         assert api.get(f"/api/v1/transcripts/{task['task_uuid']}/audio").content == synthetic_audio()
 
     def test_malformed_request_fails_without_dispatching(self, api, fake):
-        with api.websocket_connect("/api/v1/ws/uid-malformed") as ws:
-            ws.send_json({"filename": "a.wav"})
-            message = receive(ws)
-            with pytest.raises(WebSocketDisconnect) as closed:
-                receive(ws)
+        response = api.post("/api/v1/tasks", json={
+            "file_uid": "uid-malformed", "filename": upload(api), "original_filename": "malformed.wav"})
 
-        assert (message["status_code"], message["status_text"]) == (
-            TaskStatus.FAILED, SUBMISSION_FAILED_TEXT)
-        assert closed.value.code == 1011
+        assert response.status_code == 422
+        assert in_history(api, "malformed.wav") == []
         assert fake.calls == []
 
     def test_batch_not_handed_over_fails_every_file_and_leaves_no_upload(
             self, api, fake, data_dir):
         fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
-        failing = DispatchFails(run_mode.get())
         files = [upload(api, "a.wav"), upload(api, "b.wav")]
-        previous = run_mode.use(failing)
-        try:
-            with api.websocket_connect("/api/v1/batch/ws/batch-not-handed-over") as ws:
-                ws.send_json({
-                    "files": [{"filename": f, "original_filename": f, "file_uid": f} for f in files],
-                    "provider": "fake",
-                    "model": FAKE_MODEL,
-                    "source_lang": "ja",
-                })
-                message = receive(ws)
-                with pytest.raises(WebSocketDisconnect) as closed:
-                    receive(ws)
-        finally:
-            run_mode.use(previous)
+        with run_mode_with(submit_batch=unreachable), \
+                api.websocket_connect("/api/v1/batch/ws/batch-not-handed-over") as ws:
+            ws.send_json({
+                "files": [{"filename": f, "original_filename": f, "file_uid": f} for f in files],
+                "provider": "fake",
+                "model": FAKE_MODEL,
+                "source_lang": "ja",
+            })
+            message = receive(ws)
+            with pytest.raises(WebSocketDisconnect) as closed:
+                receive(ws)
 
         assert message == {"client_id": "batch-not-handed-over", "status_code": TaskStatus.FAILED,
                            "status_text": SUBMISSION_FAILED_TEXT,
@@ -1850,26 +1700,18 @@ class TestQueuedTasksAreRecorded:
         fake.hold = threading.Event()
         fake.script = list(SCRIPT) * 3
         names = ["in-order-1.wav", "in-order-2.wav", "in-order-3.wav"]
-        with ExitStack() as connections:
-            cards = []
-            for name in names:
-                ws = connections.enter_context(api.websocket_connect(f"/api/v1/ws/uid-{name}"))
-                submit(ws, upload(api, name), original_filename=name)
-                dispatched(ws)
-                cards.append(ws)
-            assert fake.started.wait(TIMEOUT)
+        sent = [send_task(api, f"uid-{name}", name) for name in names]
+        assert fake.started.wait(TIMEOUT)
 
-            assert [(task["original_filename"], task["status"]) for task in in_history(api, "in-order-")] == [
-                (names[0], TaskStatus.PROCESSING), (names[1], TaskStatus.QUEUED), (names[2], TaskStatus.QUEUED)]
+        assert [(task["original_filename"], task["status"]) for task in in_history(api, "in-order-")] == [
+            (names[0], TaskStatus.PROCESSING), (names[1], TaskStatus.QUEUED), (names[2], TaskStatus.QUEUED)]
 
-            fake.hold.set()
-            ends = [receive_until_terminal(ws)[-1] for ws in cards]
-
-        assert codes(ends) == [TaskStatus.COMPLETED] * 3
+        fake.hold.set()
+        assert codes([until_ended(task_uuid)[-1] for task_uuid in sent]) == [TaskStatus.COMPLETED] * 3
         listed = in_history(api, "in-order-")
         assert [(task["original_filename"], task["status"]) for task in listed] == [
             (name, TaskStatus.COMPLETED) for name in names]
-        assert [task["task_uuid"] for task in listed] == [end["task_uuid"] for end in ends]
+        assert [task["task_uuid"] for task in listed] == sent
 
     def test_the_order_is_kept_when_the_clock_does_not_tick_between_submissions(
             self, api, fake, monkeypatch):
@@ -1878,90 +1720,60 @@ class TestQueuedTasksAreRecorded:
         fake.script = list(SCRIPT) * 3
         names = ["same-tick-1.wav", "same-tick-2.wav", "same-tick-3.wav"]
         for name in names:
-            with api.websocket_connect(f"/api/v1/ws/uid-{name}") as ws:
-                submit(ws, upload(api, name), original_filename=name)
-                dispatched(ws)
+            send_task(api, f"uid-{name}", name)
 
         listed = in_history(api, "same-tick-")
         assert [task["original_filename"] for task in listed] == names
         sent_at = [task["request_timestamp"] for task in listed]
         assert sent_at == sorted(set(sent_at))
 
-    def test_a_page_that_is_slow_to_receive_does_not_hold_up_other_submissions(self, api, fake):
-        fake.script = list(SCRIPT) * 2
-        reached, received = threading.Event(), threading.Event()
-
-        def slow_page() -> None:
-            reached.set()
-            received.wait(TIMEOUT)
-
-        request = json.dumps({"filename": upload(api, "slow-page.wav"), "original_filename": "slow-page.wav",
-                              "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"})
-        slow = threading.Thread(target=start_transcription_task_sync,
-                                args=(request, "uid-slow-page", str(uuid4()), slow_page))
-        slow.start()
-        try:
-            assert reached.wait(TIMEOUT)
-            assert transcribe(api, "uid-not-held-up")[-1]["status_code"] == TaskStatus.COMPLETED
-            assert in_history(api, "slow-page.wav") == []
-        finally:
-            received.set()
-            slow.join(TIMEOUT)
-        wait_until(lambda: [task["status"] for task in in_history(api, "slow-page.wav")] == [TaskStatus.COMPLETED])
-
     @pytest.fixture
     def behind_a_running_task(self, api, fake):
         fake.hold = threading.Event()
         fake.script = list(SCRIPT) * 2
-        with api.websocket_connect("/api/v1/ws/uid-in-front") as ws:
-            submit(ws, upload(api, "in-front.wav"))
-            assert fake.started.wait(TIMEOUT)
+        in_front = send_task(api, "uid-in-front", "in-front.wav")
+        assert fake.started.wait(TIMEOUT)
 
-            def finish() -> None:
-                fake.hold.set()
-                assert receive_until_terminal(ws)[-1]["status_code"] == TaskStatus.COMPLETED
+        def finish() -> None:
+            fake.hold.set()
+            assert until_ended(in_front)[-1]["status_code"] == TaskStatus.COMPLETED
 
-            yield finish
+        return finish
 
     def test_the_processing_time_does_not_include_the_wait(self, api, db_session, behind_a_running_task):
-        with api.websocket_connect("/api/v1/ws/uid-waited") as ws:
-            submit(ws, upload(api, "waited.wav"))
-            dispatched(ws)
-            time.sleep(0.5)
-            behind_a_running_task()
-            end = receive_until_terminal(ws)[-1]
+        task_uuid = send_task(api, "uid-waited", "waited.wav")
+        time.sleep(0.5)
+        behind_a_running_task()
+        until_ended(task_uuid)
 
-        record = task_record(db_session, end["task_uuid"])
+        record = task_record(db_session, task_uuid)
         since_sent = (record.completed_at - record.request_timestamp).total_seconds()
         assert 0 < record.processing_time_seconds < since_sent - 0.4
 
     def test_cancelling_in_the_queue_is_recorded_at_once(self, api, fake, behind_a_running_task):
-        with api.websocket_connect("/api/v1/ws/uid-cancel-at-once") as ws:
-            submit(ws, upload(api, "cancel-at-once.wav"), original_filename="cancel-at-once.wav")
-            reachable = run_mode.use(RevokesLost(run_mode.get()))
-            try:
-                cancel_when_dispatched(api, "uid-cancel-at-once")
-                [task] = in_history(api, "cancel-at-once.wav")
-            finally:
-                run_mode.use(reachable)
-            assert (task["status"], task["error_message"]) == (TaskStatus.CANCELLED, "使用者取消任務")
-            assert task["completed_at"] is not None
-            behind_a_running_task()
+        task_uuid = send_task(api, "uid-cancel-at-once", "cancel-at-once.wav")
+        reachable = run_mode.use(RevokesLost(run_mode.get()))
+        try:
+            assert cancel(api, task_uuid)["cancelled"] is True
+            [task] = in_history(api, "cancel-at-once.wav")
+        finally:
+            run_mode.use(reachable)
+        assert (task["status"], task["error_message"]) == (TaskStatus.CANCELLED, "使用者取消任務")
+        assert task["completed_at"] is not None
+        behind_a_running_task()
 
     def test_a_cancelled_task_does_not_start_even_when_it_cannot_see_the_cancel(
             self, api, fake, data_dir, behind_a_running_task):
-        with api.websocket_connect("/api/v1/ws/uid-cancel-unseen") as ws:
-            submit(ws, upload(api, "cancel-unseen.wav"), original_filename="cancel-unseen.wav")
-            seen = run_mode.use(CancelFlagUnreadable(RevokesLost(run_mode.get())))
-            try:
-                cancel_when_dispatched(api, "uid-cancel-unseen")
-                receive_until_terminal(ws)
-                behind_a_running_task()
-                own = receive_until_terminal(ws)
-            finally:
-                run_mode.use(seen)
+        task_uuid = send_task(api, "uid-cancel-unseen", "cancel-unseen.wav")
+        seen = run_mode.use(CancelFlagUnreadable(RevokesLost(run_mode.get())))
+        try:
+            assert cancel(api, task_uuid)["cancelled"] is True
+            behind_a_running_task()
+            messages = until_ended(task_uuid)
+        finally:
+            run_mode.use(seen)
 
-        assert codes(own) == [TaskStatus.CANCELLED]
+        assert codes(messages) == [TaskStatus.CANCELLED] * 2
         assert len(fake.calls) == 1
         [task] = in_history(api, "cancel-unseen.wav")
         assert task["status"] == TaskStatus.CANCELLED
@@ -1974,21 +1786,17 @@ class TestQueuedTasksAreRecorded:
         delivered.set()
         previous = run_mode.use(HandedOverWithAnError(run_mode.get(), delivered))
         try:
-            with api.websocket_connect("/api/v1/ws/uid-withdrawn") as ws:
-                submit(ws, upload(api, "withdrawn.wav"), original_filename="withdrawn.wav")
-                assert receive_until_terminal(ws)[-1]["status_text"] == SUBMISSION_FAILED_TEXT
+            response = post_task(api, "uid-withdrawn", "withdrawn.wav")
         finally:
             run_mode.use(previous)
+        assert (response.status_code, response.json()["detail"]) == (500, SUBMISSION_FAILED_TEXT)
         assert in_history(api, "withdrawn.wav") == []
 
-        with api.websocket_connect("/api/v1/ws/uid-withdrawn") as ws:
-            submit(ws, upload(api, "withdrawn.wav"), original_filename="withdrawn.wav")
-            dispatched(ws)
-            behind_a_running_task()
-            end = receive_until_terminal(ws)[-1]
+        task_uuid = send_task(api, "uid-withdrawn", "withdrawn.wav")
+        behind_a_running_task()
 
-        assert end["status_code"] == TaskStatus.COMPLETED
-        assert [task["task_uuid"] for task in in_history(api, "withdrawn.wav")] == [end["task_uuid"]]
+        assert until_ended(task_uuid)[-1]["status_code"] == TaskStatus.COMPLETED
+        assert [task["task_uuid"] for task in in_history(api, "withdrawn.wav")] == [task_uuid]
         assert len(fake.calls) == 2
         assert leftovers(data_dir) == []
 
@@ -1996,123 +1804,21 @@ class TestQueuedTasksAreRecorded:
     def test_a_record_deleted_while_its_task_still_waits_is_not_written_again(
             self, api, fake, data_dir, behind_a_running_task, flag_seen):
         name = f"deleted-{flag_seen}.wav"
-        with api.websocket_connect("/api/v1/ws/uid-deleted") as ws:
-            submit(ws, upload(api, name), original_filename=name)
-            unreachable = RevokesLost(run_mode.get())
-            previous = run_mode.use(unreachable if flag_seen else CancelFlagUnreadable(unreachable))
-            try:
-                cancel_when_dispatched(api, "uid-deleted")
-                receive_until_terminal(ws)
-                [task] = in_history(api, name)
-                assert api.delete(f"/api/v1/history/{task['task_uuid']}").status_code == 200
-                behind_a_running_task()
-                transcribe(api, "uid-after-deleted")
-            finally:
-                run_mode.use(previous)
+        task_uuid = send_task(api, "uid-deleted", name)
+        revokes_lost = RevokesLost(run_mode.get())
+        previous = run_mode.use(revokes_lost if flag_seen else CancelFlagUnreadable(revokes_lost))
+        try:
+            assert cancel(api, task_uuid)["cancelled"] is True
+            assert api.delete(f"/api/v1/history/{task_uuid}").status_code == 200
+            behind_a_running_task()
+            transcribe(api, "uid-after-deleted")
+        finally:
+            run_mode.use(previous)
 
         assert len(fake.calls) == 2
         assert in_history(api, name) == []
         assert leftovers(data_dir) == []
-        assert not [name for name in retained_files(data_dir) if name.startswith(task["task_uuid"])]
-
-
-def reattach(api, file_uid: str, task_uuid: str):
-    return api.websocket_connect(f"/api/v1/ws/{file_uid}/tasks/{task_uuid}")
-
-
-class TestReattachAfterTheConnectionDrops:
-    @pytest.fixture(autouse=True)
-    def _script(self, fake):
-        fake.script = list(SCRIPT) * 2
-
-    @pytest.mark.parametrize("step", [None, Fail("模型壞掉了")], ids=["completed", "failed"])
-    def test_task_that_ended_while_disconnected_is_reported_as_it_was_announced(
-            self, api, fake, step):
-        if step is not None:
-            fake.script = [step]
-        announced = transcribe(api, "uid-ended-offline")[-1]
-
-        with reattach(api, "uid-ended-offline", announced["task_uuid"]) as ws:
-            assert receive(ws) == announced
-
-    def test_cancelled_task_is_reported_as_cancelled(self, api, fake):
-        fake.hold = threading.Event()
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-cancelled-offline") as ws:
-            submit(ws, filename)
-            task_uuid = receive(ws)["task_uuid"]
-            assert fake.started.wait(TIMEOUT)
-        cancel_when_dispatched(api, "uid-cancelled-offline")
-
-        with reattach(api, "uid-cancelled-offline", task_uuid) as ws:
-            state = receive(ws)
-        assert (state["status_code"], state["status_text"]) == (TaskStatus.CANCELLED, "已取消")
-
-    def test_running_task_keeps_reporting_to_the_new_connection(self, api, fake):
-        fake.hold = threading.Event()
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-running-offline") as ws:
-            submit(ws, filename)
-            task_uuid = receive(ws)["task_uuid"]
-            assert fake.started.wait(TIMEOUT)
-
-        with reattach(api, "uid-running-offline", task_uuid) as ws:
-            state = receive(ws)
-            fake.hold.set()
-            rest = receive_until_terminal(ws)
-
-        assert (state["status_code"], state["status_text"]) == (TaskStatus.PROCESSING, "處理中")
-        assert codes(rest)[-1] == TaskStatus.COMPLETED
-        assert {m["task_uuid"] for m in [state, *rest]} == {task_uuid}
-
-    def test_queued_task_reports_queued_then_its_turn(self, api, fake):
-        fake.hold = threading.Event()
-        ahead_file, waiting_file = upload(api, "a.wav"), upload(api, "b.wav")
-        with api.websocket_connect("/api/v1/ws/uid-ahead-offline") as ahead:
-            submit(ahead, ahead_file)
-            assert fake.started.wait(TIMEOUT)
-            with api.websocket_connect("/api/v1/ws/uid-queued-offline") as waiting:
-                submit(waiting, waiting_file)
-                task_uuid = receive(waiting)["task_uuid"]
-
-            with reattach(api, "uid-queued-offline", task_uuid) as ws:
-                state = receive(ws)
-                fake.hold.set()
-                turn = receive_until_terminal(ws)
-            receive_until_terminal(ahead)
-
-        assert (state["status_code"], state["status_text"]) == (TaskStatus.PROCESSING, QUEUED_TEXT)
-        assert codes(turn)[-1] == TaskStatus.COMPLETED
-        assert {m["task_uuid"] for m in turn} == {task_uuid}
-
-    def test_task_unknown_to_the_server_is_reported_as_interrupted(self, api):
-        task_uuid = "4f6c1b0e-6d1a-4a8e-9a43-3f0a2f1d7c55"
-        with reattach(api, "uid-unknown", task_uuid) as ws:
-            state = receive(ws)
-
-        assert state == {
-            "client_id": "uid-unknown", "file_uid": "uid-unknown", "task_uuid": task_uuid,
-            "status_code": TaskStatus.FAILED, "status_text": f"任務失敗: {TASK_GONE.detail}",
-            "error_code": ErrorCode.INTERRUPTED, "error_message": TASK_GONE.detail,
-        }
-
-    @pytest.mark.parametrize("swept", [True, False], ids=["after-startup-sweep", "record-left-processing"])
-    def test_task_lost_in_a_restart_is_reported_as_interrupted(self, api, fake, settings, monkeypatch, swept):
-        fake.hold = threading.Event()
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-restarted") as ws:
-            submit(ws, filename)
-            task_uuid = receive(ws)["task_uuid"]
-            assert fake.started.wait(TIMEOUT)
-        with run_mode_with(is_alive=lambda task_id: False):
-            if swept:
-                run_startup_sweep(settings, monkeypatch)
-            with reattach(api, "uid-restarted", task_uuid) as ws:
-                state = receive(ws)
-        fake.hold.set()
-
-        assert (state["status_code"], state["error_code"]) == (TaskStatus.FAILED, ErrorCode.INTERRUPTED)
-        assert state["task_uuid"] == task_uuid
+        assert not [name for name in retained_files(data_dir) if name.startswith(task_uuid)]
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -2530,21 +2236,16 @@ def test_a_local_task_on_the_cpu_records_the_cpu(api, local_fake, db_session, mo
 def test_a_task_cancelled_in_the_queue_records_no_environment(api, fake, db_session):
     fake.hold = threading.Event()
     fake.script = list(SCRIPT)
-    running_file, queued_file = upload(api, "a.wav"), upload(api, "b.wav")
+    running = send_task(api, "uid-running-environment", "a.wav")
+    assert fake.started.wait(TIMEOUT)
+    queued = send_task(api, "uid-queued-environment", "b.wav")
+    assert cancel(api, queued)["cancelled"] is True
+    fake.hold.set()
+    until_ended(running)
 
-    with api.websocket_connect("/api/v1/ws/uid-running-environment") as running, \
-            api.websocket_connect("/api/v1/ws/uid-queued-environment") as queued:
-        submit(running, running_file)
-        assert fake.started.wait(TIMEOUT)
-        submit(queued, queued_file)
-        cancel_when_dispatched(api, "uid-queued-environment")
-        queued_end = receive_until_terminal(queued)[-1]
-        fake.hold.set()
-        running_end = receive_until_terminal(running)[-1]
-
-    assert queued_end["status_code"] == TaskStatus.CANCELLED
-    assert started_fields(db_session, queued_end["task_uuid"]) == (None, None, None)
-    environment, prompt, _ = started_fields(db_session, running_end["task_uuid"])
+    assert until_ended(queued)[-1]["status_code"] == TaskStatus.CANCELLED
+    assert started_fields(db_session, queued) == (None, None, None)
+    environment, prompt, _ = started_fields(db_session, running)
     assert environment["model"] == FAKE_MODEL
     assert prompt == fake.prompts[0]
 
@@ -2571,17 +2272,15 @@ FRONTEND_CANCEL_RESPONSE_READER = REPO_ROOT / "frontend" / "src" / "utils" / "ca
 
 def cancel_while_finishing(api, file_uid: str) -> tuple[dict, list[dict]]:
     held = FinishingHeld(run_mode.get())
-    filename = upload(api)
-    with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws:
-        previous = run_mode.use(held)
-        try:
-            submit(ws, filename)
-            assert held.reached.wait(TIMEOUT)
-            response = api.post(f"/api/v1/transcription/{file_uid}/cancel").json()
-            held.release.set()
-            return response, receive_until_terminal(ws)
-        finally:
-            run_mode.use(previous)
+    previous = run_mode.use(held)
+    try:
+        task_uuid = send_task(api, file_uid)
+        assert held.reached.wait(TIMEOUT)
+        response = cancel_by_file(api, file_uid)
+        held.release.set()
+        return response, until_ended(task_uuid)
+    finally:
+        run_mode.use(previous)
 
 
 class TestCancel:
@@ -2592,34 +2291,29 @@ class TestCancel:
         fake.model_capabilities = replace(fake.model_capabilities, can_terminate=terminate)
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        running_file, queued_file = upload(api, "a.wav"), upload(api, "b.wav")
+        running = send_task(api, running_uid, "a.wav")
+        assert fake.started.wait(TIMEOUT)
+        queued = send_task(api, queued_uid, "b.wav")
 
-        with api.websocket_connect(f"/api/v1/ws/{running_uid}") as running, \
-                api.websocket_connect(f"/api/v1/ws/{queued_uid}") as queued:
-            submit(running, running_file)
-            assert fake.started.wait(TIMEOUT)
-            submit(queued, queued_file)
+        assert cancel(api, queued)["cancelled"] is True
+        queued_messages = until_ended(queued)
+        assert codes(queued_messages) == [TaskStatus.CANCELLED]
 
-            cancel_when_dispatched(api, queued_uid)
-            queued_end = receive_until_terminal(queued)[-1]
-            assert queued_end["status_code"] == TaskStatus.CANCELLED
-
-            cancel_when_dispatched(api, running_uid)
-            endpoint_end = receive_until_terminal(running)[-1]
-            task_end = receive_until_terminal(running)[-1]
-            assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
-            assert {m["status_text"] for m in (queued_end, endpoint_end, task_end)} == {"已取消"}
-            assert fake.cancelled == 1
+        assert cancel(api, running)["cancelled"] is True
+        running_ends = ends_of(running)
+        assert codes(running_ends) == [TaskStatus.CANCELLED] * 2
+        assert {m["status_text"] for m in (*queued_messages, *running_ends)} == {"已取消"}
+        assert fake.cancelled == 1
 
         queued_revoke, running_revoke = run_mode_spy.revoked
         assert queued_revoke[1] is terminate
         assert running_revoke[1] is terminate
 
         assert len(fake.calls) == 1
-        running_log = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
+        running_log = api.get(f"/api/v1/history/{running}").json()
         assert running_log["status"] == TaskStatus.CANCELLED
-        assert stored_segments(api, task_end["task_uuid"]) == []
-        queued_log = api.get(f"/api/v1/history/{queued_end['task_uuid']}").json()
+        assert stored_segments(api, running) == []
+        queued_log = api.get(f"/api/v1/history/{queued}").json()
         assert queued_log["status"] == TaskStatus.CANCELLED
 
     @pytest.mark.parametrize("retain_audio", [True, False], ids=["retain", "no-retain"])
@@ -2628,21 +2322,15 @@ class TestCancel:
         monkeypatch.setattr(settings, "retain_audio", retain_audio)
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        running_file, queued_file = upload(api, "a.wav"), upload(api, "b.wav")
+        running = send_task(api, "uid-running", "a.wav")
+        assert fake.started.wait(TIMEOUT)
+        task_uuid = send_task(api, "uid-queued", "b.wav")
+        assert cancel(api, task_uuid)["cancelled"] is True
+        fake.hold.set()
+        until_ended(running)
 
-        with api.websocket_connect("/api/v1/ws/uid-running") as running, \
-                api.websocket_connect("/api/v1/ws/uid-queued") as queued:
-            submit(running, running_file)
-            assert fake.started.wait(TIMEOUT)
-            submit(queued, queued_file)
-            cancel_when_dispatched(api, "uid-queued")
-            queued_end = receive_until_terminal(queued)[-1]
-            fake.hold.set()
-            receive_until_terminal(running)
-
-        assert queued_end["status_code"] == TaskStatus.CANCELLED
+        assert until_ended(task_uuid)[-1]["status_code"] == TaskStatus.CANCELLED
         assert len(fake.calls) == 1
-        task_uuid = queued_end["task_uuid"]
         assert api.get(f"/api/v1/history/{task_uuid}").json()["status"] == TaskStatus.CANCELLED
         audio = api.get(f"/api/v1/transcripts/{task_uuid}/audio")
         if retain_audio:
@@ -2656,23 +2344,17 @@ class TestCancel:
             self, api, fake, data_dir, in_process_run_mode):
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        running_file, queued_file = upload(api, "a.wav"), upload(api, "queued-at-close.wav")
+        running = send_task(api, "uid-open", "a.wav")
+        assert fake.started.wait(TIMEOUT)
+        queued = send_task(api, "uid-waiting", "queued-at-close.wav")
+        in_process_run_mode.close()
+        fake.hold.set()
+        until_ended(running)
 
-        with api.websocket_connect("/api/v1/ws/uid-open") as running, \
-                api.websocket_connect("/api/v1/ws/uid-waiting") as queued:
-            submit(running, running_file)
-            assert fake.started.wait(TIMEOUT)
-            submit(queued, queued_file)
-            dispatched(queued)
-            in_process_run_mode.close()
-            fake.hold.set()
-            receive_until_terminal(running)
-
-        [listed] = api.get("/api/v1/history", params={"keyword": queued_file}).json()["items"]
-        record = api.get(f"/api/v1/history/{listed['task_uuid']}").json()
+        record = api.get(f"/api/v1/history/{queued}").json()
         assert record["status"] == TaskStatus.FAILED
         assert "關閉" in record["error_message"]
-        audio = api.get(f"/api/v1/transcripts/{listed['task_uuid']}/audio")
+        audio = api.get(f"/api/v1/transcripts/{queued}/audio")
         assert audio.content == synthetic_audio()
         assert leftovers(data_dir) == []
         assert len(fake.calls) == 1
@@ -2681,31 +2363,25 @@ class TestCancel:
         fake.ignores_cancel = True
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-ignores-cancel") as ws:
-            submit(ws, filename)
-            assert fake.started.wait(TIMEOUT)
-            cancel_when_dispatched(api, "uid-ignores-cancel")
-            endpoint_end = receive_until_terminal(ws)[-1]
-            fake.hold.set()
-            task_end = receive_until_terminal(ws)[-1]
+        task_uuid = send_task(api, "uid-ignores-cancel")
+        assert fake.started.wait(TIMEOUT)
+        assert cancel(api, task_uuid)["cancelled"] is True
+        fake.hold.set()
 
-        assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
-        record = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
+        assert codes(ends_of(task_uuid)) == [TaskStatus.CANCELLED] * 2
+        record = api.get(f"/api/v1/history/{task_uuid}").json()
         assert record["status"] == TaskStatus.CANCELLED
-        assert stored_segments(api, task_end["task_uuid"]) == []
+        assert stored_segments(api, task_uuid) == []
 
     def test_a_record_deleted_right_after_the_cancel_leaves_no_audio_behind(self, api, fake, data_dir):
         fake.ignores_cancel = True
         fake.hold = threading.Event()
         fake.script = list(SCRIPT) * 2
-        with api.websocket_connect("/api/v1/ws/uid-deleted-running") as ws:
-            submit(ws, upload(api))
-            assert fake.started.wait(TIMEOUT)
-            cancel_when_dispatched(api, "uid-deleted-running")
-            task_uuid = receive_until_terminal(ws)[-1]["task_uuid"]
-            assert api.delete(f"/api/v1/history/{task_uuid}").status_code == 200
-            fake.hold.set()
+        task_uuid = send_task(api, "uid-deleted-running")
+        assert fake.started.wait(TIMEOUT)
+        assert cancel(api, task_uuid)["cancelled"] is True
+        assert api.delete(f"/api/v1/history/{task_uuid}").status_code == 200
+        fake.hold.set()
         transcribe(api, "uid-after-deleted-running")
 
         assert leftovers(data_dir) == []
@@ -2718,24 +2394,19 @@ class TestCancel:
         fake.ignores_cancel = True
         fake.hold = threading.Event()
         fake.script = [old_end, SCRIPT[0]]
-        path = "/api/v1/ws/uid-deleted-again"
         with run_mode_with(is_cancel_requested=lambda task_id: False):
-            with api.websocket_connect(path) as ws:
-                submit(ws, upload(api))
-                assert fake.started.wait(TIMEOUT)
-                cancel_when_dispatched(api, "uid-deleted-again")
-                old = receive_until_terminal(ws)[-1]["task_uuid"]
+            old = send_task(api, "uid-deleted-again")
+            assert fake.started.wait(TIMEOUT)
+            assert cancel(api, old)["cancelled"] is True
             if deleted_first:
                 assert api.delete(f"/api/v1/history/{old}").status_code == 200
-            with api.websocket_connect(path) as ws:
-                submit(ws, upload(api))
-                new = receive(ws)["task_uuid"]
-                if not deleted_first:
-                    assert api.delete(f"/api/v1/history/{old}").status_code == 200
-                fake.hold.set()
-                end = receive_until_terminal(ws)[-1]
+            new = send_task(api, "uid-deleted-again")
+            if not deleted_first:
+                assert api.delete(f"/api/v1/history/{old}").status_code == 200
+            fake.hold.set()
+            end = until_ended(new)[-1]
 
-        assert (end["task_uuid"], end["status_code"]) == (new, TaskStatus.COMPLETED)
+        assert end["status_code"] == TaskStatus.COMPLETED
         assert retained_files(data_dir) == [f"{new}.wav"]
         assert leftovers(data_dir) == []
 
@@ -2744,16 +2415,12 @@ class TestCancel:
         fake.ignores_cancel = True
         fake.hold = threading.Event()
         fake.script = [[(0.2, 1.5, 0, "一つ目。")], [(0.2, 0.9, 1, "二つ目。")]]
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-between-chunks") as ws:
-            submit(ws, filename)
-            assert fake.started.wait(TIMEOUT)
-            cancel_when_dispatched(api, "uid-between-chunks")
-            receive_until_terminal(ws)
-            fake.hold.set()
-            task_end = receive_until_terminal(ws)[-1]
+        task_uuid = send_task(api, "uid-between-chunks")
+        assert fake.started.wait(TIMEOUT)
+        assert cancel(api, task_uuid)["cancelled"] is True
+        fake.hold.set()
 
-        assert task_end["status_code"] == TaskStatus.CANCELLED
+        assert codes(ends_of(task_uuid)) == [TaskStatus.CANCELLED] * 2
         assert len(fake.calls) == 1
         assert leftovers(data_dir) == []
 
@@ -2777,62 +2444,39 @@ class TestCancel:
                              ids=["transient", "failure"])
     def test_error_after_the_cancel_is_a_cancellation(self, api, fake, error):
         fake.raises_when_cancelled = error
-        fake.hold = threading.Event()
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-error-after-cancel") as ws:
-            submit(ws, filename)
-            assert fake.started.wait(TIMEOUT)
-            cancel_when_dispatched(api, "uid-error-after-cancel")
-            endpoint_end = receive_until_terminal(ws)[-1]
-            task_end = receive_until_terminal(ws)[-1]
+        ends = cancel_while_transcribing(api, fake, "uid-error-after-cancel")
 
-        assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
+        assert codes(ends) == [TaskStatus.CANCELLED] * 2
         assert len(fake.calls) == 1
-        record = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
+        record = api.get(f"/api/v1/history/{ends[-1]['task_uuid']}").json()
         assert record["status"] == TaskStatus.CANCELLED
 
     def test_cancel_while_the_task_is_being_dispatched_does_not_lose_it(self, api, fake):
         fake.script = list(SCRIPT)
-        held = DispatchHeld(run_mode.get())
-        filename = upload(api)
-        previous = run_mode.use(held)
-        try:
-            with api.websocket_connect("/api/v1/ws/uid-dispatching") as ws:
-                submit(ws, filename)
-                assert held.reached.wait(TIMEOUT)
-                early = api.post("/api/v1/transcription/uid-dispatching/cancel").json()
-                held.release.set()
-                endpoint_end = receive_until_terminal(ws)[-1]
-                task_end = receive_until_terminal(ws)[-1]
-        finally:
-            run_mode.use(previous)
+        with ThreadPoolExecutor(1) as page, dispatch_held() as (reached, release):
+            sending = page.submit(send_task, api, "uid-dispatching")
+            assert reached.wait(TIMEOUT)
+            early = cancel_by_file(api, "uid-dispatching")
+            release.set()
+            messages = until_ended(sending.result(TIMEOUT))
 
         assert early == {"file_uid": "uid-dispatching", "cancelled": True}
-        assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
+        assert codes(messages) == [TaskStatus.CANCELLED] * 2
         assert fake.calls == []
 
-    def test_a_file_transcribed_again_right_after_the_cancel_hears_nothing_from_the_old_task(
-            self, api, fake):
+    def test_a_file_transcribed_again_right_after_the_cancel_gets_its_own_result(self, api, fake):
         fake.model_capabilities = replace(fake.model_capabilities, single_pass_seconds=5.0)
         fake.ignores_cancel = True
         fake.holds = [threading.Event()]
         fake.script = [[(0.2, 1.5, 0, text)] for text in ("舊的第一段。", "第一段。", "第二段。")]
-        path = "/api/v1/ws/uid-again-at-once"
-        with api.websocket_connect(path) as ws:
-            submit(ws, upload(api))
-            assert fake.started.wait(TIMEOUT)
-            cancel_when_dispatched(api, "uid-again-at-once")
-            old = receive_until_terminal(ws)[-1]["task_uuid"]
-        with api.websocket_connect(path) as ws:
-            submit(ws, upload(api))
-            queued = receive(ws)
-            fake.holds[0].set()
-            messages = [queued, *receive_until_terminal(ws)]
+        old = send_task(api, "uid-again-at-once")
+        assert fake.started.wait(TIMEOUT)
+        assert cancel(api, old)["cancelled"] is True
+        new = send_task(api, "uid-again-at-once")
+        fake.holds[0].set()
 
-        assert {m["task_uuid"] for m in messages} == {queued["task_uuid"]}
-        end = messages[-1]
-        assert end["status_code"] == TaskStatus.COMPLETED
-        assert [s["text"] for s in stored_segments(api, end["task_uuid"])] == ["第一段。", "第二段。"]
+        assert until_ended(new)[-1]["status_code"] == TaskStatus.COMPLETED
+        assert [s["text"] for s in stored_segments(api, new)] == ["第一段。", "第二段。"]
         assert api.get(f"/api/v1/history/{old}").json()["status"] == TaskStatus.CANCELLED
         assert len(fake.calls) == 3
 
@@ -2851,9 +2495,8 @@ class TestCancel:
             self, api, fake, run_mode_spy, step):
         fake.script = [step, SCRIPT[0]]
         earlier = transcribe(api, "uid-again")[-1]
-        wait_until(lambda: not run_mode.get().is_alive(earlier["task_uuid"]))
 
-        response = api.post("/api/v1/transcription/uid-again/cancel").json()
+        response = cancel_by_file(api, "uid-again")
 
         assert response == {"file_uid": "uid-again", "cancelled": False, "reason": "not-started"}
         assert run_mode_spy.revoked == []
@@ -2865,20 +2508,18 @@ class TestCancel:
         fake.ignores_cancel = True
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        with api.websocket_connect("/api/v1/ws/uid-cancelled-twice") as ws:
-            submit(ws, upload(api))
-            assert fake.started.wait(TIMEOUT)
-            cancel_when_dispatched(api, "uid-cancelled-twice")
-            again = api.post("/api/v1/transcription/uid-cancelled-twice/cancel").json()
-            fake.hold.set()
-            messages = [*receive_until_terminal(ws), *receive_until_terminal(ws)]
+        task_uuid = send_task(api, "uid-cancelled-twice")
+        assert fake.started.wait(TIMEOUT)
+        assert cancel_by_file(api, "uid-cancelled-twice") == {"file_uid": "uid-cancelled-twice", "cancelled": True}
+        again = cancel_by_file(api, "uid-cancelled-twice")
+        fake.hold.set()
 
         assert again == {"file_uid": "uid-cancelled-twice", "cancelled": False, "reason": "not-started"}
+        assert codes(ends_of(task_uuid)) == [TaskStatus.CANCELLED] * 2
         assert len(run_mode_spy.revoked) == 1
-        assert codes(messages).count(TaskStatus.CANCELLED) == 2
 
     def test_frontend_recognises_every_reason_the_endpoint_returns(self, api, fake):
-        never_sent = api.post("/api/v1/transcription/uid-never-sent/cancel").json()
+        never_sent = cancel_by_file(api, "uid-never-sent")
         fake.script = list(SCRIPT)
         ended = cancel_while_finishing(api, "uid-ended")[0]
         reasons = {never_sent["reason"], ended["reason"]}
@@ -2893,41 +2534,32 @@ class TestCancel:
             self, api, fake, data_dir):
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        first_file, second_file = upload(api, "a.wav"), upload(api, "b.wav")
+        first = send_task(api, "uid-first", "a.wav")
+        assert fake.started.wait(TIMEOUT)
+        second = send_task(api, "uid-second", "b.wav")
+        reachable = run_mode.use(RevokesLost(run_mode.get()))
+        try:
+            assert cancel(api, second)["cancelled"] is True
+        finally:
+            run_mode.use(reachable)
+        fake.hold.set()
+        assert until_ended(first)[-1]["status_code"] == TaskStatus.COMPLETED
 
-        with api.websocket_connect("/api/v1/ws/uid-first") as first, \
-                api.websocket_connect("/api/v1/ws/uid-second") as second:
-            submit(first, first_file)
-            assert fake.started.wait(TIMEOUT)
-            submit(second, second_file)
-            reachable = run_mode.use(RevokesLost(run_mode.get()))
-            try:
-                cancel_when_dispatched(api, "uid-second")
-            finally:
-                run_mode.use(reachable)
-            receive_until_terminal(second)
-            fake.hold.set()
-            assert receive_until_terminal(first)[-1]["status_code"] == TaskStatus.COMPLETED
-            second_end = receive_until_terminal(second)[-1]
-
-        assert second_end["status_code"] == TaskStatus.CANCELLED
-        record = api.get(f"/api/v1/history/{second_end['task_uuid']}").json()
+        assert codes(until_ended(second)) == [TaskStatus.CANCELLED] * 2
+        record = api.get(f"/api/v1/history/{second}").json()
         assert record["status"] == TaskStatus.CANCELLED
         assert len(fake.calls) == 1
-        audio = api.get(f"/api/v1/transcripts/{second_end['task_uuid']}/audio")
+        audio = api.get(f"/api/v1/transcripts/{second}/audio")
         assert audio.content == synthetic_audio()
         assert leftovers(data_dir) == []
 
 
-def cancel_while_transcribing(api, fake, file_uid: str) -> dict:
+def cancel_while_transcribing(api, fake, file_uid: str) -> list[dict]:
     fake.hold = threading.Event()
-    filename = upload(api)
-    with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws:
-        submit(ws, filename)
-        assert fake.started.wait(TIMEOUT)
-        cancel_when_dispatched(api, file_uid)
-        receive_until_terminal(ws)
-        return receive_until_terminal(ws)[-1]
+    task_uuid = send_task(api, file_uid)
+    assert fake.started.wait(TIMEOUT)
+    assert cancel(api, task_uuid)["cancelled"] is True
+    return ends_of(task_uuid)
 
 
 def run_to_completion(api, fake) -> dict:
@@ -2941,21 +2573,15 @@ def run_to_failure(api, fake) -> dict:
 
 
 def run_to_cancellation(api, fake) -> dict:
-    return cancel_while_transcribing(api, fake, "uid-finish")
+    _, task_end = cancel_while_transcribing(api, fake, "uid-finish")
+    return task_end
 
 
 def run_to_termination(api, fake) -> dict:
     """Docker 模式的 gevent worker 強制終止時在任務裡丟 GreenletExit（BaseException，不是 Exception）"""
     fake.raises_when_cancelled = GreenletExit()
-    fake.hold = threading.Event()
-    filename = upload(api)
-    with api.websocket_connect("/api/v1/ws/uid-finish") as ws:
-        submit(ws, filename)
-        assert fake.started.wait(TIMEOUT)
-        cancel_when_dispatched(api, "uid-finish")
-        end = receive_until_terminal(ws)[-1]
-    run_mode.get().close(wait=True)
-    return end
+    [endpoint_end] = cancel_while_transcribing(api, fake, "uid-finish")
+    return endpoint_end
 
 
 FINISHED_RUNS = pytest.mark.parametrize(
@@ -2964,9 +2590,26 @@ FINISHED_RUNS = pytest.mark.parametrize(
 
 
 class TestFinishing:
-    @FINISHED_RUNS
+    @pytest.mark.parametrize("run_task", [run_to_completion, run_to_failure, run_to_cancellation],
+                             ids=["completed", "failed", "cancelled"])
     def test_audio_is_retained_and_temp_files_cleaned_before_the_result(
             self, api, fake, data_dir, run_task):
+        when_announced = []
+        publish = run_mode.get().publish
+
+        def look_then_publish(message: dict) -> None:
+            if message["status_code"] in TERMINAL:
+                audio = api.get(f"/api/v1/transcripts/{message['task_uuid']}/audio")
+                when_announced.append((audio.status_code, leftovers(data_dir)))
+            publish(message)
+
+        with run_mode_with(publish=look_then_publish):
+            run_task(api, fake)
+
+        assert when_announced[-1] == (200, [])
+
+    @FINISHED_RUNS
+    def test_audio_is_retained_and_temp_files_cleaned(self, api, fake, data_dir, run_task):
         end = run_task(api, fake)
 
         audio = api.get(f"/api/v1/transcripts/{end['task_uuid']}/audio")
@@ -3019,16 +2662,14 @@ class TestFinishing:
     def test_a_failing_step_does_not_stop_the_rest_or_change_the_result(self, api, fake, data_dir):
         fake.hold = threading.Event()
         fake.script = list(SCRIPT)
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-flags-down") as ws:
-            submit(ws, filename)
-            assert fake.started.wait(TIMEOUT)
-            healthy = run_mode.use(CancelFlagsDown(run_mode.get()))
-            try:
-                fake.hold.set()
-                end = receive_until_terminal(ws)[-1]
-            finally:
-                run_mode.use(healthy)
+        task_uuid = send_task(api, "uid-flags-down")
+        assert fake.started.wait(TIMEOUT)
+        healthy = run_mode.use(CancelFlagsDown(run_mode.get()))
+        try:
+            fake.hold.set()
+            end = until_ended(task_uuid)[-1]
+        finally:
+            run_mode.use(healthy)
 
         assert end["status_code"] == TaskStatus.COMPLETED
         assert api.get(f"/api/v1/transcripts/{end['task_uuid']}/audio").content == synthetic_audio()
@@ -3108,18 +2749,13 @@ class TestTransientError:
     def test_cancel_while_waiting_stops_at_once(self, api, fake, settings, monkeypatch):
         monkeypatch.setattr(settings, "transient_error_initial_wait_seconds", 2 * TIMEOUT)
         fake.script = [TransientError("503 服務暫時無法使用")]
-        filename = upload(api)
-        with api.websocket_connect("/api/v1/ws/uid-cancel-while-waiting") as ws:
-            submit(ws, filename)
-            while "秒後重試（1/3）" not in receive(ws)["status_text"]:
-                pass
-            cancel_when_dispatched(api, "uid-cancel-while-waiting")
-            endpoint_end = receive_until_terminal(ws)[-1]
-            task_end = receive_until_terminal(ws)[-1]
+        task_uuid = send_task(api, "uid-cancel-while-waiting")
+        wait_until(lambda: any("秒後重試（1/3）" in m["status_text"] for m in broadcasts_of(task_uuid)))
+        assert cancel(api, task_uuid)["cancelled"] is True
 
-        assert codes([endpoint_end, task_end]) == [TaskStatus.CANCELLED] * 2
+        assert codes(ends_of(task_uuid)) == [TaskStatus.CANCELLED] * 2
         assert len(fake.calls) == 1
-        record = api.get(f"/api/v1/history/{task_end['task_uuid']}").json()
+        record = api.get(f"/api/v1/history/{task_uuid}").json()
         assert record["status"] == TaskStatus.CANCELLED
 
     def test_one_that_reaches_the_task_is_a_failure_and_the_task_is_not_rerun(self, api, fake):
