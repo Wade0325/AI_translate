@@ -59,6 +59,8 @@ FLEX_MAX_RETRIES = 3
 FLEX_BASE_DELAY = 5
 FLEX_TIMEOUT_MS = 900_000
 """官方建議至少 10 分鐘。"""
+NO_CACHE_WRITES = {"cacheControl": {"mode": "OFF"}}
+"""Gemini 4 從 2027-01-12 起，寫進快取的輸入按 1.25 倍計費；批次收到這個欄位會回 400。https://aistudio.google.com/docs/caching"""
 
 _UNCANCELLABLE = ProgressAndCancel(report=lambda text: None, cancel_requested=lambda: False)
 
@@ -149,13 +151,14 @@ def _thinking_config(model: str) -> types.ThinkingConfig:
 
 
 def _generation_config(model: str, service_tier: Optional[str]) -> types.GenerateContentConfig:
-    if service_tier == "flex":
-        return types.GenerateContentConfig(
-            thinking_config=_thinking_config(model),
-            service_tier=types.ServiceTier.FLEX,
-            http_options=types.HttpOptions(timeout=FLEX_TIMEOUT_MS),
-        )
-    return types.GenerateContentConfig(thinking_config=_thinking_config(model))
+    flex = service_tier == "flex"
+    return types.GenerateContentConfig(
+        thinking_config=_thinking_config(model),
+        service_tier=types.ServiceTier.FLEX if flex else None,
+        http_options=types.HttpOptions(
+            timeout=FLEX_TIMEOUT_MS if flex else None,
+            extra_body=NO_CACHE_WRITES if model.startswith("gemini-4-") else None),
+    )
 
 
 def _served_tier(response: Any) -> Optional[str]:

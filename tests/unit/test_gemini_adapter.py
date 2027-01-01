@@ -1,3 +1,4 @@
+import json
 import threading
 from contextlib import suppress
 
@@ -9,6 +10,7 @@ from app.core.error_codes import ErrorCode
 from app.exceptions import GeminiPermanentError, GeminiTransientError, TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel, TranscribeRequest
 from app.provider.google.provider import FLEX_MAX_RETRIES, GeminiProvider
+from tests.support.fake_gemini_api import FakeGeminiApi
 from tests.support.fake_genai import (
     Blocked,
     FakeGenaiClient,
@@ -32,6 +34,11 @@ def genai():
 @pytest.fixture
 def gemini(genai):
     return GeminiProvider(MODEL, client=genai, sleep=lambda seconds: None)
+
+
+@pytest.fixture
+def google():
+    return FakeGeminiApi()
 
 
 @pytest.fixture
@@ -394,6 +401,33 @@ class TestFlex:
         result = gemini.transcribe(audio, request(service_tier="flex"), PROGRESS)
 
         assert result.service_tier_used == reported
+
+
+class TestCacheWritesAreTurnedOff:
+    @pytest.mark.parametrize("service_tier", [None, "flex"], ids=["standard", "flex"])
+    def test_gemini_4_requests_turn_them_off(self, google, audio, service_tier):
+        gemini = GeminiProvider("gemini-4-hydrogen", client=google.client())
+
+        assert gemini.transcribe(audio, request(service_tier=service_tier), PROGRESS).success
+
+        [sent] = google.sent_to(":generateContent")
+        assert sent["cacheControl"] == {"mode": "OFF"}
+
+    @pytest.mark.parametrize("model", ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+    def test_older_models_do_not_bill_them_and_may_not_know_the_field(self, google, audio, model):
+        gemini = GeminiProvider(model, client=google.client())
+
+        assert gemini.transcribe(audio, TranscribeRequest(model=model, prompt="請轉錄"), PROGRESS).success
+
+        [sent] = google.sent_to(":generateContent")
+        assert "cacheControl" not in sent
+
+    def test_a_batch_goes_without_the_field_because_gemini_rejects_it(self, google, tmp_path):
+        submit(GeminiProvider("gemini-4-hydrogen", client=google.client()), tmp_path, ["轉錄 A", "轉錄 B"])
+
+        [sent] = google.sent_to(":batchGenerateContent")
+        assert len(sent["batch"]["inputConfig"]["requests"]["requests"]) == 2
+        assert "cacheControl" not in json.dumps(sent)
 
 
 class TestErrors:
