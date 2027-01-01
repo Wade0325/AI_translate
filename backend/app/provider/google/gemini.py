@@ -1,9 +1,18 @@
+import math
+
 from google import genai
+from google.genai import types
 
 from app.schemas.schemas import ServiceStatus
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+QUERY_SECONDS = 30
+
+
+def within(seconds: float) -> types.HttpOptions:
+    return types.HttpOptions(timeout=math.ceil(seconds * 1000))
 
 
 class GeminiClient:
@@ -27,7 +36,7 @@ class GeminiClient:
             return ServiceStatus(success=False, message=error_message)
 
         try:
-            list(self.client.models.list())
+            list(self.client.models.list(config=types.ListModelsConfig(http_options=within(QUERY_SECONDS))))
             return ServiceStatus(success=True, message="Gemini API 測試成功。")
 
         except Exception as e:

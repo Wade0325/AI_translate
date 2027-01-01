@@ -69,6 +69,10 @@ class TaskFailedError(AppError):
         return cls(cause.code, f"{step}: {cause.detail}" if cause.detail else step)
 
 
+class MaybeBilledError(TaskFailedError):
+    """供應商收下了請求卻沒有回答：可能已經計費，不自動重送。"""
+
+
 MAX_DETAIL_CHARS = 500
 
 

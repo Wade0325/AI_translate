@@ -14,7 +14,7 @@ import httpx
 from google.genai import errors, types
 
 from app.core.config import get_settings
-from app.core.error_codes import ErrorCode
+from app.core.error_codes import ErrorCode, MaybeBilledError
 from app.exceptions import (
     ApiKeyMissingError,
     GeminiFileRejectedError,
@@ -30,9 +30,10 @@ from app.provider.base import (
     TranscribeRequest,
     UploadNotice,
 )
-from app.provider.google.gemini import GeminiClient
+from app.provider.google.gemini import QUERY_SECONDS, GeminiClient, within
+from app.runtime import run_mode
 from app.services.transcription.models import TranscriptionTaskResult
-from app.utils.audio import get_mime_type
+from app.utils.audio import get_audio_duration, get_mime_type
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -55,10 +56,18 @@ UPLOAD_NOTICE = UploadNotice(
 )
 
 UPLOAD_POLL_SECONDS = 2
+UPLOAD_SECONDS = 60
+UPLOAD_PART_BYTES = 8 * 1024 * 1024
+"""google-genai 一個請求傳這麼多；時限是一個請求的，不是整個檔案的。"""
+SLOWEST_UPLOAD_BYTES_PER_SECOND = 32 * 1024
+RELEASE_SECONDS = 60
+MIN_DEADLINE_SECONDS = 10
+"""時限比這個短的請求，Google 回 400。"""
+GENERATE_SECONDS = 900
+LONGEST_SECONDS = 1200
+"""Google 一個請求最多做 20 分鐘。https://aistudio.google.com/docs/long-decode"""
 FLEX_MAX_RETRIES = 3
 FLEX_BASE_DELAY = 5
-FLEX_TIMEOUT_MS = 900_000
-"""官方建議至少 10 分鐘。"""
 NO_CACHE_WRITES = {"cacheControl": {"mode": "OFF"}}
 """Gemini 4 從 2027-01-12 起，寫進快取的輸入按 1.25 倍計費；批次收到這個欄位會回 400。https://aistudio.google.com/docs/caching"""
 
@@ -146,18 +155,31 @@ def _retry_info_delay(err: Exception) -> Optional[float]:
     return None
 
 
+def _upload_seconds(audio_path: Path) -> float:
+    part = min(audio_path.stat().st_size, UPLOAD_PART_BYTES)
+    return UPLOAD_SECONDS + part / SLOWEST_UPLOAD_BYTES_PER_SECOND
+
+
+def _generation_seconds(audio_path: Path) -> float:
+    length = get_audio_duration(audio_path)
+    return LONGEST_SECONDS if length is None else min(GENERATE_SECONDS + length, LONGEST_SECONDS)
+
+
+def _no_answer() -> MaybeBilledError:
+    return MaybeBilledError(ErrorCode.NETWORK, "Gemini 一直沒有回應。這一次可能已經計費，所以沒有自動重送")
+
+
 def _thinking_config(model: str) -> types.ThinkingConfig:
     return types.ThinkingConfig(thinking_level=MODELS[model])
 
 
-def _generation_config(model: str, service_tier: Optional[str]) -> types.GenerateContentConfig:
-    flex = service_tier == "flex"
+def _generation_config(model: str, service_tier: Optional[str], seconds: float) -> types.GenerateContentConfig:
+    options = within(seconds)
+    options.extra_body = NO_CACHE_WRITES if model.startswith("gemini-4-") else None
     return types.GenerateContentConfig(
         thinking_config=_thinking_config(model),
-        service_tier=types.ServiceTier.FLEX if flex else None,
-        http_options=types.HttpOptions(
-            timeout=FLEX_TIMEOUT_MS if flex else None,
-            extra_body=NO_CACHE_WRITES if model.startswith("gemini-4-") else None),
+        service_tier=types.ServiceTier.FLEX if service_tier == "flex" else None,
+        http_options=options,
     )
 
 
@@ -379,7 +401,7 @@ class GeminiProvider:
         api_key: str = "",
         *,
         client: Any = None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], None] = run_mode.wait,
         device: Optional[str] = None,
     ):
         if client is None:
@@ -417,17 +439,19 @@ class GeminiProvider:
                     f"(requested service_tier={request.service_tier or 'standard'})")
         logger.info(f"Prompt fingerprint: {_prompt_fingerprint(request.prompt)}")
         contents = [request.prompt, gemini_file]
+        seconds = _generation_seconds(audio_path)
         sent_tier = "flex"
-        response = (self._generate_flex(request.model, contents, progress)
+        response = (self._generate_flex(request.model, contents, seconds, progress)
                     if request.service_tier == "flex" else None)
         if response is None:
             sent_tier = "standard"
-            response = self._generate_standard(request.model, contents, progress)
+            response = self._generate_standard(request.model, contents, seconds, progress)
         return _transcription_result(
             response, _tier_used(response, request.service_tier, sent_tier), self._speaker_ids)
 
-    def _generate_flex(self, model: str, contents: List[Any], progress: ProgressAndCancel) -> Any:
-        config = _generation_config(model, "flex")
+    def _generate_flex(self, model: str, contents: List[Any], seconds: float,
+                       progress: ProgressAndCancel) -> Any:
+        config = _generation_config(model, "flex", seconds)
         logger.info("[FLEX] 準備呼叫 Gemini Flex API (https://ai.google.dev/gemini-api/docs/flex-inference) "
                     f"model={model} config={config.model_dump(exclude_none=True)}")
         last_error: Optional[Exception] = None
@@ -436,6 +460,8 @@ class GeminiProvider:
             try:
                 return self._client.models.generate_content(
                     model=model, contents=contents, config=config)
+            except httpx.ReadTimeout as e:
+                raise _no_answer() from e
             except Exception as e:
                 last_error = e
                 if not _is_retryable(e) or attempt == FLEX_MAX_RETRIES - 1:
@@ -448,12 +474,15 @@ class GeminiProvider:
         logger.warning(f"[FLEX] 推論耗盡，自動降級改以 Standard 層級重試: {last_error}")
         return None
 
-    def _generate_standard(self, model: str, contents: List[Any], progress: ProgressAndCancel) -> Any:
+    def _generate_standard(self, model: str, contents: List[Any], seconds: float,
+                           progress: ProgressAndCancel) -> Any:
         progress.raise_if_cancelled()
         logger.info(f"[STANDARD] 呼叫 Gemini 標準同步 API model={model}")
         try:
             return self._client.models.generate_content(
-                model=model, contents=contents, config=_generation_config(model, None))
+                model=model, contents=contents, config=_generation_config(model, None, seconds))
+        except httpx.ReadTimeout as e:
+            raise _no_answer() from e
         except Exception as e:
             raise _classify(e) from e
 
@@ -462,7 +491,8 @@ class GeminiProvider:
             raise ValueError("檔案不存在。")
 
         logger.info(f"正在上傳檔案至 Gemini API: {audio_path.name}")
-        config = {"display_name": audio_path.stem}
+        config: Dict[str, Any] = {"display_name": audio_path.stem,
+                                  "http_options": within(_upload_seconds(audio_path))}
         mime_type = get_mime_type(audio_path)
         if mime_type:
             config["mime_type"] = mime_type
@@ -483,7 +513,8 @@ class GeminiProvider:
             self._sleep(UPLOAD_POLL_SECONDS)
             progress.raise_if_cancelled()
             try:
-                gemini_file = self._client.files.get(name=gemini_file.name)
+                gemini_file = self._client.files.get(
+                    name=gemini_file.name, config=types.GetFileConfig(http_options=within(QUERY_SECONDS)))
             except Exception as e:
                 raise _classify(e) from e
 
@@ -502,8 +533,11 @@ class GeminiProvider:
                 model=self._model,
                 src=[_batch_request(gemini_file, prompt, self._model)
                      for gemini_file, prompt in requests],
-                config={"display_name": display_name},
+                config=types.CreateBatchJobConfig(
+                    display_name=display_name, http_options=within(LONGEST_SECONDS)),
             )
+        except httpx.ReadTimeout as e:
+            raise _no_answer() from e
         except Exception as e:
             raise _classify(e) from e
         logger.info(f"批次已建立: {batch_job.name}")
@@ -511,7 +545,8 @@ class GeminiProvider:
 
     def poll_batch(self, name: str) -> BatchStatus:
         try:
-            batch_job = self._client.batches.get(name=name)
+            batch_job = self._client.batches.get(
+                name=name, config=types.GetBatchJobConfig(http_options=within(QUERY_SECONDS)))
         except (httpx.TransportError, errors.ServerError) as e:
             # 查詢不收費，斷線與 5xx 都可以再查一次
             raise _transient(e) from e
@@ -527,9 +562,17 @@ class GeminiProvider:
                            results=tuple(_batch_item_result(r) for r in inlined or ()))
 
     def release(self) -> None:
-        for gemini_file in self._uploaded:
+        # 每個檔案多給 1 秒：正常時再多檔案也刪得完
+        deadline = time.monotonic() + RELEASE_SECONDS + len(self._uploaded)
+        for tried, gemini_file in enumerate(self._uploaded):
+            left = deadline - time.monotonic()
+            if left < MIN_DEADLINE_SECONDS:
+                logger.warning(f"清理 Gemini 檔案超過時限，{len(self._uploaded) - tried} 個沒有處理，"
+                               "Google 會在上傳 48 小時後自動刪除")
+                break
             try:
-                self._client.files.delete(name=gemini_file.name)
+                self._client.files.delete(name=gemini_file.name, config=types.DeleteFileConfig(
+                    http_options=within(min(left, QUERY_SECONDS))))
                 logger.info(f"已從 Gemini API 清理檔案: {gemini_file.name}")
             except Exception as e:
                 logger.warning(f"清理 Gemini 檔案 {gemini_file.name} 失敗: {e}")
