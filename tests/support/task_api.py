@@ -37,14 +37,17 @@ def ping(ws) -> None:
     ws.send_json({"type": "ping"})
 
 
+MADE_BY_FFMPEG = {".mp4": (synthetic_video, "video/mp4"), ".aac": (tagged_audio, "audio/aac")}
+
+
 def upload(api: TestClient, name: str = "voice.wav", voiced=VOICED,
            length: float | None = None) -> str:
-    if name.endswith((".mp4", ".aac")):
+    suffix = Path(name).suffix
+    if suffix in MADE_BY_FFMPEG:
         assert length is None, "ffmpeg 合成的檔案不補靜音"
-        make, content_type = ((synthetic_video, "video/mp4") if name.endswith(".mp4")
-                              else (tagged_audio, "audio/aac"))
+        make, content_type = MADE_BY_FFMPEG[suffix]
         with TemporaryDirectory() as folder:
-            content = make(Path(folder) / f"clip{name[-4:]}", voiced=voiced).read_bytes()
+            content = make(Path(folder) / f"clip{suffix}", voiced=voiced).read_bytes()
     else:
         fmt, content_type = ("FLAC", "audio/flac") if name.endswith(".flac") else ("WAV", "audio/wav")
         content = synthetic_audio(fmt, voiced, length)

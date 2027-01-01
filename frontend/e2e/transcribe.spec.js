@@ -491,7 +491,9 @@ test('上傳被拒絕時，檔案卡寫出伺服器說的原因（#24 門檻 4�
     await expect(notice.getByText(`錯誤碼 UPLOAD_FAILED · ${detail}`)).toBeVisible()
 })
 
-const SUPPORTED = '（音檔可以用 MP3、WAV、M4A、FLAC、AAC、AMR、3GA、OGG、OPUS、QTA；影片可以用 MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG）'
+const AUDIO_FORMATS = 'MP3、WAV、M4A、FLAC、AAC、AMR、3GA、OGG、OPUS、QTA'
+const VIDEO_FORMATS = 'MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG'
+const SUPPORTED = `（音檔可以用 ${AUDIO_FORMATS}；影片可以用 ${VIDEO_FORMATS}）`
 
 async function dropFiles(page, files) {
     const dropped = await page.evaluateHandle((items) => {
@@ -506,7 +508,7 @@ test('上傳區照伺服器的清單列出音檔與影片格式、上限，說�
     await mockBackend()
     await openPage(page, PAGES.transcribe)
 
-    await expect(page.getByText('音檔 MP3、WAV、M4A、FLAC、AAC、AMR、3GA、OGG、OPUS、QTA，影片 MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG（上限 2 GB）')).toBeVisible()
+    await expect(page.getByText(`音檔 ${AUDIO_FORMATS}，影片 ${VIDEO_FORMATS}（上限 2 GB）`)).toBeVisible()
     await expect(page.getByText('影片會先在這台電腦抽出聲音，只轉錄聲音，畫面不會送出')).toBeVisible()
     await expect(fileInput(page)).toHaveAttribute(
         'accept', '.mp3,.wav,.m4a,.flac,.aac,.amr,.awb,.3ga,.ogg,.oga,.opus,.qta,.mp4,.mov,.mkv,.webm,.avi,.wmv,.m4v,.3gp,.3gpp,.mpg,.mpeg')
@@ -595,7 +597,7 @@ test('超過伺服器的大小上限時，當場說明檔案太大（#258）', a
 })
 
 test('讀不到格式清單時照樣可以加入檔案，交給伺服器上傳時檢查（#258）', async ({ page, mockBackend }) => {
-    const detail = '不支援這種檔案格式（.wma）。可以上傳的音檔：MP3、WAV、M4A、FLAC、AAC、AMR、3GA、OGG、OPUS、QTA；影片：MP4、MOV、MKV、WebM、AVI、WMV、M4V、3GP、MPG、MPEG'
+    const detail = `不支援這種檔案格式（.wma）。可以上傳的音檔：${AUDIO_FORMATS}；影片：${VIDEO_FORMATS}`
     await mockBackend({
         routes: { 'GET /upload/limits': reply(500, { detail: 'Internal Server Error' }), 'POST /upload': reply(400, { detail }) },
     })

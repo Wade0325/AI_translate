@@ -27,7 +27,7 @@ from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Optional
 
-from app.utils.audio import read_tags
+from app.utils.audio import read_format_and_tags
 
 _TAGS = ("com.apple.quicktime.creationdate", "date", "creation_time")
 
@@ -45,7 +45,7 @@ _EARLIEST = datetime(1981, 1, 1)
 
 
 def read_recorded_at(path: Path) -> Optional[datetime]:
-    format_name, tags = read_tags(path, _TAGS)
+    format_name, tags = read_format_and_tags(path, _TAGS)
     bext = {"{}-{}-{} {}:{}:{}".format(*match.groups())
             for date in tags["date"] for time in tags["creation_time"]
             if (match := _BEXT.fullmatch(f"{date} {time}"))}

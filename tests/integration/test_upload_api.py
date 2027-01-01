@@ -195,6 +195,19 @@ class TestPhoneRecording:
         assert get_audio_duration(stored) == pytest.approx(12.0, abs=0.1)
         assert first_sound_and_length(stored) == pytest.approx((6.0, 12.0), abs=0.1)
 
+    @pytest.mark.parametrize("extension", [".amr", ".3ga"])
+    def test_a_call_recorded_without_its_silences_keeps_its_length(
+            self, client: TestClient, tmp_path, source, extension):
+        """ffmpeg 內建的 AMR 解碼器解不了省略靜音（DTX）的錄音：靜音占大半時，好的檔案也當成壞的。"""
+        recording = tagged_audio(source / f"call{extension}", voiced=[(3.0, 5.0), (18.0, 20.0)])
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, f"call{extension}", recording.read_bytes(), "")
+
+        assert response.status_code == 200, response.text
+        stored = uploads / response.json()["filename"]
+        assert first_sound_and_length(stored) == pytest.approx((3.0, 20.0), abs=0.1)
+
     @pytest.mark.parametrize("name, content", [
         ("broken.aac", b"\x00" * 1024),
         ("wechat.amr", b"\x02#!SILK_V3" + b"\x00" * 1024),
@@ -314,6 +327,16 @@ class TestVideo:
         assert response.status_code == 400
         assert response.json()["detail"] == NO_SOUND
         assert saved_files(uploads) == []
+
+    def test_video_with_ac3_sound_is_extracted_too(self, client: TestClient, tmp_path, source):
+        """ffprobe 對 MP4 的 AC-3 音軌會多列附帶的資料。"""
+        video = synthetic_video(source / "movie.mp4", audio_codec="ac3")
+        uploads = tmp_path / "uploads"
+
+        response = post(client, uploads, "movie.mp4", video.read_bytes(), "video/mp4")
+
+        assert response.status_code == 200, response.text
+        assert first_sound_and_length(uploads / response.json()["filename"]) == pytest.approx((0.0, 12.0), abs=0.1)
 
     def test_unreadable_video_is_rejected_and_not_kept(self, client: TestClient, tmp_path):
         response = post(client, tmp_path, "broken.mp4", b"\x00" * 1024, "video/mp4")

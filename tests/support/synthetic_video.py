@@ -34,8 +34,8 @@ AUDIO_CODECS: Dict[str, Tuple[str, ...]] = {
     ".m4a": ("-c:a", "aac"),
     ".flac": ("-c:a", "flac"),
     ".aac": ("-c:a", "aac", "-ar", "48000", "-ac", "2", "-write_id3v2", "1"),
-    ".amr": ("-c:a", "libopencore_amrnb", "-ar", "8000"),
-    ".3ga": ("-c:a", "libopencore_amrnb", "-ar", "8000", "-f", "3gp"),
+    ".amr": ("-c:a", "libopencore_amrnb", "-ar", "8000", "-dtx", "1"),
+    ".3ga": ("-c:a", "libopencore_amrnb", "-ar", "8000", "-dtx", "1", "-f", "3gp"),
     ".ogg": ("-c:a", "libvorbis"),
     ".oga": ("-c:a", "libopus"),
     ".opus": ("-c:a", "libopus"),
@@ -63,6 +63,7 @@ def synthetic_video(
     *,
     audio_starts_at: float = 0.0,
     with_audio: bool = True,
+    audio_codec: Optional[str] = None,
     tags: Optional[Mapping[str, str]] = None,
 ) -> Path:
     duration = audio_starts_at + voiced[-1][1]
@@ -72,7 +73,10 @@ def synthetic_video(
         audio = path.with_name(f"{path.stem}_source.wav")
         audio.write_bytes(synthetic_audio("WAV", voiced))
         cmd += ["-itsoffset", str(audio_starts_at), "-i", str(audio), "-map", "0:v", "-map", "1:a"]
-    cmd += [*_tag_arguments(tags or {}), *CODECS[path.suffix.lower()], str(path)]
+    cmd += [*_tag_arguments(tags or {}), *CODECS[path.suffix.lower()]]
+    if audio_codec:
+        cmd += ["-c:a", audio_codec]
+    cmd.append(str(path))
     subprocess.run(cmd, check=True, capture_output=True, timeout=60)
     if with_audio:
         audio.unlink()
@@ -95,7 +99,7 @@ def tagged_audio(
 
 
 def _amr_wb(path: Path, seconds: float) -> Path:
-    """CI 的 ffmpeg 沒有 AMR-WB 的編碼器：照 RFC 4867 寫檔頭，每 20 毫秒一格 6.60 kbps 的語音框。"""
+    """CI 的 ffmpeg 沒有 AMR-WB 的編碼器：照 RFC 4867 寫檔頭與每 20 毫秒一格的空語音框，只有長度是真的。"""
     path.write_bytes(b"#!AMR-WB\n" + (b"\x04" + bytes(17)) * round(seconds * 50))
     return path
 
