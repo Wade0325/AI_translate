@@ -122,7 +122,7 @@ class TranscriptionLogRepository:
     def current(self, db: Session) -> Current:
         log, job, file = TranscriptionLog, BatchJob, BatchFile
         counted = (select(func.count().label("unseen_completed"))
-                   .where(log.unseen.is_(True), log.status == TaskStatus.COMPLETED).subquery())
+                   .where(log.needs_attention.is_(True), log.status == TaskStatus.COMPLETED).subquery())
         recorded = (log.error_code, log.error_message, log.provider, log.model_used, log.request_timestamp,
                     log.completed_at)
         batch_files = (
@@ -137,7 +137,7 @@ class TranscriptionLogRepository:
             select(null(), null(), null(), log.task_uuid, log.file_uid, log.batch_id, log.original_filename,
                    log.status, *recorded)
             .where(or_(and_(log.is_batch.isnot(True), log.status.in_(UNFINISHED)),
-                       and_(log.unseen.is_(True), log.status == TaskStatus.FAILED))))
+                       and_(log.needs_attention.is_(True), log.status == TaskStatus.FAILED))))
         listed = union_all(batch_files, tasks).subquery()
         rows = db.execute(
             select(counted, listed)
@@ -183,12 +183,12 @@ class TranscriptionLogRepository:
 
     @staticmethod
     def finished_fields(status: Literal[TaskStatus.COMPLETED, TaskStatus.FAILED]) -> Dict[str, Any]:
-        return {"status": status, "unseen": True, "completed_at": datetime.now()}
+        return {"status": status, "needs_attention": True, "completed_at": datetime.now()}
 
     def mark_seen(self, db: Session) -> int:
         seen = db.query(TranscriptionLog).filter(
-            TranscriptionLog.unseen.is_(True), TranscriptionLog.status == TaskStatus.COMPLETED,
-        ).update({TranscriptionLog.unseen: False}, synchronize_session=False)
+            TranscriptionLog.needs_attention.is_(True), TranscriptionLog.status == TaskStatus.COMPLETED,
+        ).update({TranscriptionLog.needs_attention: False}, synchronize_session=False)
         db.commit()
         return seen
 
@@ -196,7 +196,7 @@ class TranscriptionLogRepository:
         dismissed = db.query(TranscriptionLog).filter(
             TranscriptionLog.task_uuid == self._coerce_task_uuid(task_uuid),
             TranscriptionLog.status == TaskStatus.FAILED,
-        ).update({TranscriptionLog.unseen: False}, synchronize_session=False)
+        ).update({TranscriptionLog.needs_attention: False}, synchronize_session=False)
         db.commit()
         return bool(dismissed)
 

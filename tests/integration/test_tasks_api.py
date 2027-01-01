@@ -478,7 +478,7 @@ def test_a_file_that_ends_while_the_answer_is_being_put_together_is_counted_once
         single, of_batch = ending.pop(0)
         with sessionmaker(bind=elsewhere)() as db:
             for task in (single, of_batch):
-                TranscriptionLogRepository().update_log(db, task, {"status": TaskStatus.COMPLETED, "unseen": True})
+                TranscriptionLogRepository().update_log(db, task, {"status": TaskStatus.COMPLETED, "needs_attention": True})
             BatchJobRepository().update_file(db, of_batch, {"status": TaskStatus.COMPLETED})
 
     event.listen(test_engine, "after_cursor_execute", two_end)
