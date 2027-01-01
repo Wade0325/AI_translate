@@ -172,14 +172,12 @@ def test_a_file_that_cannot_be_recorded_gets_a_fixed_message_and_the_log_leaves_
         api, test_engine, app_log):
     name = "社長との面談_極秘.wav"
     filename = upload(api)
-    with writes_fail(test_engine, "transcription_logs", "INSERT", rejected_row("transcription_logs", name)), \
-            api.websocket_connect("/api/v1/ws/uid-not-recorded") as ws:
-        submit(ws, filename, original_filename=name)
-        failed = receive_until(ws, TaskStatus.FAILED)[-1]
-        with pytest.raises(WebSocketDisconnect) as closed:
-            receive(ws)
+    with writes_fail(test_engine, "transcription_logs", "INSERT", rejected_row("transcription_logs", name)):
+        [queued, failed], code = not_submitted(api, "uid-not-recorded", request(filename, original_filename=name))
 
-    assert (failed["status_text"], closed.value.code) == (SUBMISSION_FAILED_TEXT, 1011)
+    assert queued["status_text"] == QUEUED_TEXT
+    assert (failed["status_code"], failed["status_text"]) == (TaskStatus.FAILED, SUBMISSION_FAILED_TEXT)
+    assert code == 1011
     assert_logged_without(app_log, name)
 
 
