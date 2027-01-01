@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from app.core.speaker_count import several_count
 from app.core.config import get_settings
-from app.core.error_codes import ErrorCode, Failure, describe
+from app.core.error_codes import ErrorCode, Failure, MaybeBilledError, describe
 from app.exceptions import TranscriptionCancelledError, TransientError
 from app.provider.base import ProgressAndCancel, Provider, TranscribeRequest
 from app.transcription import continuation, speaker_alignment, speaker_confidence, tail_loss
@@ -159,7 +159,7 @@ class _ChunkedTranscription:
             self._transcribed.append(_TranscribedChunk(chunk, result))
             return
         code = result.error_code or ErrorCode.INTERNAL
-        if not self._may_split_retry(chunk):
+        if code == ErrorCode.INTERRUPTED or not self._may_split_retry(chunk):
             raise _Failed(self._failure(chunk, code, result.text))
         self._progress.raise_if_cancelled()
         halves = self._split(chunk, ("s0", "s1"))
@@ -264,6 +264,8 @@ class _ChunkedTranscription:
         while True:
             try:
                 return self._send_once(audio or chunk.audio)
+            except MaybeBilledError as error:
+                raise _Failed(self._failure(chunk, error.failure.code, error.failure.detail)) from error
             except TransientError as error:
                 if retries >= get_settings().transient_error_retries:
                     logger.warning(f"暫時錯誤重試 {retries} 次仍失敗: {error}")
@@ -285,7 +287,7 @@ class _ChunkedTranscription:
         self._progress.raise_if_cancelled()
         try:
             result = self._provider.transcribe(audio, self._request, self._progress)
-        except (TranscriptionCancelledError, TransientError):
+        except (TranscriptionCancelledError, TransientError, MaybeBilledError):
             raise
         except Exception as e:
             logger.error(f"轉錄過程發生錯誤: {e}")

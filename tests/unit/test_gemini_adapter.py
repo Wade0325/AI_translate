@@ -1,14 +1,21 @@
+import json
+import socket
 import threading
 from contextlib import suppress
 
 import httpx
+import numpy as np
 import pytest
+import soundfile as sf
 from google.genai import types
 
-from app.core.error_codes import ErrorCode
+from app.core.error_codes import ErrorCode, MaybeBilledError
 from app.exceptions import GeminiPermanentError, GeminiTransientError, TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel, TranscribeRequest
+from app.provider.google.gemini import GeminiClient
 from app.provider.google.provider import FLEX_MAX_RETRIES, GeminiProvider
+from app.runtime import run_mode
+from tests.support.fake_gemini_api import FakeGeminiApi
 from tests.support.fake_genai import (
     Blocked,
     FakeGenaiClient,
@@ -35,10 +42,19 @@ def gemini(genai):
 
 
 @pytest.fixture
+def google():
+    return FakeGeminiApi()
+
+
+@pytest.fixture
 def audio(tmp_path):
     path = tmp_path / "voice.wav"
     path.write_bytes(b"RIFF fake wav")
     return path
+
+
+def over_http(google: FakeGeminiApi, model: str = MODEL) -> GeminiProvider:
+    return GeminiProvider(model, client=google.client(), sleep=lambda seconds: None)
 
 
 def request(**overrides) -> TranscribeRequest:
@@ -302,6 +318,16 @@ class TestCancel:
 
         assert genai.generated == []
 
+    def test_waiting_for_gemini_to_process_the_audio_stops_when_the_app_closes(
+            self, genai, audio, in_process_run_mode):
+        genai.processing_polls = 1
+        run_mode.close()
+
+        with pytest.raises(run_mode.RunModeClosedError):
+            GeminiProvider(MODEL, client=genai).transcribe(audio, request(), PROGRESS)
+
+        assert genai.generated == []
+
     def test_cancelled_while_waiting_to_retry_flex_sends_nothing_more(self, genai, audio):
         cancel, progress = cancellable()
         gemini = GeminiProvider(MODEL, client=genai, sleep=lambda seconds: cancel.set())
@@ -348,6 +374,27 @@ class TestRemoteFilesAreDeletedWhenTheTaskEnds:
 
         assert genai.stored == {}
 
+    @pytest.fixture
+    def with_100_files(self, genai, tmp_path):
+        gemini = GeminiProvider(MODEL, client=genai, clock=lambda: genai.waited)
+        for i in range(100):
+            gemini.upload(audio_file(tmp_path, f"{i}.wav"))
+        return gemini
+
+    def test_all_the_files_share_one_minute_when_gemini_never_answers(self, genai, with_100_files):
+        genai.silent = {"files.delete"}
+
+        with_100_files.release()
+
+        assert genai.waited <= 60
+
+    def test_every_file_is_deleted_as_long_as_gemini_answers(self, genai, with_100_files):
+        genai.answer_seconds = 5
+
+        with_100_files.release()
+
+        assert genai.stored == {}
+
 
 class TestFlex:
     def test_retries_retryable_errors_with_growing_waits(self, genai, audio):
@@ -369,8 +416,10 @@ class TestFlex:
         assert result.success
         assert result.service_tier_used == "standard"
 
-    def test_other_flex_errors_fall_back_without_retrying(self, gemini, genai, audio):
-        genai.replies = [invalid_argument(), Reply()]
+    @pytest.mark.parametrize("error", [invalid_argument(), httpx.ConnectTimeout("timed out")],
+                             ids=["400", "never-connected"])
+    def test_other_flex_errors_fall_back_without_retrying(self, gemini, genai, audio, error):
+        genai.replies = [error, Reply()]
 
         result = gemini.transcribe(audio, request(service_tier="flex"), PROGRESS)
 
@@ -394,6 +443,33 @@ class TestFlex:
         result = gemini.transcribe(audio, request(service_tier="flex"), PROGRESS)
 
         assert result.service_tier_used == reported
+
+
+class TestCacheWritesAreTurnedOff:
+    @pytest.mark.parametrize("service_tier", [None, "flex"], ids=["standard", "flex"])
+    def test_gemini_4_requests_turn_them_off(self, google, audio, service_tier):
+        gemini = over_http(google, "gemini-4-hydrogen")
+
+        assert gemini.transcribe(audio, request(service_tier=service_tier), PROGRESS).success
+
+        [sent] = google.sent_to(":generateContent")
+        assert sent["cacheControl"] == {"mode": "OFF"}
+
+    @pytest.mark.parametrize("model", ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+    def test_older_models_do_not_bill_them_and_may_not_know_the_field(self, google, audio, model):
+        gemini = over_http(google, model)
+
+        assert gemini.transcribe(audio, TranscribeRequest(model=model, prompt="請轉錄"), PROGRESS).success
+
+        [sent] = google.sent_to(":generateContent")
+        assert "cacheControl" not in sent
+
+    def test_a_batch_goes_without_the_field_because_gemini_rejects_it(self, google, tmp_path):
+        submit(over_http(google, "gemini-4-hydrogen"), tmp_path, ["轉錄 A", "轉錄 B"])
+
+        [sent] = google.sent_to(":batchGenerateContent")
+        assert len(sent["batch"]["inputConfig"]["requests"]["requests"]) == 2
+        assert "cacheControl" not in json.dumps(sent)
 
 
 class TestErrors:
@@ -458,6 +534,89 @@ class TestErrors:
         genai.failing["batches.create"] = error
         with pytest.raises(GeminiPermanentError):
             submit(gemini, tmp_path, ["轉錄 A"])
+
+
+class TestTimeLimits:
+    @pytest.mark.parametrize("service_tier", [None, "flex"], ids=["standard", "flex"])
+    def test_a_generation_gemini_never_answers_is_sent_once(self, google, audio, service_tier):
+        google.silent = ":generateContent"
+
+        with pytest.raises(MaybeBilledError, match="可能已經計費"):
+            over_http(google).transcribe(audio, request(service_tier=service_tier), PROGRESS)
+
+        assert len(google.sent_to(":generateContent")) == 1
+
+    def test_a_batch_gemini_never_answers_is_submitted_once(self, google, tmp_path):
+        google.silent = ":batchGenerateContent"
+
+        with pytest.raises(MaybeBilledError, match="可能已經計費"):
+            submit(over_http(google), tmp_path, ["轉錄 A"])
+
+        assert google.limits(":batchGenerateContent") == [20 * 60]
+
+    @pytest.mark.parametrize("service_tier", [None, "flex"], ids=["standard", "flex"])
+    @pytest.mark.parametrize("length, limit", [(60, 16 * 60), (15 * 60, 20 * 60)])
+    def test_a_generation_gets_more_time_for_longer_audio(
+            self, google, tmp_path, service_tier, length, limit):
+        audio = tmp_path / "silence.wav"
+        sf.write(audio, np.zeros(length * 100), 100)
+
+        over_http(google).transcribe(audio, request(service_tier=service_tier), PROGRESS)
+
+        assert google.limits(":generateContent") == [limit]
+
+    @pytest.mark.parametrize("addresses, most", [(8, 30), (16, 60)], ids=["ipv4", "with-ipv6"])
+    def test_a_network_that_died_is_given_up_within_a_minute(self, monkeypatch, addresses, most):
+        waited = []
+
+        def connect(self, address):
+            waited.append(self.gettimeout())
+            raise TimeoutError("timed out")
+
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (f"192.0.2.{i}", port)) for i in range(addresses)])
+
+        with pytest.raises(GeminiTransientError):
+            GeminiProvider(MODEL, "not-a-key").poll_batch("batches/1")
+
+        assert len(waited) == addresses
+        assert sum(waited) <= most
+
+    def test_an_unanswered_question_about_the_file_can_be_asked_again(self, google, audio):
+        google.silent = "GET /v1beta/files/"
+
+        with pytest.raises(GeminiTransientError):
+            over_http(google).transcribe(audio, request(), PROGRESS)
+
+    def test_asking_and_deleting_take_half_a_minute_at_most(self, google, tmp_path):
+        gemini = over_http(google)
+        gemini.poll_batch(submit(gemini, tmp_path, ["轉錄 A"]))
+        gemini.release()
+
+        assert google.limits("GET ") == [30, 30]
+        assert google.limits("DELETE ") == [30]
+
+    def test_the_connection_test_gives_up_after_half_a_minute(self, google, monkeypatch):
+        google.silent = "GET /v1beta/models"
+        connection = GeminiClient("not-a-key")
+        monkeypatch.setattr(connection, "client", google.client())
+
+        assert not connection.test_connection().success
+
+        assert google.limits("GET ") == [30]
+
+    @pytest.mark.parametrize("megabytes", [1, 20])
+    def test_every_part_of_an_upload_has_time_enough_for_a_slow_line(self, google, tmp_path, megabytes):
+        audio = tmp_path / "large.wav"
+        audio.write_bytes(bytes(megabytes * 1024 * 1024))
+
+        over_http(google).upload(audio)
+
+        at_32_kb_per_second = [len(part.content) / (32 * 1024) for part in google.requests if "/upload/" in str(part.url)]
+        assert sum(at_32_kb_per_second) >= megabytes * 32
+        assert all(needed + 60 <= limit <= 6 * 60
+                   for needed, limit in zip(at_32_kb_per_second, google.limits("/upload/"), strict=True))
 
 
 def audio_file(tmp_path, name: str):

@@ -171,6 +171,31 @@ def test_recovery_after_giving_up_has_every_file_even_one_gemini_had_not_reached
     assert recovered_texts(api, batch_id) == TEXTS
 
 
+def test_a_batch_gives_up_within_minutes_when_gemini_never_answers_a_poll(
+        api, in_process_run_mode, genai, batch_id, names, quick_transient_retries):
+    genai.silent = {"batches.get"}
+
+    gave_up = run_batch(api, in_process_run_mode, batch_id, names, **GEMINI)
+
+    assert genai.waited <= 3 * 60
+    assert [end["status_code"] for end in ends(gave_up, names)] == [TaskStatus.FAILED] * 2
+    assert shown(api, batch_id) == ("FAILED", None, True)
+    genai.silent = set()
+    assert recovered_texts(api, batch_id) == TEXTS
+
+
+def test_a_batch_gemini_never_answers_is_submitted_only_once(
+        api, in_process_run_mode, genai, batch_id, names, quick_transient_retries):
+    genai.silent = {"batches.create"}
+
+    gave_up = ends(run_batch(api, in_process_run_mode, batch_id, names, **GEMINI), names)
+
+    assert genai.waited <= 20 * 60
+    assert [end["error_message"] for end in gave_up] == [
+        "送出批次失敗: Gemini 一直沒有回應。這一次可能已經計費，所以沒有自動重送"] * 2
+    assert genai.stored == {}
+
+
 @pytest.mark.parametrize("fault", [result_unwritable, record_unreadable])
 def test_a_recovery_after_giving_up_that_cannot_store_a_result_can_be_recovered_again(
         api, in_process_run_mode, genai, batch_id, names, quick_transient_retries, test_engine, fault):
