@@ -1,5 +1,6 @@
 import math
 
+import httpx
 from google import genai
 from google.genai import types
 
@@ -9,10 +10,18 @@ from app.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 QUERY_SECONDS = 30
+ADDRESSES = 8
+"""Google 的主機有 8 個位址，連不上時一個一個試，每個都等滿時限。"""
 
 
-def within(seconds: float) -> types.HttpOptions:
+def time_limit(seconds: float) -> types.HttpOptions:
     return types.HttpOptions(timeout=math.ceil(seconds * 1000))
+
+
+def _share_between_addresses(request: httpx.Request) -> None:
+    limits = request.extensions["timeout"]
+    if limits["read"]:
+        limits["connect"] = limits["read"] / ADDRESSES
 
 
 class GeminiClient:
@@ -23,7 +32,8 @@ class GeminiClient:
             return
 
         try:
-            self.client = genai.Client(api_key=api_key)
+            self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(
+                client_args={"event_hooks": {"request": [_share_between_addresses]}}))
             logger.info("GeminiClient 初始化成功")
         except Exception as e:
             self.client = None
@@ -36,7 +46,7 @@ class GeminiClient:
             return ServiceStatus(success=False, message=error_message)
 
         try:
-            list(self.client.models.list(config=types.ListModelsConfig(http_options=within(QUERY_SECONDS))))
+            list(self.client.models.list(config=types.ListModelsConfig(http_options=time_limit(QUERY_SECONDS))))
             return ServiceStatus(success=True, message="Gemini API 測試成功。")
 
         except Exception as e:

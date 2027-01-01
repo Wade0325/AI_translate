@@ -1,7 +1,7 @@
 import json
+import socket
 import threading
 from contextlib import suppress
-from types import SimpleNamespace
 
 import httpx
 import numpy as np
@@ -12,7 +12,6 @@ from google.genai import types
 from app.core.error_codes import ErrorCode, MaybeBilledError
 from app.exceptions import GeminiPermanentError, GeminiTransientError, TranscriptionCancelledError
 from app.provider.base import ProgressAndCancel, TranscribeRequest
-from app.provider.google import provider
 from app.provider.google.gemini import GeminiClient
 from app.provider.google.provider import FLEX_MAX_RETRIES, GeminiProvider
 from app.runtime import run_mode
@@ -376,22 +375,23 @@ class TestRemoteFilesAreDeletedWhenTheTaskEnds:
         assert genai.stored == {}
 
     @pytest.fixture
-    def hundred_files(self, gemini, genai, tmp_path, monkeypatch):
-        monkeypatch.setattr(provider, "time", SimpleNamespace(monotonic=lambda: genai.waited))
+    def with_100_files(self, genai, tmp_path):
+        gemini = GeminiProvider(MODEL, client=genai, clock=lambda: genai.waited)
         for i in range(100):
             gemini.upload(audio_file(tmp_path, f"{i}.wav"))
+        return gemini
 
-    def test_all_the_files_share_one_deadline_when_gemini_never_answers(self, gemini, genai, hundred_files):
+    def test_all_the_files_share_one_minute_when_gemini_never_answers(self, genai, with_100_files):
         genai.silent = {"files.delete"}
 
-        gemini.release()
+        with_100_files.release()
 
-        assert genai.waited <= 60 + 100
+        assert genai.waited <= 60
 
-    def test_the_deadline_leaves_no_file_behind_when_gemini_answers(self, gemini, genai, hundred_files):
-        genai.answer_seconds = 0.9
+    def test_every_file_is_deleted_as_long_as_gemini_answers(self, genai, with_100_files):
+        genai.answer_seconds = 5
 
-        gemini.release()
+        with_100_files.release()
 
         assert genai.stored == {}
 
@@ -565,6 +565,29 @@ class TestTimeLimits:
 
         assert google.limits(":generateContent") == [limit]
 
+    def test_half_a_minute_is_enough_to_try_every_address_of_a_network_that_died(self, monkeypatch):
+        waited = []
+
+        def connect(self, address):
+            waited.append(self.gettimeout())
+            raise TimeoutError("timed out")
+
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (f"192.0.2.{i}", port)) for i in range(1, 9)])
+
+        with pytest.raises(GeminiTransientError):
+            GeminiProvider(MODEL, "not-a-key").poll_batch("batches/1")
+
+        assert len(waited) == 8
+        assert sum(waited) <= 30
+
+    def test_an_unanswered_question_about_the_file_can_be_asked_again(self, google, audio):
+        google.silent = "GET /v1beta/files/"
+
+        with pytest.raises(GeminiTransientError):
+            over_http(google).transcribe(audio, request(), PROGRESS)
+
     def test_asking_and_deleting_take_half_a_minute_at_most(self, google, tmp_path):
         gemini = over_http(google)
         gemini.poll_batch(submit(gemini, tmp_path, ["轉錄 A"]))
@@ -574,7 +597,7 @@ class TestTimeLimits:
         assert google.limits("DELETE ") == [30]
 
     def test_the_connection_test_gives_up_after_half_a_minute(self, google, monkeypatch):
-        google.silent = "/models"
+        google.silent = "GET /v1beta/models"
         connection = GeminiClient("not-a-key")
         monkeypatch.setattr(connection, "client", google.client())
 
@@ -582,15 +605,17 @@ class TestTimeLimits:
 
         assert google.limits("GET ") == [30]
 
-    @pytest.mark.parametrize("megabytes, limits", [(1, [92] * 2), (20, [316] * 4)])
-    def test_every_part_of_an_upload_has_time_enough_for_a_slow_line(
-            self, google, tmp_path, megabytes, limits):
+    @pytest.mark.parametrize("megabytes", [1, 20])
+    def test_every_part_of_an_upload_has_time_enough_for_a_slow_line(self, google, tmp_path, megabytes):
         audio = tmp_path / "large.wav"
         audio.write_bytes(bytes(megabytes * 1024 * 1024))
 
         over_http(google).upload(audio)
 
-        assert google.limits("/upload/") == limits
+        at_32_kb_per_second = [len(part.content) / (32 * 1024) for part in google.requests if "/upload/" in str(part.url)]
+        assert sum(at_32_kb_per_second) >= megabytes * 32
+        assert all(needed + 60 <= limit <= 6 * 60
+                   for needed, limit in zip(at_32_kb_per_second, google.limits("/upload/"), strict=True))
 
 
 def audio_file(tmp_path, name: str):

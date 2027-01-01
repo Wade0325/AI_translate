@@ -70,7 +70,7 @@ class TaskFailedError(AppError):
 
 
 class MaybeBilledError(TaskFailedError):
-    """供應商收下了請求卻沒有回答：可能已經計費，不自動重送。"""
+    pass
 
 
 MAX_DETAIL_CHARS = 500

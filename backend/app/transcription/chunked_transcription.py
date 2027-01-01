@@ -9,7 +9,6 @@ from app.core.config import get_settings
 from app.core.error_codes import ErrorCode, Failure, MaybeBilledError, describe
 from app.exceptions import TranscriptionCancelledError, TransientError
 from app.provider.base import ProgressAndCancel, Provider, TranscribeRequest
-from app.runtime.run_mode import RunModeClosedError
 from app.transcription import continuation, speaker_alignment, speaker_confidence, tail_loss
 from app.transcription.silence_removal import SpeechView
 from app.services.transcription.models import TranscriptionTaskResult
@@ -160,7 +159,7 @@ class _ChunkedTranscription:
             self._transcribed.append(_TranscribedChunk(chunk, result))
             return
         code = result.error_code or ErrorCode.INTERNAL
-        if not self._may_split_retry(chunk):
+        if code == ErrorCode.INTERRUPTED or not self._may_split_retry(chunk):
             raise _Failed(self._failure(chunk, code, result.text))
         self._progress.raise_if_cancelled()
         halves = self._split(chunk, ("s0", "s1"))
@@ -288,7 +287,7 @@ class _ChunkedTranscription:
         self._progress.raise_if_cancelled()
         try:
             result = self._provider.transcribe(audio, self._request, self._progress)
-        except (TranscriptionCancelledError, TransientError, MaybeBilledError, RunModeClosedError):
+        except (TranscriptionCancelledError, TransientError, MaybeBilledError):
             raise
         except Exception as e:
             logger.error(f"轉錄過程發生錯誤: {e}")

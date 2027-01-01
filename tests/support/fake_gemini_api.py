@@ -17,6 +17,10 @@ _ANSWER = {
 }
 
 
+def _line(request: httpx.Request) -> str:
+    return f"{request.method} {request.url.path}"
+
+
 def _file(path: str, state: str) -> Dict[str, Any]:
     name = f"files/{path.rsplit('/', 1)[1]}"
     return {"name": name, "mimeType": "audio/wav", "state": state,
@@ -38,13 +42,13 @@ class FakeGeminiApi:
                 if request.url.path.endswith(ending)]
 
     def limits(self, what: str) -> List[float]:
-        return [request.extensions["timeout"]["read"] for request in self.requests
-                if what in f"{request.method} {request.url.path}"]
+        return [request.extensions["timeout"]["read"] for request in self.requests if what in _line(request)]
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
-        if self.silent and path.endswith(self.silent):
+        if self.silent and self.silent in _line(request):
+            assert request.extensions["timeout"]["read"], "沒有時限的請求會一直等下去"
             raise httpx.ReadTimeout("The read operation timed out", request=request)
         if request.method == "DELETE":
             return httpx.Response(200, json={})

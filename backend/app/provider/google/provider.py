@@ -30,7 +30,7 @@ from app.provider.base import (
     TranscribeRequest,
     UploadNotice,
 )
-from app.provider.google.gemini import QUERY_SECONDS, GeminiClient, within
+from app.provider.google.gemini import QUERY_SECONDS, GeminiClient, time_limit
 from app.runtime import run_mode
 from app.services.transcription.models import TranscriptionTaskResult
 from app.utils.audio import get_audio_duration, get_mime_type
@@ -56,20 +56,20 @@ UPLOAD_NOTICE = UploadNotice(
 )
 
 UPLOAD_POLL_SECONDS = 2
-UPLOAD_SECONDS = 60
+UPLOAD_BASE_SECONDS = 60
 UPLOAD_PART_BYTES = 8 * 1024 * 1024
 """google-genai 一個請求傳這麼多；時限是一個請求的，不是整個檔案的。"""
 SLOWEST_UPLOAD_BYTES_PER_SECOND = 32 * 1024
 RELEASE_SECONDS = 60
 MIN_DEADLINE_SECONDS = 10
 """時限比這個短的請求，Google 回 400。"""
-GENERATE_SECONDS = 900
+GENERATE_BASE_SECONDS = 900
 LONGEST_SECONDS = 1200
-"""Google 一個請求最多做 20 分鐘。https://aistudio.google.com/docs/long-decode"""
+"""Google 建議的時限。https://aistudio.google.com/docs/long-decode"""
 FLEX_MAX_RETRIES = 3
 FLEX_BASE_DELAY = 5
 NO_CACHE_WRITES = {"cacheControl": {"mode": "OFF"}}
-"""Gemini 4 從 2027-01-12 起，寫進快取的輸入按 1.25 倍計費；批次收到這個欄位會回 400。https://aistudio.google.com/docs/caching"""
+"""Gemini 4 起的模型，2027-01-12 開始寫進快取的輸入按 1.25 倍計費。https://aistudio.google.com/docs/caching"""
 
 _UNCANCELLABLE = ProgressAndCancel(report=lambda text: None, cancel_requested=lambda: False)
 
@@ -157,12 +157,12 @@ def _retry_info_delay(err: Exception) -> Optional[float]:
 
 def _upload_seconds(audio_path: Path) -> float:
     part = min(audio_path.stat().st_size, UPLOAD_PART_BYTES)
-    return UPLOAD_SECONDS + part / SLOWEST_UPLOAD_BYTES_PER_SECOND
+    return UPLOAD_BASE_SECONDS + part / SLOWEST_UPLOAD_BYTES_PER_SECOND
 
 
 def _generation_seconds(audio_path: Path) -> float:
     length = get_audio_duration(audio_path)
-    return LONGEST_SECONDS if length is None else min(GENERATE_SECONDS + length, LONGEST_SECONDS)
+    return LONGEST_SECONDS if length is None else min(GENERATE_BASE_SECONDS + length, LONGEST_SECONDS)
 
 
 def _no_answer() -> MaybeBilledError:
@@ -174,8 +174,8 @@ def _thinking_config(model: str) -> types.ThinkingConfig:
 
 
 def _generation_config(model: str, service_tier: Optional[str], seconds: float) -> types.GenerateContentConfig:
-    options = within(seconds)
-    options.extra_body = NO_CACHE_WRITES if model.startswith("gemini-4-") else None
+    options = time_limit(seconds)
+    options.extra_body = None if model.startswith("gemini-3.") else NO_CACHE_WRITES
     return types.GenerateContentConfig(
         thinking_config=_thinking_config(model),
         service_tier=types.ServiceTier.FLEX if service_tier == "flex" else None,
@@ -402,6 +402,7 @@ class GeminiProvider:
         *,
         client: Any = None,
         sleep: Callable[[float], None] = run_mode.wait,
+        clock: Callable[[], float] = time.monotonic,
         device: Optional[str] = None,
     ):
         if client is None:
@@ -413,6 +414,7 @@ class GeminiProvider:
         self._client: Any = client
         self._model = model
         self._sleep = sleep
+        self._clock = clock
         self._uploaded: List[Any] = []
         self._speaker_ids = _SpeakerIds()
 
@@ -492,7 +494,7 @@ class GeminiProvider:
 
         logger.info(f"正在上傳檔案至 Gemini API: {audio_path.name}")
         config: Dict[str, Any] = {"display_name": audio_path.stem,
-                                  "http_options": within(_upload_seconds(audio_path))}
+                                  "http_options": time_limit(_upload_seconds(audio_path))}
         mime_type = get_mime_type(audio_path)
         if mime_type:
             config["mime_type"] = mime_type
@@ -514,7 +516,9 @@ class GeminiProvider:
             progress.raise_if_cancelled()
             try:
                 gemini_file = self._client.files.get(
-                    name=gemini_file.name, config=types.GetFileConfig(http_options=within(QUERY_SECONDS)))
+                    name=gemini_file.name, config=types.GetFileConfig(http_options=time_limit(QUERY_SECONDS)))
+            except httpx.TimeoutException as e:
+                raise _transient(e) from e
             except Exception as e:
                 raise _classify(e) from e
 
@@ -534,7 +538,7 @@ class GeminiProvider:
                 src=[_batch_request(gemini_file, prompt, self._model)
                      for gemini_file, prompt in requests],
                 config=types.CreateBatchJobConfig(
-                    display_name=display_name, http_options=within(LONGEST_SECONDS)),
+                    display_name=display_name, http_options=time_limit(LONGEST_SECONDS)),
             )
         except httpx.ReadTimeout as e:
             raise _no_answer() from e
@@ -546,7 +550,7 @@ class GeminiProvider:
     def poll_batch(self, name: str) -> BatchStatus:
         try:
             batch_job = self._client.batches.get(
-                name=name, config=types.GetBatchJobConfig(http_options=within(QUERY_SECONDS)))
+                name=name, config=types.GetBatchJobConfig(http_options=time_limit(QUERY_SECONDS)))
         except (httpx.TransportError, errors.ServerError) as e:
             # 查詢不收費，斷線與 5xx 都可以再查一次
             raise _transient(e) from e
@@ -562,18 +566,18 @@ class GeminiProvider:
                            results=tuple(_batch_item_result(r) for r in inlined or ()))
 
     def release(self) -> None:
-        # 每個檔案多給 1 秒：正常時再多檔案也刪得完
-        deadline = time.monotonic() + RELEASE_SECONDS + len(self._uploaded)
+        left = RELEASE_SECONDS
         for tried, gemini_file in enumerate(self._uploaded):
-            left = deadline - time.monotonic()
             if left < MIN_DEADLINE_SECONDS:
-                logger.warning(f"清理 Gemini 檔案超過時限，{len(self._uploaded) - tried} 個沒有處理，"
+                logger.warning(f"Gemini 一直沒有回應，{len(self._uploaded) - tried} 個檔案沒有清理，"
                                "Google 會在上傳 48 小時後自動刪除")
                 break
+            started = self._clock()
             try:
                 self._client.files.delete(name=gemini_file.name, config=types.DeleteFileConfig(
-                    http_options=within(min(left, QUERY_SECONDS))))
+                    http_options=time_limit(min(left, QUERY_SECONDS))))
                 logger.info(f"已從 Gemini API 清理檔案: {gemini_file.name}")
             except Exception as e:
+                left -= self._clock() - started
                 logger.warning(f"清理 Gemini 檔案 {gemini_file.name} 失敗: {e}")
         self._uploaded.clear()
