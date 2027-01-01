@@ -2,11 +2,15 @@ import { ENDED } from '../constants/taskStatus';
 
 /**
  * @typedef {import('../services/api').CurrentTasks} CurrentTasks
+ * @typedef {import('../services/api').CurrentBatch} CurrentBatch
  * @typedef {{ adding: number, running: number, queued: number, failed: number, unseen: number }} TabNumbers
  * @typedef {{ uid: string, status: string, sessionId?: string | null, task_uuid?: string | null }} BrowserFile
  */
 
 const unfinished = (files) => files.filter((file) => !ENDED.has(file.status_code));
+
+/** @param {CurrentBatch} batch is_alive 是 null 時，Docker 模式問不出來，不算停住 */
+export const hasStopped = (batch) => batch.is_alive === false;
 
 const SENT = new Set(['processing', 'batch_pending']);
 /** @param {BrowserFile} file 同一個檔案可以重新轉錄，uid 不變，sessionId 每次不同 */
@@ -51,13 +55,13 @@ export const stillSending = (files, known) => (
 export function tabNumbers(files, sending, tasks) {
   const adding = files.filter((file) => file.status === 'waiting' || (file.status === 'error' && !file.task_uuid)).length;
   if (!tasks) return { adding, running: 0, queued: sending, failed: 0, unseen: 0 };
-  const interrupted = tasks.batches.filter((batch) => batch.is_alive === false);
-  const inBatches = tasks.batches.filter((batch) => batch.is_alive !== false).flatMap((batch) => unfinished(batch.files));
+  const stopped = tasks.batches.filter(hasStopped);
+  const inBatches = tasks.batches.filter((batch) => !hasStopped(batch)).flatMap((batch) => unfinished(batch.files));
   return {
     adding,
     running: tasks.processing.length + inBatches.length,
     queued: tasks.queued.length + sending,
-    failed: tasks.failed.length + interrupted.length,
+    failed: tasks.failed.length + stopped.length,
     unseen: tasks.unseen_completed,
   };
 }
