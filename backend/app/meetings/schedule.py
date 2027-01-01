@@ -93,11 +93,12 @@ def stop() -> None:
 
 
 def _check() -> None:
-    if not _organizing and _due_and_open():
+    if not _organizing and _can_start():
         run_mode.get().submit_minutes()
 
 
-def _due_and_open() -> bool:
+def _can_start() -> bool:
+    """順便記下語言模型有沒有開，會議頁照它寫。"""
     global _not_open
     model = language_model.current()
     if model is None:
@@ -133,7 +134,7 @@ def organize_due() -> None:
     """只在本機的隊伍裡呼叫：那裡一次只做一件，不會同時整理兩場，也不會和轉錄搶顯示卡。"""
     global _organizing, _not_open
     try:
-        if _due_and_open():
+        if _can_start():
             _organizing = True
             _organize_all()
     except LanguageModelNotOpen:

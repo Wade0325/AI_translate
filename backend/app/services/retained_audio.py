@@ -32,15 +32,15 @@ def delete_marked(db: Session) -> None:
 
 
 def usage(db: Session) -> audio_store.Usages:
-    return audio_store.usage(_meeting_tasks(db))
+    return audio_store.usage(_tasks_keeping_audio(db))
 
 
 def delete_all(db: Session) -> audio_store.Deleted:
-    return audio_store.delete_all(_meeting_tasks(db))
+    return audio_store.delete_all(_tasks_keeping_audio(db))
 
 
 def purge_expired(db: Session) -> None:
-    audio_store.purge_expired(_meeting_tasks(db))
+    audio_store.purge_expired(_tasks_keeping_audio(db))
 
 
 def _marked(db: Session) -> Sequence[str]:
@@ -49,6 +49,6 @@ def _marked(db: Session) -> Sequence[str]:
     return db.scalars(select(marked).where(marked.not_in(in_use))).all()
 
 
-def _meeting_tasks(db: Session) -> Set[str]:
+def _tasks_keeping_audio(db: Session) -> Set[str]:
     tasks = {str(task_uuid) for task_uuid in db.scalars(select(MeetingFile.task_uuid))}
     return tasks - {Path(name).stem for name in _marked(db)}
