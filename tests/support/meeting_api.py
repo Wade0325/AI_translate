@@ -7,8 +7,8 @@ from typing import Any, Optional, Sequence
 from fastapi.testclient import TestClient
 
 from app.core.task_status import TaskStatus
-from tests.support.fake_provider import FAKE_MODEL, Line
-from tests.support.task_api import receive_until, upload
+from tests.support.fake_provider import Line
+from tests.support.task_api import run_task, upload
 from tests.support.waiting import wait_until
 
 ENDED = ("completed", "failed", "language_model_not_open")
@@ -18,11 +18,7 @@ def transcribe(api: TestClient, fake, lines: Sequence[Line], uid: str = "uid-mee
                name: str = "weekly.wav", **fields: Any) -> str:
     fake.model_capabilities = replace(fake.model_capabilities, remove_silence=False)
     fake.script.append(list(lines))
-    filename = upload(api)
-    with api.websocket_connect(f"/api/v1/ws/{uid}") as ws:
-        ws.send_json({"filename": filename, "original_filename": name, "provider": "fake", "model": FAKE_MODEL,
-                      "source_lang": "zh", **fields})
-        end = receive_until(ws, TaskStatus.COMPLETED, TaskStatus.FAILED)[-1]
+    end = run_task(api, uid, name, filename=upload(api), **{"source_lang": "zh", **fields})[-1]
     assert end["status_code"] == TaskStatus.COMPLETED, end
     return end["task_uuid"]
 

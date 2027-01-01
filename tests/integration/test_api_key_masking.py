@@ -9,7 +9,7 @@ from app.database.models import BatchFile, BatchJob, ModelConfiguration
 from app.provider import registry
 from app.provider.base import ProviderInfo
 from tests.support.fake_provider import FAKE_MODEL, FakeProvider
-from tests.support.task_api import receive
+from tests.support.task_api import post_task, receive
 
 REAL_KEY = "AIzaSyTEST-0123456789-abcdefghij-WXYZ"
 REAL_KEY_MASKED = "AIza********WXYZ"
@@ -154,16 +154,14 @@ def task_env(tmp_path, monkeypatch, task_db, in_process_run_mode):
     return calls
 
 
-def _single_payload(**overrides) -> str:
-    payload = {
+def _send_single(client: TestClient, file_uid: str, **overrides):
+    return post_task(client, file_uid, "ok.mp3", **{
         "filename": "ok.mp3",
-        "original_filename": "ok.mp3",
         "provider": "Google",
         "model": "gemini-4-hydrogen",
         "source_lang": "ja-JP",
-    }
-    payload.update(overrides)
-    return json.dumps(payload)
+        **overrides,
+    })
 
 
 def _batch_payload(**overrides) -> str:
@@ -183,17 +181,14 @@ class TestTaskKeyResolution:
         {"api_keys": ""},
         {"api_keys": REAL_KEY_MASKED},
     ])
-    def test_single_task_uses_db_key(self, task_env, stored_keys, overrides):
+    def test_single_task_uses_db_key(self, client, task_env, stored_keys, overrides):
         stored_keys("Google", [REAL_KEY])
-        transcription.start_transcription_task_sync(
-            _single_payload(**overrides), "uid-key", str(uuid.uuid4()), announce_queued=lambda: None)
+        assert _send_single(client, "uid-key", **overrides).status_code == 200
         assert task_env[0]["api_keys"] == REAL_KEY
 
-    def test_single_task_masked_value_picks_matching_key(self, task_env, stored_keys):
+    def test_single_task_masked_value_picks_matching_key(self, client, task_env, stored_keys):
         stored_keys("Google", [REAL_KEY, SECOND_KEY])
-        transcription.start_transcription_task_sync(
-            _single_payload(api_keys=SECOND_KEY_MASKED), "uid-key", str(uuid.uuid4()),
-            announce_queued=lambda: None)
+        assert _send_single(client, "uid-key", api_keys=SECOND_KEY_MASKED).status_code == 200
         assert task_env[0]["api_keys"] == SECOND_KEY
 
     @pytest.mark.parametrize("overrides", [
@@ -211,14 +206,11 @@ class TestPlainKeyRefused:
     def test_single_task(self, client, task_env, stored_keys, app_log, tmp_path):
         stored_keys("Google", [REAL_KEY])
 
-        with client.websocket_connect("/api/v1/ws/uid-plain") as ws:
-            ws.send_text(_single_payload(api_keys=SECOND_KEY))
-            message = receive(ws)
+        response = _send_single(client, "uid-plain", api_keys=SECOND_KEY)
 
-        assert message["status_code"] == "FAILED"
-        assert message["file_uid"] == "uid-plain"
-        assert "Settings" in message["status_text"]
-        assert SECOND_KEY not in json.dumps(message)
+        assert response.status_code == 400
+        assert "Settings" in response.json()["detail"]
+        assert SECOND_KEY not in response.text
         assert task_env == []
         assert not (tmp_path / "uploads" / "ok.mp3").exists()
         assert not any(SECOND_KEY in entry for entry in app_log)

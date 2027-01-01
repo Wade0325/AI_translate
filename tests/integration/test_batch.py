@@ -50,6 +50,7 @@ from tests.support.task_api import (
     receive_until,
     recover,
     run_batch,
+    run_task,
     shown,
     stored_segments,
     submit_batch,
@@ -102,14 +103,6 @@ def of_file(messages: list[dict], file_uid: str) -> list[dict]:
 
 def codes(messages: list[dict]) -> list[str]:
     return [m["status_code"] for m in messages]
-
-
-def transcribe_single(api: TestClient, file_uid: str, name: str) -> list[dict]:
-    filename = upload(api, name)
-    with api.websocket_connect(f"/api/v1/ws/{file_uid}") as ws:
-        ws.send_json({"filename": filename, "original_filename": name, "provider": "fake",
-                      "model": FAKE_MODEL, "source_lang": "ja"})
-        return receive_until(ws, TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
 
 
 def record(api: TestClient, task_uuid: str) -> dict:
@@ -165,7 +158,7 @@ def test_a_file_ends_like_a_single_file_task(api, in_process_run_mode, batch_fak
     batch_fake.usage = (200_000, 40_000)
     batch_fake.script = [list(LINES), list(LINES)]
 
-    single = transcribe_single(api, "uid-like-single", "like-single.wav")[-1]
+    single = run_task(api, "uid-like-single", "like-single.wav")[-1]
     batched = of_file(run_batch(api, in_process_run_mode, "batch-like-single", ["batched.wav"]),
                       "batched.wav")[-1]
 

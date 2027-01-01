@@ -1,12 +1,10 @@
-import json
-import uuid
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api import batch, transcription, vad
-from tests.support.task_api import receive
+from tests.support.task_api import post_task, receive
 
 
 @pytest.fixture
@@ -90,13 +88,10 @@ class TestSingleTranscription:
         root, secret = uploads
         filename = _traversal_names(root, secret)[kind]
 
-        with client.websocket_connect("/api/v1/ws/uid-traversal") as ws:
-            ws.send_json(_single_payload(filename))
-            message = ws.receive_json()
+        response = post_task(client, "uid-traversal", **_single_payload(filename))
 
-        assert message["status_code"] == "FAILED"
-        assert message["file_uid"] == "uid-traversal"
-        assert "檔案名稱不合法" in message["status_text"]
+        assert response.status_code == 400
+        assert "檔案名稱不合法" in response.json()["detail"]
         assert dispatched == []
         assert secret.exists()
 
@@ -104,23 +99,18 @@ class TestSingleTranscription:
     def test_rejected_filename_is_logged(self, client: TestClient, uploads, app_log, kind):
         filename = _traversal_names(*uploads)[kind]
 
-        with client.websocket_connect("/api/v1/ws/uid-traversal") as ws:
-            ws.send_json(_single_payload(filename))
-            ws.receive_json()
+        post_task(client, "uid-traversal", **_single_payload(filename))
 
         assert _logged_as_repr(app_log, filename)
 
     def test_missing_upload_is_logged(self, client: TestClient, uploads, app_log):
-        with client.websocket_connect("/api/v1/ws/uid-missing") as ws:
-            ws.send_json(_single_payload(MISSING_WITH_FORGED_LOG_LINE))
-            receive(ws)
+        post_task(client, "uid-missing", **_single_payload(MISSING_WITH_FORGED_LOG_LINE))
 
         assert _logged_as_repr(app_log, MISSING_WITH_FORGED_LOG_LINE)
 
-    def test_plain_filename_is_dispatched(self, uploads, dispatched):
+    def test_plain_filename_is_dispatched(self, client: TestClient, uploads, dispatched):
         root, _ = uploads
-        transcription.start_transcription_task_sync(
-            json.dumps(_single_payload("ok.mp3")), "uid-ok", str(uuid.uuid4()), announce_queued=lambda: None)
+        assert post_task(client, "uid-ok", **_single_payload("ok.mp3")).status_code == 200
         assert len(dispatched) == 1
         assert dispatched[0]["file_path"] == str(root / "ok.mp3")
 
@@ -130,11 +120,9 @@ class TestSingleTranscription:
         root, secret = uploads
         payload = {**_single_payload(_traversal_names(root, secret)[kind]), "provider": "Local"}
 
-        with client.websocket_connect("/api/v1/ws/uid-rejected-traversal") as ws:
-            ws.send_json(payload)
-            message = ws.receive_json()
+        response = post_task(client, "uid-rejected-traversal", **payload)
 
-        assert message["status_code"] == "FAILED"
+        assert response.status_code == 400
         assert dispatched == []
         assert secret.exists()
 

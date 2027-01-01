@@ -30,7 +30,7 @@ from tests.support.db_faults import (
     writes_fail,
 )
 from tests.support.fake_provider import FAKE_MODEL, FakeProvider
-from tests.support.task_api import upload
+from tests.support.task_api import post_task, upload
 
 KEY = "AIzaSyLEAK-0123456789-abcdefghij-QRST"
 
@@ -354,16 +354,30 @@ class TestEndpointHitsADatabaseError:
         assert_logged_without(app_log, FILENAME)
 
 
-@pytest.mark.parametrize("path", ["/api/v1/ws/uid-178", "/api/v1/batch/ws/batch-178"],
-                         ids=["single-file", "batch"])
-def test_websocket_logs_the_reason_but_not_the_sql(api, fake, test_engine, app_log, path):
+def assert_the_reason_is_logged_without_the_sql(app_log) -> None:
+    log = "\n".join(app_log)
+    assert "OperationalError" in log
+    assert "no such table" in log
+    assert "[SQL:" not in log
+    assert "SELECT" not in log
+
+
+def test_sending_a_file_logs_the_reason_but_not_the_sql(api, fake, test_engine, app_log):
+    filename = upload(api)
+    with table_missing(test_engine, "model_configurations"):
+        response = post_task(api, "uid-178", filename=filename)
+
+    assert (response.status_code, response.json()["detail"]) == (500, SUBMISSION_FAILED_TEXT)
+    assert_the_reason_is_logged_without_the_sql(app_log)
+
+
+def test_websocket_logs_the_reason_but_not_the_sql(api, fake, test_engine, app_log):
     fake.model_capabilities = replace(fake.model_capabilities, supports_batch=True)
     filename = upload(api, "ws-178.wav")
-    item = {"filename": filename, "original_filename": "ws-178.wav", "file_uid": "uid-178"}
-    payload = ({"files": [item]} if "batch" in path else item) | {
-        "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"}
+    payload = {"files": [{"filename": filename, "original_filename": "ws-178.wav", "file_uid": "uid-178"}],
+               "provider": "fake", "model": FAKE_MODEL, "source_lang": "ja"}
     with table_missing(test_engine, "model_configurations"):
-        with api.websocket_connect(path) as ws:
+        with api.websocket_connect("/api/v1/batch/ws/batch-178") as ws:
             ws.send_json(payload)
             message = ws.receive_json()
             with pytest.raises(WebSocketDisconnect):
@@ -371,11 +385,7 @@ def test_websocket_logs_the_reason_but_not_the_sql(api, fake, test_engine, app_l
 
     assert message["status_code"] == TaskStatus.FAILED
     assert message["status_text"] == SUBMISSION_FAILED_TEXT
-    log = "\n".join(app_log)
-    assert "OperationalError" in log
-    assert "no such table" in log
-    assert "[SQL:" not in log
-    assert "SELECT" not in log
+    assert_the_reason_is_logged_without_the_sql(app_log)
 
 
 @pytest.mark.parametrize("url", [

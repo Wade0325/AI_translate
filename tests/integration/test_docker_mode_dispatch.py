@@ -29,22 +29,24 @@ from app.tasks import heartbeat
 from tests.support.api_client import api_client
 from tests.support.fake_provider import FAKE_MODEL, FakeProvider, Listen
 from tests.support.fake_redis import fake_redis_run_mode
-from tests.support.run_modes import run_mode_with, unreachable
+from tests.support.run_modes import recording, run_mode_with, unreachable
 from tests.support.synthetic_audio import VOICED, synthetic_audio
 from tests.support.task_api import (
+    broadcasts_of,
+    cancel,
     current_tasks,
     flat_times,
-    follow,
     leftovers,
     listed,
     receive_until,
-    receive_until_text,
+    run_task,
     send_task,
     stored_segments,
     task_record,
+    until_ended,
     upload,
 )
-from tests.support.waiting import TIMEOUT, cancel_when_dispatched, wait_until
+from tests.support.waiting import TIMEOUT, wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
@@ -67,7 +69,7 @@ def redis_server():
 
 @pytest.fixture
 def docker_run_mode(redis_server):
-    mode = fake_redis_run_mode(redis_server)
+    mode = recording(fake_redis_run_mode(redis_server))
     previous = run_mode.use(mode)
     yield mode
     run_mode.use(previous)
@@ -238,11 +240,6 @@ def start_the_api() -> None:
     main.purge_stale_uploads()
 
 
-def submit(ws, filename: str, **fields) -> None:
-    ws.send_json({"filename": filename, "original_filename": filename, "provider": "fake",
-                  "model": FAKE_MODEL, "source_lang": "ja", **fields})
-
-
 def recorded_file_times(db_session, task_uuid: str) -> dict:
     record = task_record(db_session, task_uuid)
     return {name: getattr(record, name).isoformat() for name in FILE_TIMES}
@@ -250,12 +247,6 @@ def recorded_file_times(db_session, task_uuid: str) -> dict:
 
 def record(api, task_uuid: str) -> dict:
     return api.get(f"/api/v1/history/{task_uuid}").json()
-
-
-def cancel(api, task_uuid: str) -> dict:
-    response = api.post(f"/api/v1/tasks/{task_uuid}/cancel")
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 def watching_task_id(db_session, batch_id: str) -> str:
@@ -268,24 +259,19 @@ def watching_task_id(db_session, batch_id: str) -> str:
 def test_a_single_file_task_completes_and_cancelling_it_afterwards_changes_nothing(
         api, fake, gpu_worker, db_session):
     fake.script = [list(LINES)]
-    filename = upload(api)
 
-    with api.websocket_connect("/api/v1/ws/uid-docker") as ws:
-        submit(ws, filename, **FILE_TIMES)
-        messages = receive_until(ws, *TERMINAL)
+    messages = run_task(api, "uid-docker", **FILE_TIMES)
     end = messages[-1]
 
-    assert [m["status_text"] for m in messages[:2]] == [QUEUED_TEXT, "準備中"]
+    assert messages[0]["status_text"] == "準備中"
     assert end["status_code"] == TaskStatus.COMPLETED
     assert "こんにちは。" in end["result"]["transcripts"]["srt"]
     assert len(fake.calls) == 1
     assert recorded_file_times(db_session, end["task_uuid"]) == FILE_TIMES
 
-    # 宣告完成之後，Celery 還要一點時間才把任務記成結束：兩種原因都可能
     response = api.post("/api/v1/transcription/uid-docker/cancel").json()
 
-    assert response["cancelled"] is False
-    assert response["reason"] in ("not-started", "finished")
+    assert (response["cancelled"], response["reason"]) == (False, "not-started")
     assert cancel(api, end["task_uuid"])["reason"] == "finished"
     assert record(api, end["task_uuid"])["status"] == TaskStatus.COMPLETED
 
@@ -294,18 +280,15 @@ def test_cancelling_a_running_task_stops_it_at_the_next_check(api, fake, gpu_wor
     fake.script = [list(LINES)]
     fake.reports = ["轉到一半了"]
     fake.hold = threading.Event()
-    filename = upload(api)
+    task_uuid = send_task(api, "uid-docker-running")
+    wait_until(lambda: [(task["file_uid"], task["status_text"]) for task in current_tasks(api)["processing"]]
+               == [("uid-docker-running", "轉到一半了")])
 
-    with api.websocket_connect("/api/v1/ws/uid-docker-running") as ws:
-        submit(ws, filename)
-        receive_until_text(ws, "轉到一半了")
-        [running] = current_tasks(api)["processing"]
-        assert (running["file_uid"], running["status_text"]) == ("uid-docker-running", "轉到一半了")
-        assert cancel_when_dispatched(api, "uid-docker-running")["cancelled"] is True
-        cancelled = receive_until(ws, TaskStatus.CANCELLED)[-1]
+    assert cancel(api, task_uuid)["cancelled"] is True
 
-    wait_until(lambda: fake.cancelled == 1)
-    wait_until(lambda: record(api, cancelled["task_uuid"]).get("status") == TaskStatus.CANCELLED)
+    assert until_ended(task_uuid)[-1]["status_code"] == TaskStatus.CANCELLED
+    assert fake.cancelled == 1
+    assert record(api, task_uuid)["status"] == TaskStatus.CANCELLED
 
 
 def test_cancelling_one_or_all_of_the_queue_revokes_them_and_the_worker_discards_them(
@@ -315,13 +298,11 @@ def test_cancelling_one_or_all_of_the_queue_revokes_them_and_the_worker_discards
     running = send_task(api, "uid-docker-first", "first.wav")
     assert fake.started.wait(TIMEOUT)
     second = upload(api, "second.wav")
-    with api.websocket_connect("/api/v1/ws/uid-docker-queued") as ws:
-        submit(ws, second)
-        [waiting] = receive_until(ws, TaskStatus.PROCESSING)
-        assert waiting["status_text"] == QUEUED_TEXT
-        queued = waiting["task_uuid"]
-        assert cancel_when_dispatched(api, "uid-docker-queued")["cancelled"] is True
-        assert receive_until(ws, TaskStatus.CANCELLED)[-1]["status_code"] == TaskStatus.CANCELLED
+    queued = send_task(api, "uid-docker-queued", filename=second)
+    [waiting] = current_tasks(api)["queued"]
+    assert (waiting["task_uuid"], waiting["status_text"]) == (queued, QUEUED_TEXT)
+    assert cancel(api, queued)["cancelled"] is True
+    assert [m["status_code"] for m in broadcasts_of(queued)] == [TaskStatus.CANCELLED]
 
     assert record(api, queued)["status"] == TaskStatus.CANCELLED
     assert second not in leftovers(data_dir)
@@ -566,9 +547,8 @@ def test_two_local_tasks_in_a_row_on_the_gpu_worker_keep_the_computer_awake_with
     first = send_task(api, "uid-docker-awake-first")
     assert fake.started.wait(TIMEOUT)
     second = send_task(api, "uid-docker-awake-second")
-    with follow(api, "uid-docker-awake-second", second) as ws:
-        fake.hold.set()
-        assert receive_until(ws, *TERMINAL)[-1]["status_code"] == TaskStatus.COMPLETED
+    fake.hold.set()
+    assert until_ended(second)[-1]["status_code"] == TaskStatus.COMPLETED
 
     assert record(api, first)["status"] == TaskStatus.COMPLETED
     assert len(system_power.reasons) == 1

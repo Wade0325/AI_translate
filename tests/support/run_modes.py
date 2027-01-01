@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
@@ -22,6 +23,18 @@ def run_mode_with(**methods: Callable) -> Iterator[None]:
         yield
     finally:
         run_mode.use(previous)
+
+
+def recording(mode: Any) -> Any:
+    """mode 廣播的每一則照送，也照先後留在 ``mode.broadcasts``，內容是收到的那一邊看到的 JSON。"""
+    publish, mode.broadcasts = mode.publish, []
+
+    def publish_and_keep(message: dict) -> None:
+        mode.broadcasts.append(json.loads(json.dumps(message, default=str)))
+        publish(message)
+
+    mode.publish = publish_and_keep
+    return mode
 
 
 def unreachable(*_args, **_kwargs):
