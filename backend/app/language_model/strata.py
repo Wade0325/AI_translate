@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import ssl
 import time
 from contextlib import suppress
@@ -44,10 +45,11 @@ SAMPLING = {
 JSON 的欄位名與片段編號本來就會重複。
 """
 
-MAX_TOKENS = 8192
+REPLY_TOKENS = (8192, 32768)
+"""第一次與重問的上限。一塊逐字稿平常寫 4,200～6,500 個，內容密的寫過 18,842 個；沒寫完時 Strata 也回 502。"""
 
-SEEDS = (1, 2)
-"""沒給種子時 Strata 固定用 0，照原樣重問幾乎會拿到同一份回覆。"""
+SEEDS = range(1, 2**31)
+"""種子相同時，壞掉的回覆會原樣再來一次。沒給或給 0 以下時，Strata 固定用 0。"""
 
 CONNECT_SECONDS = 0.5
 """Windows 連一個沒有人聽的埠時，約兩秒才拒絕。
@@ -79,13 +81,14 @@ class StrataLanguageModel:
     def ask(self, messages: Sequence[Message], reply_format: type[Format], *,
             cancelled: Callable[[], bool]) -> Reply[Format]:
         request = self._chat_request(messages, reply_format)
-        for seed in SEEDS:
-            response = _run(self._post("/v1/chat/completions", {**request, "seed": seed},
-                                       REPLY_SECONDS), cancelled)
+        for limit in REPLY_TOKENS:
+            response = _run(self._post(
+                "/v1/chat/completions", {**request, "max_tokens": limit, "seed": random.choice(SEEDS)},
+                REPLY_SECONDS), cancelled)
             reply = _checked(response, reply_format)
             if reply is not None:
                 return reply
-            if seed != SEEDS[-1]:
+            if limit != REPLY_TOKENS[-1]:
                 logger.warning("語言模型回覆的格式不對，重問一次")
         raise TaskFailedError(ErrorCode.LANGUAGE_MODEL_BAD_ANSWER, "重問一次，格式還是不對")
 
@@ -106,7 +109,6 @@ class StrataLanguageModel:
             },
             "reasoning_effort": "none",
             **SAMPLING,
-            "max_tokens": MAX_TOKENS,
             "stream": False,
             "strata_checkpoint": False,
         }
