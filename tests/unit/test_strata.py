@@ -86,6 +86,8 @@ BAD_FORMAT = [
     pytest.param(chat_reply(""), id="empty"),
     pytest.param(refused_format(f"model output failed the JSON Schema at /summary: '{SECRET}' is not"),
                  id="refused-by-strata"),
+    pytest.param(refused_format("structured output was incomplete (finish_reason=length); increase the output budget"),
+                 id="cut-off-at-the-limit"),
 ]
 
 
@@ -97,8 +99,20 @@ def test_a_reply_in_the_wrong_format_is_asked_for_once_more(bad):
 
     assert reply.value == Minutes(summary="好", count=1)
     first, second = server.bodies
-    assert (first.pop("seed"), second.pop("seed")) == (1, 2)
+    assert first.pop("seed") != second.pop("seed")
+    assert (first.pop("max_tokens"), second.pop("max_tokens")) == (8192, 32768)
     assert first == second
+
+
+def test_organizing_again_after_two_bad_replies_does_not_repeat_the_same_seeds():
+    server = FakeStrata(chat_reply("不是 JSON"))
+
+    for _ in range(2):
+        with pytest.raises(TaskFailedError):
+            server.model().ask([Message("user", "整理")], Minutes, cancelled=never)
+
+    assert len({body["seed"] for body in server.bodies}) == 4
+    assert all(body["seed"] > 0 for body in server.bodies)
 
 
 @pytest.mark.parametrize("bad", BAD_FORMAT)
