@@ -112,6 +112,7 @@ def test_organizing_again_after_two_bad_replies_does_not_repeat_the_same_seeds()
             server.model().ask([Message("user", "整理")], Minutes, cancelled=never)
 
     assert len({body["seed"] for body in server.bodies}) == 4
+    # 0 以下等於沒給，Strata 會固定用 0
     assert all(body["seed"] > 0 for body in server.bodies)
 
 
